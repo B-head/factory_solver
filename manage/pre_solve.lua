@@ -161,6 +161,42 @@ local function placement_tolerances(pm)
         math.max(PLACEMENT_SUPPORT_TOL_REL * S, placement_support_tol_abs)
 end
 
+---Compute (once per solution, cached on solution.law5a) the strict law5a
+---family-placement exclusions and stamp them onto `options`: every material
+---row whose base is NOT in the family (SCC-unit members + multi-output
+---junction outputs; solver/placement.lua M.law5a_placement) loses its
+---|shortage_source| hatch and its |surplus_sink| escape via
+---CreateProblemOptions.hatch_exclude / sink_exclude. Family placement is
+---representative-free so no base solve is needed -- a scratch create_problem
+---(no solve) is all the placement reads. Used by solver_norm == "l1" /
+---"l2_baseline" / "linf" to enforce the sparse-placement discipline the
+---"batch" / "smart" norms already carry, without opening the door to
+---widening / repair. Strict: an LP the family cannot balance is left
+---infeasible (the user picked strict).
+---@param solution Solution
+---@param get_normalized fun(): NormalizedProductionLine[]
+---@param options table
+local function apply_law5a(solution, get_normalized, options)
+    if not solution.law5a then
+        local lines = get_normalized()
+        local scratch = create_problem.create_problem(
+            solution.name, solution.constraints, lines, nil,
+            {
+                reachability_gating = false,
+                deficit_seeding = false,
+                catalyst_closure = false,
+                surplus_sink_gating = false,
+            }
+        )
+        local groups = placement.violation_groups(scratch)
+        local placed = placement.law5a_placement(scratch, lines)
+        local hatch, sink = placement.excludes(groups, placed)
+        solution.law5a = { hatch = hatch, sink = sink }
+    end
+    options.hatch_exclude = solution.law5a.hatch
+    options.sink_exclude = solution.law5a.sink
+end
+
 -- Proportional row reduction: fold provably surplus-free producer/consumer
 -- doubletons out of the LP before the IPM solves it, then reconstruct the
 -- eliminated variables. The IPM works on the smaller reduced problem; the full
@@ -230,6 +266,11 @@ function M.forwerd_solve(force_data, solution)
                 or solution.cc_restart or solution.lf_restart or solution.lc_restart
                 or solution.ll_restart or solution.pm_restart) then
             solution.target_rescue = nil
+            -- law5a exclusions (l1 / l2_baseline / linf) are structural: they
+            -- depend only on the lines / constraints, so every stage's own
+            -- restart preserves them. A truly fresh ready (edit / migration /
+            -- norm switch) invalidates them here alongside the rescue.
+            solution.law5a = nil
         end
         solution.tr_restart = nil
 
@@ -313,6 +354,7 @@ function M.forwerd_solve(force_data, solution)
                     catalyst_closure = false,
                     surplus_sink_gating = false,
                 }
+                apply_law5a(solution, get_normalized, options)
             elseif norm == "l2" then
                 solution.forced_imports = nil
                 solution.reclassify_pending = nil
@@ -387,6 +429,7 @@ function M.forwerd_solve(force_data, solution)
                     surplus_sink_gating = false,
                     recipe_epsilon = solution.l2_lock and L2_RECIPE_EPS or L2_STAGE1_EPS,
                 }
+                apply_law5a(solution, get_normalized, options)
                 apply_l2 = true
             elseif norm == "linf" then
                 solution.forced_imports = nil
@@ -422,6 +465,7 @@ function M.forwerd_solve(force_data, solution)
                 if solution.linf and solution.linf.t_limit then
                     options.target_budget = solution.linf.t_limit
                 end
+                apply_law5a(solution, get_normalized, options)
             elseif norm == "batch" or norm == "smart" then
                 solution.forced_imports = nil
                 solution.reclassify_pending = nil

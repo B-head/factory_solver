@@ -348,9 +348,14 @@ local function material_graph(problem, lines, mat2base)
             end
         end
         if #prods >= 2 then
-            -- A multi-output junction. Free co-products still make it a
-            -- junction (a rigid ratio constrains the others), but only rows
-            -- with a violation group are placement candidates.
+            -- A multi-output junction, counted at group grain: only outputs
+            -- with a violation group qualify, and a junction needs >= 2 of
+            -- them (law2). A single grouped output has no parallel path
+            -- through the recipe -- free / ungrouped co-products impose no
+            -- balance on it -- so claiming necessity for it is the
+            -- trivially-wrong category the necessity-law research excluded
+            -- (tests/research/probe_pipeline_corpus4.lua, depleted-cell /
+            -- pu-238 type).
             for _, row in ipairs(prods) do coprod[row] = true end
             local outs, seen = {}, {}
             for _, row in ipairs(prods) do
@@ -360,7 +365,7 @@ local function material_graph(problem, lines, mat2base)
                     outs[#outs + 1] = base
                 end
             end
-            if #outs >= 1 then
+            if #outs >= 2 then
                 table.sort(outs)
                 junction_outs[#junction_outs + 1] = outs
             end
@@ -541,6 +546,74 @@ function M.law_placement(problem, lines, gp)
     for _, outs in ipairs(g.junction_outs) do
         local rep = rep_of(outs)
         if rep then placed[rep] = true end
+    end
+    return placed, units, g.junction_outs
+end
+
+---Derive the "law5a" family placement -- every member of every SCC unit and
+---every grouped output of every multi-output junction. Unlike M.law_placement
+---(law2 = one representative per family), law5a places whole families. Repair
+---dissection (tests/research/probe_pipeline_corpus4.lua) showed the greedy
+---repair after law2 disproportionately filled 2nd+ members of already-known
+---families rather than genuine vocabulary holes, so pre-placing the family
+---is cheaper than law2 + repair. No base-solve physical flow is consulted --
+---family placement is representative-free, so gp is unused.
+---
+---Returns the placement plus the same unit / junction lists M.law_placement
+---returns, for callers that also want them.
+---@param problem Problem The all-elastic base build.
+---@param lines NormalizedProductionLine[] The same lines the build came from.
+---@return table<string, true> placed
+---@return string[][] units SCC units as sorted base-material arrays.
+---@return string[][] junctions Junction outputs as sorted base-material arrays.
+function M.law5a_placement(problem, lines)
+    local groups = M.violation_groups(problem)
+    local mat2base = M.invert_groups(groups)
+    local g = material_graph(problem, lines, mat2base)
+
+    -- SCC units at group grain: size>=2 SCC members, plus the self-edge /
+    -- self-loop bases as singleton units. Identical to M.law_placement.
+    local unit_sets = {} ---@type table<string|integer, table<string, true>>
+    for _, row in ipairs(g.sorted_nodes) do
+        local base = mat2base[row]
+        if base then
+            local id = g.sccid[row]
+            if id and g.sccsize[id] >= 2 then
+                local set = unit_sets[id]
+                if not set then
+                    set = {}
+                    unit_sets[id] = set
+                end
+                set[base] = true
+            end
+            if (g.adj[row] and g.adj[row][row]) or g.selfloop[base] then
+                unit_sets["self|" .. base] = { [base] = true }
+            end
+        end
+    end
+    local units = {} ---@type string[][]
+    do
+        local ukeys = {}
+        for uid in pairs(unit_sets) do ukeys[#ukeys + 1] = tostring(uid) end
+        table.sort(ukeys)
+        local by_string = {}
+        for uid, set in pairs(unit_sets) do by_string[tostring(uid)] = set end
+        for _, uid in ipairs(ukeys) do
+            local members = {}
+            for base in pairs(by_string[uid]) do members[#members + 1] = base end
+            table.sort(members)
+            units[#units + 1] = members
+        end
+    end
+
+    -- Family placement: every SCC-unit member, every grouped output of every
+    -- multi-output junction. No representative selection = no gp read.
+    local placed = {} ---@type table<string, true>
+    for _, members in ipairs(units) do
+        for _, base in ipairs(members) do placed[base] = true end
+    end
+    for _, outs in ipairs(g.junction_outs) do
+        for _, base in ipairs(outs) do placed[base] = true end
     end
     return placed, units, g.junction_outs
 end
