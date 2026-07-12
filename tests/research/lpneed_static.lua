@@ -140,6 +140,12 @@ function M.decide(problem, opts)
     local lb, ub = {}, {} ---@type table<string, number> ROOT scalar bounds
     local dropped_row = {} ---@type table<string, true>
     local dropped_col = {} ---@type table<string, true>
+    -- closed_cols: primal keys treated as absent (e.g. the escapes of closed
+    -- violation groups) so an enumeration probe can reuse ONE build across
+    -- combos instead of rebuilding with hatch/sink excludes every time.
+    if opts and opts.closed_cols then
+        for key in pairs(opts.closed_cols) do dropped_col[key] = true end
+    end
 
     local function root_bounds(root)
         return lb[root] or 0, ub[root] or INF
