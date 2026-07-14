@@ -144,6 +144,36 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
+    name = "batch pump: lpneed static-clears prune candidates -- same set, fewer Phase-I solves",
+    run = function()
+        local lpneed = require "solver/lpneed"
+        local function placed_key(pm)
+            local t = {}
+            for b in pairs((pm and pm.placed) or {}) do t[#t + 1] = b end
+            table.sort(t)
+            return table.concat(t, ",")
+        end
+        -- Shipped: the static prune skips the LP wherever lpneed is decisive.
+        local sol_s, rb_s = drive("batch", cycle_lines, cycle_constraints)
+        -- Force the pre-lpneed behavior: stub the decision to "undecided" so
+        -- every prune candidate falls through to a Phase-I solve.
+        local saved = lpneed.decide
+        lpneed.decide = function() return { verdict = "undecided", tier = 3, reason = "stub", passes = 0 } end
+        local ok, sol_l, rb_l = pcall(drive, "batch", cycle_lines, cycle_constraints)
+        lpneed.decide = saved
+        assert(ok, "forced-LP prune drive errored: " .. tostring(sol_l))
+        -- Soundness: the static prune lands on the SAME irreducible set the LP
+        -- prune does (no needed escape dropped, none wrongly kept).
+        harness.assert_eq(placed_key(sol_s.placement), placed_key(sol_l.placement),
+            "static and LP prune reach the same set")
+        harness.assert_eq(sol_s.solver_state, "finished", "static prune settles")
+        -- Acceleration: at least one prune candidate was decided without a solve.
+        harness.assert_true(rb_s < rb_l,
+            "static prune solves fewer times (" .. rb_s .. " static vs " .. rb_l .. " LP)")
+    end,
+})
+
+table.insert(cases, {
     name = "smart pump: the static law placement solves the cycle without a Phase-I",
     run = function()
         local solution, rebuilds = drive("smart", cycle_lines, cycle_constraints)

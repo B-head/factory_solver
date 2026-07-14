@@ -7,6 +7,7 @@ local observe_price = require "solver/observe_price"
 local cascade = require "solver/cascade"
 local mode_compress = require "solver/mode_compress"
 local placement = require "solver/placement"
+local lpneed = require "solver/lpneed"
 local vk = require "solver/var_key"
 
 local iterate_limit = 600
@@ -1081,6 +1082,115 @@ function M.l2_compress_step(solution)
     lc.phase = "done"
 end
 
+-- ---------------------------------------------------------------------------
+-- Static prune acceleration (solver/lpneed). The irreducibility prune asks,
+-- per opening, "closing this escape -- still feasible?", and each such query
+-- is a Phase-I solve driven through the pump. lpneed answers the same question
+-- in linear/closed form for the large share of prune queries it can, so those
+-- skip the LP; only "undecided" queries fall through to the Phase-I solve.
+--
+-- The static problem mirrors the shipped Phase-I feasibility build EXACTLY bar
+-- the artificials: same excludes (via closed_cols), target budget, and recipe
+-- rate floors (all hard). free_rows drops exactly the rows shape_phase1 would
+-- put an UNmapped artificial on -- the rows the pipeline's mapped-art verdict
+-- ignores. So a static "feasible" implies the LP would read mapped-art 0 (a
+-- valid drop), and a static "infeasible" implies the LP is infeasible too
+-- (dropping rows only relaxes; relaxed-infeasible => infeasible => keep).
+-- Neither verdict can drop an escape the feasibility needs. The build is made
+-- ONCE per sweep with every escape present; each candidate is a closed_cols
+-- query over it. Verdict is iteration-order-invariant, so pm.placed stays MP-
+-- deterministic (see solver/lpneed).
+---@param solution Solution
+---@param pm table the placement state (solution.placement)
+---@param lines NormalizedProductionLine[]
+---@return fun(trial: table<string, true>): string decide trial placement -> verdict
+local function build_static_prune(solution, pm, lines)
+    local problem = create_problem.create_problem(solution.name, solution.constraints, lines, nil, {
+        reachability_gating = false,
+        deficit_seeding = false,
+        catalyst_closure = false,
+        surplus_sink_gating = false,
+        recipe_epsilon = L2_RECIPE_EPS,
+        target_budget = pm.t_limit,
+    })
+    local mat2base = placement.invert_groups(pm.groups)
+    -- free_rows BEFORE the floors are added, so the (hard) floor rows are never
+    -- freed. A row is free iff it is neither a violation-group material row (the
+    -- mapped rows the verdict counts) nor target machinery (elastic / headroom
+    -- limit + budget rows, which shape_phase1 keeps hard).
+    local target_rows = {}
+    for key, p in pairs(problem.primals) do
+        if p.kind == "elastic" or p.kind == "headroom" then
+            for row in pairs(problem.subject_terms[key] or {}) do target_rows[row] = true end
+        end
+    end
+    local free_rows = {}
+    for row in pairs(problem.duals) do
+        if not mat2base[row] and not target_rows[row] then free_rows[row] = true end
+    end
+    if pm.rates then
+        placement.apply_rate_floors(problem, pm.rates, PLACEMENT_RATE_FLOOR)
+    end
+    local group_escapes = {}
+    for key, p in pairs(problem.primals) do
+        if (p.kind == "shortage_source" or p.kind == "surplus_sink") and p.material then
+            local base = p.material_base or p.material
+            local list = group_escapes[base]
+            if not list then
+                list = {}
+                group_escapes[base] = list
+            end
+            list[#list + 1] = key
+        end
+    end
+    return function(trial)
+        local closed_cols = {}
+        for base in pairs(pm.groups) do
+            if not trial[base] then
+                for _, key in ipairs(group_escapes[base] or {}) do closed_cols[key] = true end
+            end
+        end
+        local ok, res = pcall(lpneed.decide, problem, { free_rows = free_rows, closed_cols = closed_cols })
+        if not ok then return "undecided" end
+        return res.verdict
+    end
+end
+
+---Clear as many prune candidates as lpneed can decide from pm.prune_index, then
+---either arm the Phase-I solve for the first undecided candidate or -- if the
+---sweep is exhausted -- advance to the restricted re-solve. Always re-arms the
+---pump (pm_restart), mirroring M.placement_step's restart().
+---@param solution Solution
+---@param pm table
+---@param lines NormalizedProductionLine[]
+local function advance_prune(solution, pm, lines)
+    local decide = build_static_prune(solution, pm, lines)
+    while pm.prune_list and pm.prune_list[pm.prune_index] do
+        local b = pm.prune_list[pm.prune_index]
+        local trial = {}
+        for base in pairs(pm.placed) do trial[base] = true end
+        trial[b] = nil
+        local verdict = decide(trial)
+        if verdict == "feasible" then
+            pm.placed[b] = nil -- redundant opening: drop, as a feasible LP prune would
+            pm.prune_index = pm.prune_index + 1
+        elseif verdict == "infeasible" then
+            pm.prune_index = pm.prune_index + 1 -- provably necessary: keep
+        else
+            break -- undecided: the Phase-I solve settles this one
+        end
+    end
+    if not (pm.prune_list and pm.prune_list[pm.prune_index]) then
+        pm.prune_list = nil
+        pm.prune_index = nil
+        pm.phase = "restricted"
+    end
+    solution.pm_restart = true
+    solution.solver_state = "ready"
+    solution.solver_iteration = nil
+    solution.raw_variables = nil
+end
+
 ---Advance the sparse elastic placement one step after a terminal solve
 ---(solver_norm == "batch" / "smart"; see solver/placement.lua for the shared
 ---machinery and the research provenance). The target rescue settles first
@@ -1220,8 +1330,15 @@ function M.placement_step(solution, norm, lines)
                 end)
                 pm.prune_list = list
                 pm.prune_index = 1
-                pm.phase = (#list > 0) and "prune" or "restricted"
-                restart()
+                if #list > 0 then
+                    -- Static-clear whatever lpneed can before arming any
+                    -- Phase-I prune solve; only undecided candidates pay one.
+                    pm.phase = "prune"
+                    advance_prune(solution, pm, lines)
+                else
+                    pm.phase = "restricted"
+                    restart()
+                end
                 return
             end
             -- Open ONLY the largest-artificial unopened group. Opening the
@@ -1258,10 +1375,11 @@ function M.placement_step(solution, norm, lines)
     end
 
     if pm.phase == "prune" then
-        -- One irreducibility probe just terminated: the build had the probed
-        -- group re-closed (the rest of the placement open). Still feasible ->
-        -- the opening was redundant, drop it permanently; infeasible (or the
-        -- probe did not converge -- conservative) -> keep it.
+        -- An UNDECIDED candidate's Phase-I probe just terminated (lpneed could
+        -- not settle it, so advance_prune armed the LP): the build had the
+        -- probed group re-closed (the rest of the placement open). Still
+        -- feasible -> the opening was redundant, drop it permanently;
+        -- infeasible (or the probe did not converge -- conservative) -> keep.
         local b = pm.prune_list[pm.prune_index]
         if b and finished and pm.arts then
             local art_tol, support_tol = placement_tolerances(pm)
@@ -1278,12 +1396,8 @@ function M.placement_step(solution, norm, lines)
         end
         pm.arts = nil
         pm.prune_index = pm.prune_index + 1
-        if not pm.prune_list[pm.prune_index] then
-            pm.prune_list = nil
-            pm.prune_index = nil
-            pm.phase = "restricted"
-        end
-        restart()
+        -- Static-clear the following candidates before arming the next probe.
+        advance_prune(solution, pm, lines)
         return
     end
 
