@@ -184,6 +184,13 @@ if feasible then
     end)
     for _, b in ipairs(prune) do
         placed[b] = nil
+        -- Same formula as the loop's: groups still closed for THIS query, i.e.
+        -- ngrp minus the trial placement (b already removed). Was written out as
+        -- a literal 0, which lost the axis exactly where it matters -- a prune
+        -- query IS "the problem with N elastics open, close one and re-decide",
+        -- and N moves as the sweep drops openings.
+        local ncl = ngrp
+        for _ in pairs(placed) do ncl = ncl - 1 end
         local res = static(placed)
         local mapped = oracle(placed)
         local o = mapped == nil and "stuck" or (mapped <= ART_TOL and "feasible" or "infeasible")
@@ -201,7 +208,7 @@ if feasible then
         end
         nq = nq + 1
         io.write(("lq seed=%s q=%d kind=prune g=%s ncl=%d s=%s/%d/%s k=%s o=%s art=%.6g agree=%s\n")
-            :format(fid, nq, b, 0, res.verdict, res.tier, res.reason,
+            :format(fid, nq, b, ncl, res.verdict, res.tier, res.reason,
                 res.nullity and tostring(res.nullity) or "-", o, mapped or -1, agree))
         if not (mapped and mapped <= ART_TOL) then placed[b] = true end
     end
