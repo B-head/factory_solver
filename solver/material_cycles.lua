@@ -321,11 +321,13 @@ end
 ---@param production_lines NormalizedProductionLine[]
 ---@param scc string[]  SCC materials, sorted (defines row order)
 ---@return number[][] A  A[i][j], i=1..#scc materials, j=1..#columns recipes
+---@return NormalizedProductionLine[] col_lines  the line behind each column j
 local function build_scc_matrix(production_lines, scc)
     local row_of = {}
     for i, m in ipairs(scc) do row_of[m] = i end
 
     local columns = {}
+    local col_lines = {}
     for _, line in ipairs(production_lines) do
         local col = nil
         local function add(var, amount)
@@ -356,7 +358,10 @@ local function build_scc_matrix(production_lines, scc)
             add(tn.typed_name_to_variable_name(line.fuel_ingredient),
                 -line.fuel_ingredient.amount_per_second)
         end
-        if col then columns[#columns + 1] = col end
+        if col then
+            columns[#columns + 1] = col
+            col_lines[#col_lines + 1] = line
+        end
     end
 
     -- Transpose into A[material][recipe].
@@ -366,7 +371,7 @@ local function build_scc_matrix(production_lines, scc)
         for j = 1, #columns do row[j] = columns[j][i] end
         A[i] = row
     end
-    return A
+    return A, col_lines
 end
 
 local feasibility_eps = 1e-9
@@ -387,7 +392,16 @@ local feasibility_eps = 1e-9
 ---@param A number[][]  A[i][j], i=1..m materials, j=1..n recipes
 ---@param m integer
 ---@param n integer
----@return boolean
+---@return boolean feasible
+---@return number[]? certificate  Only when NOT feasible: y ≥ 0 with (Aᵀy)ⱼ < 0 for
+---every recipe j -- non-negative material weights that EVERY recipe in the SCC
+---strictly destroys, which is why no positive rate vector can balance the cycle.
+---(Farkas dual of `∃x ≥ 0, Σx = 1, A·x ≥ 0`; the Gordan pair `A·x > 0` / `Aᵀy = 0`
+---is a different member of the same family and does not apply verbatim here.)
+---Recovered from the final tableau: the artificial's row, written in terms of the
+---original rows, carries material row i's multiplier in slack column n+i, and
+---Phase-1 optimality forces that entry ≤ 0. Non-unique -- which certificate the
+---simplex lands on is basis-dependent (Bland's rule).
 local function cone_feasible(A, m, n)
     if n == 0 then return false end
     local a_col = n + m + 1
@@ -466,11 +480,15 @@ local function cone_feasible(A, m, n)
         basis[leave] = enter
     end
 
-    local a_val = 0
+    local a_val, a_row = 0, nil
     for i = 1, R do
-        if basis[i] == a_col then a_val = T[i][rhs]; break end
+        if basis[i] == a_col then a_val, a_row = T[i][rhs], i; break end
     end
-    return a_val <= feasibility_eps * 100
+    if a_val <= feasibility_eps * 100 then return true end
+    if not a_row then return false end
+    local cert = {}
+    for i = 1, m do cert[i] = -T[a_row][n + i] end
+    return false, cert
 end
 
 ---True when the SCC can sustain itself at some positive recipe-rate vector
@@ -481,7 +499,40 @@ end
 ---@return boolean
 function M.is_self_sustaining(production_lines, scc)
     local A = build_scc_matrix(production_lines, scc)
-    return cone_feasible(A, #scc, A[1] and #A[1] or 0)
+    -- Pinned to ONE value: cone_feasible also returns a certificate, and every
+    -- caller here wants the bool alone.
+    local feasible = cone_feasible(A, #scc, A[1] and #A[1] or 0)
+    return feasible
+end
+
+---Research entry point (no shipped caller): the infeasibility certificate behind
+---`is_self_sustaining`. When the SCC canNOT sustain itself, returns the
+---non-negative material weights `y` for which every recipe strictly destroys the
+---y-weighted total, plus that per-recipe delta so the witness can be checked and
+---read in physical terms. See cone_feasible for the recovery and the
+---non-uniqueness caveat.
+---@param production_lines NormalizedProductionLine[]
+---@param scc string[]
+---@return {self_sustaining: boolean, weights: table<string, number>?, deltas: {recipe: string, delta: number}[]?}
+function M.self_sustaining_witness(production_lines, scc)
+    local A, col_lines = build_scc_matrix(production_lines, scc)
+    local m = #scc
+    local n = A[1] and #A[1] or 0
+    local feasible, cert = cone_feasible(A, m, n)
+    if feasible or not cert then return { self_sustaining = feasible } end
+
+    local weights = {}
+    for i = 1, m do weights[scc[i]] = cert[i] end
+    local deltas = {}
+    for j = 1, n do
+        local d = 0
+        for i = 1, m do d = d + cert[i] * A[i][j] end
+        deltas[j] = {
+            recipe = tn.typed_name_to_variable_name(col_lines[j].recipe_typed_name),
+            delta = d,
+        }
+    end
+    return { self_sustaining = false, weights = weights, deltas = deltas }
 end
 
 ---Phase-1 feasibility for the EXPORT cone
