@@ -149,6 +149,8 @@ function M.recipe_key(line) return vname(line.recipe_typed_name) end
 
 ---@class AuditProblem
 ---@field id string Unique id: "<corpus>/<file stem>" or "bundle16/<name>".
+---@field corpus string The set the problem comes from ("pyanodon", "space-age", "bundle16", ...).
+---@field group string? What problems made the same way share: an explorer dump's configuration (its file name without the seed). nil for a problem that has none.
 ---@field title string
 ---@field constraints Constraint[]
 ---@field lines NormalizedProductionLine[] The placed recipes.
@@ -162,13 +164,18 @@ function M.recipe_key(line) return vname(line.recipe_typed_name) end
 ---@param constraints Constraint[]
 ---@param lines NormalizedProductionLine[]
 ---@param meta table?
+---@param corpus string
+---@param group string?
 ---@return AuditProblem
-function M.new_problem(id, title, constraints, lines, meta)
+function M.new_problem(id, title, constraints, lines, meta, corpus, group)
     local bridges = create_problem.create_temperature_bridges(lines)
     local all = {}
     for _, line in ipairs(lines) do all[#all + 1] = line end
     for _, line in ipairs(bridges) do all[#all + 1] = line end
-    return { id = id, title = title, constraints = constraints, lines = lines, bridges = bridges, all_lines = all, meta = meta }
+    return {
+        id = id, corpus = corpus, group = group, title = title, constraints = constraints, lines = lines, bridges = bridges,
+        all_lines = all, meta = meta,
+    }
 end
 
 ---Load an explorer dump ({ meta, constraints, normalized_lines }).
@@ -181,8 +188,16 @@ function M.load_dump(path, corpus)
     local stem = (path:match("[^/\\]+$") or path):gsub("%.lua$", "")
     corpus = corpus or (path:match("([^/\\]+)[/\\][^/\\]+$")) or "dump"
     local label = prob.meta and prob.meta.target_label or "?"
+    -- The explorer names a dump seed_<seed>_<configuration> (problem_tag in
+    -- tests/chain_explorer.lua), so what follows the seed is the same for every
+    -- problem of one sweep: the group the problem belongs to.
+    local seed, group = prob.meta and prob.meta.seed, nil
+    if type(seed) == "number" and seed == math.floor(seed) then
+        local prefix = string.format("seed_%d_", seed)
+        if stem:sub(1, #prefix) == prefix and #stem > #prefix then group = stem:sub(#prefix + 1) end
+    end
     return M.new_problem(corpus .. "/" .. stem, string.format("%s (%s, target %s)", stem, corpus, tostring(label)),
-        prob.constraints, prob.normalized_lines, prob.meta)
+        prob.constraints, prob.normalized_lines, prob.meta, corpus, group)
 end
 
 ---Load one Solution out of a bundle16-style file ({ [name] = { constraints, lines } }).
@@ -192,7 +207,7 @@ end
 function M.load_bundle(path, name)
     local bundle = assert(loadfile(path))()
     local entry = assert(bundle[name], "no such Solution in the bundle: " .. tostring(name))
-    return M.new_problem("bundle16/" .. name, name .. " (hand-built factory)", entry.constraints, entry.lines, nil)
+    return M.new_problem("bundle16/" .. name, name .. " (hand-built factory)", entry.constraints, entry.lines, nil, "bundle16", nil)
 end
 
 ---Names of the Solutions in a bundle file, sorted.

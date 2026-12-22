@@ -626,6 +626,7 @@ end
 function M.facts(prob, structure, plan, ledger, references)
     local facts = books(structure, ledger)
     facts.id, facts.plan, facts.state = prob.id, plan.name, plan.state
+    facts.corpus, facts.group = prob.corpus, prob.group
     facts.recipes = #ledger.rows
     facts.structure_complete = structure.complete
     for _, name in ipairs({ "strict", "sparing", "lax" }) do
