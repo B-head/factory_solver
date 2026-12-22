@@ -351,10 +351,6 @@ function M.plan_strict(prob, structure)
     return { name = "strict", state = state, x = x or {}, rescued = rescued }
 end
 
----Reference plan "lax": the plain build. Every intermediate may be imported or
----discarded at one flat price, so the books break wherever that is cheapest.
----@param prob AuditProblem
----@return AuditPlan
 ---Reference plan "sparing": the strict plan with the makeup priced the way the
 ---problem definition ranks it -- an import, also a legitimate one, weighs far
 ---more than a surplus the recipes could have used up, and that far more than
@@ -378,6 +374,10 @@ function M.plan_sparing(prob, structure)
     return { name = "sparing", state = state, x = x or {}, rescued = rescued }
 end
 
+---Reference plan "lax": the plain build. Every intermediate may be imported or
+---discarded at one flat price, so the books break wherever that is cheapest.
+---@param prob AuditProblem
+---@return AuditPlan
 function M.plan_lax(prob)
     local ok, state, x, rescued = pcall(solve_with_rescue, prob, function()
         return { deficit_seeding = false, catalyst_closure = false, reachability_gating = false }
