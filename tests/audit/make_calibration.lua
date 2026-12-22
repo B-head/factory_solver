@@ -182,6 +182,7 @@ for _, problem_id in ipairs(problems) do
             local blind_prob = {}
             for key, value in pairs(prob) do blind_prob[key] = value end
             blind_prob.id, blind_prob.title = "calibration/" .. case.id, "(calibration case)"
+            blind_prob.corpus, blind_prob.group = "calibration", nil
             local blind_plan = { name = "(withheld)", state = plan.state, x = plan.x }
             audit.write(out_dir, case.id, facts_file, blind_prob, structure, blind_plan, ledger, shown)
             lines_expected[#lines_expected + 1] = table.concat({

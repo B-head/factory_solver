@@ -35,6 +35,7 @@ M.OUT_OF_SCALE_MACHINES = 10
 local RANK = { OK = 0, REVIEW = 1, NG = 2 }
 -- The priced reference plans of a facts record, in the order they are consulted.
 local REFERENCES = { "strict", "sparing", "lax" }
+M.REFERENCES = REFERENCES
 
 ---@param record table? A reference plan's books (facts.strict / facts.lax).
 ---@return boolean

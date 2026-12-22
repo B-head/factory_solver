@@ -3,7 +3,7 @@
 -- here from the facts lines) and the reviewer model's verdict lines.
 --
 --   lua tests/audit/aggregate.lua --sheets <dir>... [--verdicts [<label>=]<dir|file>]...
---        [--expected <file.tsv>] [--report <file.md>] [--tsv <file.tsv>]
+--        [--expected <file.tsv>] [--sample <file.tsv>] [--report <file.md>] [--tsv <file.tsv>]
 --
 --   --sheets    a directory written by make_sheets.lua (its facts*.jsonl are read).
 --   --verdicts  one reviewer run: a JSON-lines file, or a directory whose *.jsonl
@@ -12,6 +12,8 @@
 --               "summary_ja": "..." }. Repeat the flag to compare runs.
 --   --expected  known answers (calibration): tab-separated
 --               sheet, verdict, finding types (comma-separated, may be empty), origin, note.
+--   --sample    the <prefix>.tsv of make_sample.lua, when the reviewer read a drawn
+--               sample: adds, per layer, what the sheets read say about the rest.
 --   --report    write the report there as well as to stdout.
 --   --tsv       one line per sheet with both readings, for a spreadsheet.
 --
@@ -21,6 +23,7 @@ require "tests/headless_env"
 
 local A = require "tests/audit/audit_lib"
 local json_read = require "tests/audit/json_read"
+local sampling = require "tests/audit/sampling"
 local triage = require "tests/audit/triage"
 
 local VERDICTS = { "OK", "REVIEW", "NG" }
@@ -28,11 +31,11 @@ local MAX_LISTED = 400
 
 local function usage(message)
     if message then io.stderr:write(message, "\n") end
-    io.stderr:write("usage: lua tests/audit/aggregate.lua --sheets <dir>... [--verdicts [<label>=]<dir|file>]... [--expected <file.tsv>] [--report <file.md>] [--tsv <file.tsv>]\n")
+    io.stderr:write("usage: lua tests/audit/aggregate.lua --sheets <dir>... [--verdicts [<label>=]<dir|file>]... [--expected <file.tsv>] [--sample <file.tsv>] [--report <file.md>] [--tsv <file.tsv>]\n")
     os.exit(2)
 end
 
-local sheet_dirs, runs, expected_path, report_path, tsv_path = {}, {}, nil, nil, nil
+local sheet_dirs, runs, expected_path, sample_path, report_path, tsv_path = {}, {}, nil, nil, nil, nil
 do
     local i = 1
     local function value()
@@ -47,6 +50,7 @@ do
             local label, path = v:match("^([%w_%-%.]+)=(.+)$")
             runs[#runs + 1] = { label = label or ("run" .. (#runs + 1)), path = path or v }
         elseif flag == "--expected" then expected_path = value()
+        elseif flag == "--sample" then sample_path = value()
         elseif flag == "--report" then report_path = value()
         elseif flag == "--tsv" then tsv_path = value()
         else usage("unknown argument: " .. tostring(flag)) end
@@ -133,6 +137,29 @@ if expected_path then
     end
 end
 
+---What make_sample.lua drew: sheet stem -> its layer, stratum and whether it was drawn.
+---@type table<string, { layer: string, stratum: string, drawn: boolean }>?
+local sample
+if sample_path then
+    sample = {}
+    local column
+    for line in assert(io.open(sample_path, "r")):lines() do
+        local fields = {}
+        for field in (line:gsub("\r$", "") .. "\t"):gmatch("([^\t]*)\t") do fields[#fields + 1] = field end
+        if not column then
+            column = {}
+            for index, name in ipairs(fields) do column[name] = index end
+            if not (column.sheet and column.layer and column.stratum and column.drawn) then
+                usage(sample_path .. " has no sheet / layer / stratum / drawn columns: it is not a make_sample.lua <prefix>.tsv")
+            end
+        elseif fields[column.sheet] and fields[column.sheet] ~= "" then
+            sample[stem_of(fields[column.sheet])] = {
+                layer = fields[column.layer] or "", stratum = fields[column.stratum] or "", drawn = fields[column.drawn] == "1",
+            }
+        end
+    end
+end
+
 -- ---- report -------------------------------------------------------------------
 
 local out = {}
@@ -210,6 +237,31 @@ add("sheets: %d", #order)
 add("")
 add("mechanical triage: %s", counts_line(tally(triage_verdict)))
 type_table("findings of the triage:", triage_types)
+do
+    -- Trouble comes by group (the problems one explorer configuration generated),
+    -- which is what make_sample.lua leans on.
+    local groups, names, width = {}, {}, 5
+    for _, stem in ipairs(order) do
+        local _, name = sampling.group_of(sheets[stem].facts)
+        if not groups[name] then
+            groups[name] = { OK = 0, REVIEW = 0, NG = 0 }
+            names[#names + 1] = name
+            width = math.max(width, #name)
+        end
+        groups[name][triage_verdict(stem)] = groups[name][triage_verdict(stem)] + 1
+    end
+    if #names > 1 then
+        table.sort(names)
+        add("the triage by group:")
+        add("    %-" .. width .. "s %6s %6s %6s %6s  %s", "group", "sheets", "OK", "REVIEW", "NG", "not OK")
+        for _, name in ipairs(names) do
+            local counts = groups[name]
+            local total = counts.OK + counts.REVIEW + counts.NG
+            add("    %-" .. width .. "s %6d %6d %6d %6d  %5.0f%%", name, total, counts.OK, counts.REVIEW, counts.NG,
+                100 * (counts.REVIEW + counts.NG) / total)
+        end
+    end
+end
 
 for _, run in ipairs(runs) do
     local function run_verdict(stem) return run.verdicts[stem] and run.verdicts[stem].verdict end
@@ -227,6 +279,103 @@ for a = 1, #runs do
         matrix(runs[a].label .. " vs " .. runs[b].label, runs[a].label,
             function(stem) return runs[a].verdicts[stem] and runs[a].verdicts[stem].verdict end, runs[b].label,
             function(stem) return runs[b].verdicts[stem] and runs[b].verdicts[stem].verdict end)
+    end
+end
+
+if sample then
+    -- The strata of the draw, with the sheets of this run's --sheets in them.
+    local strata_of, missing = {}, 0
+    for _, layer in ipairs(sampling.LAYERS) do strata_of[layer] = {} end
+    do
+        local by_key = {}
+        for _, stem in ipairs(order) do
+            local entry = sample[stem]
+            if not entry or not strata_of[entry.layer] then
+                missing = missing + 1
+            else
+                local key = entry.layer .. "\t" .. entry.stratum
+                if not by_key[key] then
+                    by_key[key] = { name = entry.stratum, stems = {} }
+                    table.insert(strata_of[entry.layer], by_key[key])
+                end
+                table.insert(by_key[key].stems, stem)
+            end
+        end
+    end
+    local function sorted(list)
+        local copy = {}
+        for index, value in ipairs(list) do copy[index] = value end
+        table.sort(copy)
+        return table.concat(copy, ",")
+    end
+    for _, run in ipairs(runs) do
+        add("")
+        add("SAMPLE (%s) read by %s: what the sheets read say about the layer they were drawn from", sample_path, run.label)
+        add("    %-11s %7s %6s %6s %8s %9s  %-20s %s", "layer", "sheets", "drawn", "read", "differs", "findings", "estimated to differ",
+            string.format("at most (%.0f%%)", 100 * (1 - sampling.RISK)))
+        local function new_row(name)
+            return { name = name, sheets = 0, drawn = 0, read = 0, differs = 0, findings = 0, estimate = 0, unread = 0, strata = {} }
+        end
+        local rows, all = {}, new_row("all layers")
+        for _, layer in ipairs(sampling.LAYERS) do
+            if #strata_of[layer] > 0 then
+                local row = new_row(layer)
+                for _, stratum in ipairs(strata_of[layer]) do
+                    local read, differs = 0, 0
+                    for _, stem in ipairs(stratum.stems) do
+                        local reading = sample[stem].drawn and run.verdicts[stem]
+                        if sample[stem].drawn then row.drawn = row.drawn + 1 end
+                        if reading then
+                            read = read + 1
+                            if reading.verdict ~= triage_verdict(stem) then
+                                differs = differs + 1
+                            elseif sorted(reading.types) ~= sorted(triage_types(stem)) then
+                                row.findings = row.findings + 1
+                            end
+                        end
+                    end
+                    row.sheets, row.read, row.differs = row.sheets + #stratum.stems, row.read + read, row.differs + differs
+                    -- Every sheet of a stratum had the same chance, so the share
+                    -- found among the sheets read is the estimate for all of it.
+                    if read > 0 then
+                        row.estimate = row.estimate + differs * #stratum.stems / read
+                    else
+                        row.unread = row.unread + #stratum.stems
+                    end
+                    row.strata[#row.strata + 1] = { sheets = #stratum.stems, read = read }
+                end
+                for _, name in ipairs({ "sheets", "drawn", "read", "differs", "findings", "estimate", "unread" }) do
+                    all[name] = all[name] + row[name]
+                end
+                for _, stratum in ipairs(row.strata) do all.strata[#all.strata + 1] = stratum end
+                rows[#rows + 1] = row
+            end
+        end
+        rows[#rows + 1] = all
+        for _, row in ipairs(rows) do
+            local estimate = string.format("%.1f (%.1f%%)", row.estimate, 100 * row.estimate / row.sheets)
+            local bound = "-"
+            if row.differs == 0 then
+                local most = sampling.clean_bound(row.strata, sampling.RISK)
+                bound = string.format("%d (%.1f%%)", most, 100 * most / row.sheets)
+            end
+            add("    %-11s %7d %6d %6d %8d %9d  %-20s %s", row.name, row.sheets, row.drawn, row.read, row.differs, row.findings,
+                estimate .. (row.unread > 0 and " +?" or ""), bound)
+        end
+        add("    differs: the reviewer's verdict is not the triage's. findings: the same verdict, other finding types.")
+        add("    at most: only where nothing differs -- with a difference on the table, settle it and draw the layer again.")
+        if all.unread > 0 then
+            add("    +?: %d sheet(s) sit in strata of which nothing was read; the estimate leaves them out, the bound counts them in full.", all.unread)
+        end
+        if all.drawn > all.read then
+            add("    %d drawn sheet(s) have no verdict yet: until they do, the numbers lean on whichever sheets were read first.", all.drawn - all.read)
+        end
+        local outside = 0
+        for stem in pairs(run.verdicts) do
+            if not (sample[stem] and sample[stem].drawn) then outside = outside + 1 end
+        end
+        if outside > 0 then add("    %d verdict(s) are for sheets the sample did not draw; they are left out here.", outside) end
+        if missing > 0 then add("    %d sheet(s) of --sheets are not in the sample file; they are left out here.", missing) end
     end
 end
 
@@ -336,7 +485,7 @@ end
 
 if tsv_path then
     local file = assert(io.open(tsv_path, "w"))
-    local header = { "sheet", "id", "plan", "machines", "triage", "triage_findings" }
+    local header = { "sheet", "id", "group", "plan", "machines", "triage", "triage_findings" }
     for _, run in ipairs(runs) do
         header[#header + 1] = run.label
         header[#header + 1] = run.label .. "_findings"
@@ -346,8 +495,9 @@ if tsv_path then
     file:write(table.concat(header, "\t"), "\n")
     for _, stem in ipairs(order) do
         local facts = sheets[stem].facts
+        local _, group = sampling.group_of(facts)
         local row = {
-            stem, tostring(facts.id), tostring(facts.plan), string.format("%.6g", facts.machines or 0),
+            stem, tostring(facts.id), group, tostring(facts.plan), string.format("%.6g", facts.machines or 0),
             triage_verdict(stem), table.concat(triage_types(stem), ","),
         }
         for _, run in ipairs(runs) do
