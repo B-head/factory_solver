@@ -1,0 +1,363 @@
+---@diagnostic disable: undefined-global
+-- Join the audit's two readers and report: the mechanical triage (recomputed
+-- here from the facts lines) and the reviewer model's verdict lines.
+--
+--   lua tests/audit/aggregate.lua --sheets <dir>... [--verdicts [<label>=]<dir|file>]...
+--        [--expected <file.tsv>] [--report <file.md>] [--tsv <file.tsv>]
+--
+--   --sheets    a directory written by make_sheets.lua (its facts*.jsonl are read).
+--   --verdicts  one reviewer run: a JSON-lines file, or a directory whose *.jsonl
+--               are read together. Each line is { "sheet": "<file stem>",
+--               "verdict": "OK"|"NG"|"REVIEW", "findings": [ { "type", "evidence" } ],
+--               "summary_ja": "..." }. Repeat the flag to compare runs.
+--   --expected  known answers (calibration): tab-separated
+--               sheet, verdict, finding types (comma-separated, may be empty), origin, note.
+--   --report    write the report there as well as to stdout.
+--   --tsv       one line per sheet with both readings, for a spreadsheet.
+--
+-- Exit status: 0 always (this is a report, not a gate). Run from the repo root.
+
+require "tests/headless_env"
+
+local A = require "tests/audit/audit_lib"
+local json_read = require "tests/audit/json_read"
+local triage = require "tests/audit/triage"
+
+local VERDICTS = { "OK", "REVIEW", "NG" }
+local MAX_LISTED = 400
+
+local function usage(message)
+    if message then io.stderr:write(message, "\n") end
+    io.stderr:write("usage: lua tests/audit/aggregate.lua --sheets <dir>... [--verdicts [<label>=]<dir|file>]... [--expected <file.tsv>] [--report <file.md>] [--tsv <file.tsv>]\n")
+    os.exit(2)
+end
+
+local sheet_dirs, runs, expected_path, report_path, tsv_path = {}, {}, nil, nil, nil
+do
+    local i = 1
+    local function value()
+        i = i + 1
+        return arg[i] or usage("missing value for " .. arg[i - 1])
+    end
+    while i <= #arg do
+        local flag = arg[i]
+        if flag == "--sheets" then sheet_dirs[#sheet_dirs + 1] = value()
+        elseif flag == "--verdicts" then
+            local v = value()
+            local label, path = v:match("^([%w_%-%.]+)=(.+)$")
+            runs[#runs + 1] = { label = label or ("run" .. (#runs + 1)), path = path or v }
+        elseif flag == "--expected" then expected_path = value()
+        elseif flag == "--report" then report_path = value()
+        elseif flag == "--tsv" then tsv_path = value()
+        else usage("unknown argument: " .. tostring(flag)) end
+        i = i + 1
+    end
+end
+if #sheet_dirs == 0 then usage("--sheets is required") end
+
+local function stem_of(name) return (name:gsub("%.md$", "")) end
+
+-- ---- read ---------------------------------------------------------------------
+
+---@type table<string, table> sheet stem -> { facts, triage }
+local sheets = {}
+---@type string[]
+local order = {}
+for _, dir in ipairs(sheet_dirs) do
+    for _, path in ipairs(A.list_files(dir, "^facts.*%.jsonl$")) do
+        local records, rejected = json_read.read_lines(path)
+        if #rejected > 0 then io.stderr:write(string.format("%s: %d unreadable line(s)\n", path, #rejected)) end
+        for _, facts in ipairs(records) do
+            local stem = stem_of(facts.sheet or "")
+            if not sheets[stem] then order[#order + 1] = stem end
+            sheets[stem] = { facts = facts, triage = triage.triage(facts) }
+        end
+    end
+end
+table.sort(order)
+
+---@param text any
+---@return string? "OK" | "REVIEW" | "NG"
+local function normal_verdict(text)
+    if type(text) ~= "string" then return nil end
+    local upper = text:upper()
+    if upper == "OK" or upper == "NG" or upper == "REVIEW" then return upper end
+    if text == "要確認" then return "REVIEW" end
+    return nil
+end
+
+for _, run in ipairs(runs) do
+    run.verdicts, run.rejected, run.unknown, run.duplicates = {}, 0, {}, 0
+    -- A path ending in .jsonl is one file; anything else is a directory of them.
+    local paths = run.path:match("%.jsonl$") and { run.path } or A.list_files(run.path, "%.jsonl$")
+    for _, path in ipairs(paths) do
+        local records, rejected = json_read.read_lines(path)
+        run.rejected = run.rejected + #rejected
+        for _, record in ipairs(records) do
+            local stem = stem_of(tostring(record.sheet or ""))
+            local verdict = normal_verdict(record.verdict)
+            if not sheets[stem] then
+                run.unknown[#run.unknown + 1] = stem
+            elseif not verdict then
+                run.rejected = run.rejected + 1
+            else
+                if run.verdicts[stem] then run.duplicates = run.duplicates + 1 end
+                local types = {}
+                for _, finding in ipairs(type(record.findings) == "table" and record.findings or {}) do
+                    if type(finding) == "table" and type(finding.type) == "string" then types[#types + 1] = finding.type end
+                end
+                run.verdicts[stem] = {
+                    verdict = verdict, types = types,
+                    summary = type(record.summary_ja) == "string" and record.summary_ja or "",
+                }
+            end
+        end
+    end
+end
+
+---@type table<string, { verdict: string, types: string[], origin: string, note: string }>?
+local expected
+if expected_path then
+    expected = {}
+    for line in assert(io.open(expected_path, "r")):lines() do
+        if line:find("%S") and not line:match("^#") then
+            local fields = {}
+            for field in (line .. "\t"):gmatch("([^\t]*)\t") do fields[#fields + 1] = field end
+            local verdict = normal_verdict(fields[2])
+            if verdict then
+                local types = {}
+                for name in (fields[3] or ""):gmatch("[^,%s]+") do types[#types + 1] = name end
+                expected[stem_of(fields[1])] = { verdict = verdict, types = types, origin = fields[4] or "", note = fields[5] or "" }
+            end
+        end
+    end
+end
+
+-- ---- report -------------------------------------------------------------------
+
+local out = {}
+local function add(...) out[#out + 1] = string.format(...) end
+
+local function tally(get)
+    local counts = { OK = 0, REVIEW = 0, NG = 0, total = 0 }
+    for _, stem in ipairs(order) do
+        local verdict = get(stem)
+        if verdict then
+            counts[verdict] = counts[verdict] + 1
+            counts.total = counts.total + 1
+        end
+    end
+    return counts
+end
+
+local function counts_line(counts)
+    return string.format("OK %d / REVIEW %d / NG %d (of %d)", counts.OK, counts.REVIEW, counts.NG, counts.total)
+end
+
+local function type_table(title, get_types)
+    local counts, names = {}, {}
+    for _, stem in ipairs(order) do
+        for _, name in ipairs(get_types(stem) or {}) do
+            if not counts[name] then counts[name] = 0; names[#names + 1] = name end
+            counts[name] = counts[name] + 1
+        end
+    end
+    table.sort(names, function(a, b)
+        if counts[a] ~= counts[b] then return counts[a] > counts[b] end
+        return a < b
+    end)
+    add("%s", title)
+    if #names == 0 then add("    (none)") end
+    for _, name in ipairs(names) do add("    %-24s %d", name, counts[name]) end
+end
+
+---Confusion matrix of two readings over the sheets both have.
+local function matrix(title, row_name, get_row, column_name, get_column)
+    local cells, both, same = {}, 0, 0
+    for _, r in ipairs(VERDICTS) do
+        cells[r] = {}
+        for _, c in ipairs(VERDICTS) do cells[r][c] = 0 end
+    end
+    for _, stem in ipairs(order) do
+        local r, c = get_row(stem), get_column(stem)
+        if r and c then
+            cells[r][c] = cells[r][c] + 1
+            both = both + 1
+            if r == c then same = same + 1 end
+        end
+    end
+    add("%s: %d of %d agree (%.1f%%)", title, same, both, both > 0 and 100 * same / both or 0)
+    add("    %-18s %s", row_name .. " \\ " .. column_name, "OK      REVIEW  NG")
+    for _, r in ipairs(VERDICTS) do
+        add("    %-18s %-7d %-7d %-7d", r, cells[r].OK, cells[r].REVIEW, cells[r].NG)
+    end
+    return same, both
+end
+
+local function triage_verdict(stem) return sheets[stem].triage.verdict end
+local function triage_types(stem)
+    local types = {}
+    for _, finding in ipairs(sheets[stem].triage.findings) do types[#types + 1] = finding.type end
+    return types
+end
+local function describe(verdict, types)
+    if not verdict then return "-" end
+    return verdict .. (#types > 0 and (" [" .. table.concat(types, ", ") .. "]") or "")
+end
+
+add("AUDIT SUMMARY")
+add("sheets: %d", #order)
+add("")
+add("mechanical triage: %s", counts_line(tally(triage_verdict)))
+type_table("findings of the triage:", triage_types)
+
+for _, run in ipairs(runs) do
+    local function run_verdict(stem) return run.verdicts[stem] and run.verdicts[stem].verdict end
+    local counts = tally(run_verdict)
+    add("")
+    add("reviewer run %s: %s", run.label, counts_line(counts))
+    add("    sheets without a verdict: %d | unreadable verdict lines: %d | verdicts for unknown sheets: %d | repeated sheets: %d",
+        #order - counts.total, run.rejected, #run.unknown, run.duplicates)
+    type_table("findings of " .. run.label .. ":", function(stem) return run.verdicts[stem] and run.verdicts[stem].types end)
+    matrix("triage vs " .. run.label, "triage", triage_verdict, run.label, run_verdict)
+end
+for a = 1, #runs do
+    for b = a + 1, #runs do
+        add("")
+        matrix(runs[a].label .. " vs " .. runs[b].label, runs[a].label,
+            function(stem) return runs[a].verdicts[stem] and runs[a].verdicts[stem].verdict end, runs[b].label,
+            function(stem) return runs[b].verdicts[stem] and runs[b].verdicts[stem].verdict end)
+    end
+end
+
+if expected then
+    local function expected_verdict(stem) return expected[stem] and expected[stem].verdict end
+    add("")
+    add("KNOWN ANSWERS (%s)", expected_path)
+    local readers = { { label = "triage", get = triage_verdict, types = triage_types } }
+    for _, run in ipairs(runs) do
+        readers[#readers + 1] = {
+            label = run.label,
+            get = function(stem) return run.verdicts[stem] and run.verdicts[stem].verdict end,
+            types = function(stem) return run.verdicts[stem] and run.verdicts[stem].types or {} end,
+        }
+    end
+    for _, reader in ipairs(readers) do
+        add("")
+        matrix("expected vs " .. reader.label, "expected", expected_verdict, reader.label, reader.get)
+        -- Accuracy per origin of the known answer.
+        local by_origin, origins = {}, {}
+        for _, stem in ipairs(order) do
+            local want, got = expected[stem], reader.get(stem)
+            if want and got then
+                local entry = by_origin[want.origin]
+                if not entry then
+                    entry = { same = 0, total = 0 }
+                    by_origin[want.origin] = entry
+                    origins[#origins + 1] = want.origin
+                end
+                entry.total = entry.total + 1
+                if want.verdict == got then entry.same = entry.same + 1 end
+            end
+        end
+        table.sort(origins)
+        for _, origin in ipairs(origins) do
+            add("    origin %-22s %d of %d", origin, by_origin[origin].same, by_origin[origin].total)
+        end
+        local listed = 0
+        for _, stem in ipairs(order) do
+            local want, got = expected[stem], reader.get(stem)
+            if want and got and want.verdict ~= got then
+                listed = listed + 1
+                add("    MISS %s: expected %s, %s says %s%s", stem, describe(want.verdict, want.types), reader.label,
+                    describe(got, reader.types(stem)), want.note ~= "" and ("  (" .. want.note .. ")") or "")
+            end
+        end
+        if listed == 0 then add("    no miss") end
+    end
+end
+
+if #runs > 0 then
+    add("")
+    add("WHERE THE READERS DISAGREE (each of these is worth a look)")
+    local listed = 0
+    for _, stem in ipairs(order) do
+        local differs = false
+        for _, run in ipairs(runs) do
+            local reading = run.verdicts[stem]
+            if reading and reading.verdict ~= triage_verdict(stem) then differs = true end
+        end
+        if differs then
+            listed = listed + 1
+            if listed <= MAX_LISTED then
+                add("- %s", stem)
+                add("    triage: %s", describe(triage_verdict(stem), triage_types(stem)))
+                for _, run in ipairs(runs) do
+                    local reading = run.verdicts[stem]
+                    if reading then add("    %s: %s  %s", run.label, describe(reading.verdict, reading.types), reading.summary) end
+                end
+            end
+        end
+    end
+    if listed == 0 then add("(nowhere)") end
+    if listed > MAX_LISTED then add("(+%d more; see the --tsv output)", listed - MAX_LISTED) end
+end
+
+add("")
+add("SHEETS THAT ARE NOT OK FOR THE TRIAGE")
+do
+    local listed = 0
+    for _, wanted in ipairs({ "NG", "REVIEW" }) do
+        for _, stem in ipairs(order) do
+            if triage_verdict(stem) == wanted then
+                listed = listed + 1
+                if listed <= MAX_LISTED then
+                    local details = {}
+                    for _, finding in ipairs(sheets[stem].triage.findings) do
+                        details[#details + 1] = string.format("%s: %s", finding.type, finding.detail)
+                    end
+                    add("- %s %s", wanted, stem)
+                    add("    %s", table.concat(details, " | "))
+                end
+            end
+        end
+    end
+    if listed == 0 then add("(none)") end
+    if listed > MAX_LISTED then add("(+%d more; see the --tsv output)", listed - MAX_LISTED) end
+end
+
+local text = table.concat(out, "\n") .. "\n"
+io.write(text)
+if report_path then
+    local file = assert(io.open(report_path, "w"))
+    file:write(text)
+    file:close()
+end
+
+if tsv_path then
+    local file = assert(io.open(tsv_path, "w"))
+    local header = { "sheet", "id", "plan", "machines", "triage", "triage_findings" }
+    for _, run in ipairs(runs) do
+        header[#header + 1] = run.label
+        header[#header + 1] = run.label .. "_findings"
+        header[#header + 1] = run.label .. "_summary"
+    end
+    if expected then header[#header + 1] = "expected" end
+    file:write(table.concat(header, "\t"), "\n")
+    for _, stem in ipairs(order) do
+        local facts = sheets[stem].facts
+        local row = {
+            stem, tostring(facts.id), tostring(facts.plan), string.format("%.6g", facts.machines or 0),
+            triage_verdict(stem), table.concat(triage_types(stem), ","),
+        }
+        for _, run in ipairs(runs) do
+            local reading = run.verdicts[stem]
+            row[#row + 1] = reading and reading.verdict or ""
+            row[#row + 1] = reading and table.concat(reading.types, ",") or ""
+            row[#row + 1] = reading and (reading.summary:gsub("[\t\r\n]", " ")) or ""
+        end
+        if expected then row[#row + 1] = expected[stem] and expected[stem].verdict or "" end
+        file:write(table.concat(row, "\t"), "\n")
+    end
+    file:close()
+end
