@@ -852,6 +852,7 @@ end
 ---@field reachability_gating boolean?  Default FALSE (plain). HARD gate: deny |shortage_source| to reachable materials (they must run their chain). Default (off) is the un-gated plain problem -- every produced+consumed material gets a flat |shortage_source|. On: deny the hatch to reachable materials (the legacy gated path). The shipped build also offers a SOFT replacement via reachability_soft_gate_k (below); the hard gate is retained for the A/B and for fixtures that still assert the deny-the-hatch behaviour.
 ---@field reachability_soft_gate_k number?  SOFT gate (the shipped replacement for the hard reachability_gating): instead of denying the hatch to a reachable material, emit its |shortage_source| at elastic_cost * k (k >> 1), so running the chain beats the penalised import. Reproduces the gate as a cost using create_problem's OWN reachability verdict (active lines + deficit seeds + catalyst closure). k must stay below target_cost/elastic_cost (= 2^10) so a reachable shortage never undercuts target relaxation; the shipped value is 256. Applies only to reachable, non-deficit materials; unreachable materials keep the flat elastic_cost hatch (their import-vs-fabricate is observe_price's job via shortage_cost_overrides). nil leaves the hatch flat.
 ---@field shortage_cost_overrides table<string, number>?  Per-material multiplier on the |shortage_source| objective (cost = elastic_cost * mult), keyed by material variable name. Plain string-keyed table, storage-safe and deterministic. Applied regardless of gating and takes precedence over reachability_soft_gate_k. This is solver/observe_price's production channel: it reprices the unreachable self-sustaining catalyst shortages so the placed cycle fabricates instead of penalty-importing. Absent materials keep their gate/flat cost. nil leaves costs unchanged.
+---@field surplus_cost_overrides table<string, number>?  Per-material multiplier on the |surplus_sink| objective (cost = the surplus_sink class base * mult), keyed by material variable name -- the dump-side mirror of shortage_cost_overrides, storage-safe and deterministic the same way. The essential-set norm's channel (manage/pre_solve.lua M.essential_step / solver/essential_set.lua): a dump the line set structurally cannot avoid is priced at the source tier instead of the waste tier. Absent materials keep the flat cost. nil leaves costs unchanged.
 ---@field shortage_cost_fn (fun(constraint_name: string, is_reachable: boolean): number)?  Research only. When set (and reachability_gating is off so the hatch is un-gated), the un-gated |shortage_source| objective is priced by this callback instead of the flat elastic_cost -- the hook for the tilted-cost experiment. is_reachable is create_problem's OWN reachability verdict (the same set the gate uses: active lines + deficit seeds + catalyst closure), so a "soft gate" can lift only reachable materials and leave unreachable ones their cheap import hatch. The caller may also close over any precomputed signal (e.g. M.compute_reachability_depth). nil leaves the flat elastic_cost in place.
 ---@field deficit_exclude table<string, true>?  Research only. Materials never to seed as deficits / closure primers, even when the heuristics pick them. Lets a probe ask the leave-one-out reachability question -- is a seeded material reachable WITHOUT its own seed (a seed otherwise extends reachability to itself, so the shipped build cannot answer it). The excluded material keeps its plain |shortage_source| hatch, so shortage_cost_fn fires for it and reports the leave-one-out verdict. nil excludes nothing.
 ---@field surplus_cost_fn (fun(constraint_name: string): number)?  Research only. Re-prices the |surplus_sink| (over-production / byproduct disposal) objective instead of the flat elastic_cost. Lowering surplus relative to shortage tests the "byproduct disposal is bookkeeping, not real economic cost" hypothesis: a chain whose cost is byproduct-dominated should beat the import, while a raw-dominated chain (genuine resource spend) is unaffected. nil leaves the flat elastic_cost in place.
@@ -900,6 +901,9 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
     -- reachable materials, unreachable ones stay flat.
     local opt_soft_gate_k = options.reachability_soft_gate_k
     local opt_shortage_cost_overrides = options.shortage_cost_overrides
+    -- The dump-side mirror of shortage_cost_overrides (the essential-set norm):
+    -- a per-material multiplier on the |surplus_sink| objective.
+    local opt_surplus_cost_overrides = options.surplus_cost_overrides
     -- Research probe (machine-polish vs plain-epsilon comparison): overrides
     -- the flat recipe_epsilon tier. nil keeps the shipped 2^-10; the per-key
     -- jitter scales with it (it is a fraction OF the tier).
@@ -1163,6 +1167,13 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
             and not (opt_sink_exclude and opt_sink_exclude[constraint_name]) then
             local elastic_name = vk.surplus_sink(constraint_name)
             local surplus_cost = resolve_class_cost(opt_class_cost, "surplus_sink")
+            -- Per-material override (the essential-set norm): scales the class
+            -- base, so it composes with a class_cost.surplus_sink override.
+            if opt_surplus_cost_overrides then
+                local mult = opt_surplus_cost_overrides[constraint_name]
+                if mult then surplus_cost = surplus_cost * mult end
+            end
+            -- Research-only callback, authoritative when set (headless ablation).
             if opt_surplus_cost_fn then
                 surplus_cost = opt_surplus_cost_fn(constraint_name)
             end

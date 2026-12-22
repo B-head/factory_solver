@@ -123,6 +123,36 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
+    name = "surplus_cost_overrides scales the surplus_sink class base per material",
+    -- The dump-side mirror of shortage_cost_overrides (the essential-set norm's
+    -- channel): a multiplier on the class base, for the named materials only.
+    run = function()
+        local function build(options)
+            return cp.create_problem("surplus-overrides", non_bridge_constraints(),
+                non_bridge_lines(), nil, options)
+        end
+        local sink, hatch = "|surplus_sink|item/mid/normal", "|shortage_source|item/mid/normal"
+
+        local problem = build({ surplus_cost_overrides = { ["item/mid/normal"] = 2 ^ -10 } })
+        harness.assert_near(problem.primals[sink].cost, 1, 1e-12,
+            "the named material's dump is scaled from the default tier")
+        harness.assert_near(problem.primals[hatch].cost, 2 ^ 10, 1e-9,
+            "the import side is a separate channel")
+
+        problem = build({ surplus_cost_overrides = { ["item/other/normal"] = 2 ^ -10 } })
+        harness.assert_near(problem.primals[sink].cost, 2 ^ 10, 1e-9,
+            "an absent material keeps the flat tier")
+
+        problem = build({
+            class_cost = { surplus_sink = 64 },
+            surplus_cost_overrides = { ["item/mid/normal"] = 0.5 },
+        })
+        harness.assert_near(problem.primals[sink].cost, 32, 1e-9,
+            "the multiplier scales the overridden class base")
+    end,
+})
+
+table.insert(cases, {
     name = "class_quad puts a diagonal quadratic on every steerable class and flips has_quad",
     run = function()
         local class_quad = {
