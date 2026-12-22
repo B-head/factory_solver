@@ -1321,14 +1321,14 @@ fixtures.target_rescue = {
 ---to the terminal copper-cable -- because it separates this norm from every
 ---flat-priced one. The loop gains a copper-plate per turn, so no potential
 ---prices either cycle material: the classification finds both DERIVED, and the
----norm prices an import of either above the target itself. The plan therefore
----runs the loop on imported iron (a legitimate raw), where "legacy" imports
----iron-gear-wheel and leaves recipe a idle (the 2000-iron chain costs more than
----the flat shortage tier). Same shape as the headless
----tests/cases/lp_essential_state_machine.lua "a derived import loses to
----fabrication" case, on real prototypes and the real on_tick pump: build ->
----classification job -> priced rebuild -> solve. Asserted by
----check_essential_norm after the pump settles. Base game only (data_test.lua).
+---norm builds neither an import hatch. The plan therefore runs the loop on
+---imported iron (a legitimate raw), where "legacy" imports iron-gear-wheel and
+---leaves recipe a idle (the 2000-iron chain costs more than the flat shortage
+---tier). Same shape as the headless tests/cases/lp_essential_state_machine.lua
+---"a derived material has no import hatch" case, on real prototypes and the
+---real on_tick pump: plain build -> classification job -> shaped rebuild ->
+---solve. Asserted by check_essential_norm after the pump settles. Base game
+---only (data_test.lua).
 fixtures.essential_norm = {
     requires = {},
     ---@param solution Solution
@@ -1800,11 +1800,12 @@ end
 ---from any other: "legacy" finishes the same fixture too, importing a cycle
 ---material. Asserts (a) "finished"; (b) the classification ran and settled (the
 ---state is on the solution, no job is left in flight, the result is attached);
----(c) both cycle materials came out DERIVED on the import side (their import
----multiplier is above the flat tier's 1); (d) no import of an intermediate and
+---(c) both cycle materials came out DERIVED on the import side, so the solved
+---build holds no import hatch for either; (d) no import of an intermediate and
 ---no relaxed target (|shortage_source| / |elastic| all ~0 -- the iron the loop
----burns leaves as |initial_source| makeup, which is legitimate and not counted);
----and (e) all three placed recipes run, the costly entry recipe a included.
+---burns is drawn as |initial_source| raw input, which is legitimate and not
+---counted); and (e) all three placed recipes run, the costly entry recipe a
+---included.
 ---Returns "OK: ..." or "ERROR: <detail>".
 ---@return string
 function M.check_essential_norm()
@@ -1825,24 +1826,29 @@ function M.check_essential_norm()
     if es.job then
         return "ERROR: a classification job is still in flight on a finished solve"
     end
-    local sides, shortage = es.sides, es.shortage
-    if not (sides and sides.import and sides.dump and shortage and es.surplus) then
+    local sides, derived = es.sides, es.derived
+    if not (sides and sides.import and sides.dump and es.shortage and es.surplus and derived) then
         return "ERROR: the finished classification carries no result"
     end
 
-    -- Neither cycle material is a legitimate import position.
+    -- Neither cycle material is a legitimate import position: the
+    -- classification lists both as derived, and the solved build has no import
+    -- hatch for either.
+    local primals = solution.problem and solution.problem.primals or {}
     for _, item in ipairs({ "copper-plate", "iron-gear-wheel" }) do
         local key = tn.typed_name_to_variable_name(tn.create_typed_name("item", item))
-        local multiplier = shortage[key]
-        if not (multiplier and multiplier > 1) then
-            return "ERROR: " .. key .. " is not priced as a derived import (multiplier " ..
-                tostring(multiplier) .. ")"
+        if not derived[key] then
+            return "ERROR: " .. key .. " is not classified as a derived import"
+        end
+        for _, primal in pairs(primals) do
+            if primal.kind == "shortage_source" and primal.material == key then
+                return "ERROR: the solved build still holds an import hatch for " .. key
+            end
         end
     end
 
     -- The plan: nothing in the cycle is imported and the target is met.
     local x = solution.raw_variables and solution.raw_variables.x or {}
-    local primals = solution.problem and solution.problem.primals or {}
     local cheat = 0
     for k, v in pairs(x) do
         local p = primals[k]
