@@ -13,10 +13,12 @@
 --               the same problems): the triage reads the problem differently
 --               than it did then -- what a change to the solver did.
 --   flagged     the triage says NG or REVIEW.
---   ok_differs  OK, but a reference plan is another plan or the tighten plan
---               found something: the triage weighed a difference and let it
---               pass, which is where a wrong OK would sit.
---   ok_same     OK, and every reference plan is the audited plan again.
+--   ok_differs  OK, but a reference plan is another plan, the tighten plan
+--               found something, or the trim plan showed work that a rule
+--               looked at and let pass: the triage weighed a difference, which
+--               is where a wrong OK would sit.
+--   ok_same     OK, and nothing of that kind: every priced reference plan is
+--               the audited plan again.
 --
 -- --size gives each layer its number of sheets (default changed=60, flagged=60,
 -- ok_differs=60, ok_same=40; 0 leaves a layer unread). A layer is split into
@@ -113,6 +115,7 @@ if #sheet_dirs == 0 or not out_prefix then usage("--sheets and --out are require
 ---@field verdict "OK"|"REVIEW"|"NG" The triage's.
 ---@field types string[] Finding types of the triage, in its order.
 ---@field first_type string? The first finding that carries the verdict.
+---@field weighed boolean The trim plan showed something a rule of the triage looked at and let pass.
 ---@field layer string
 ---@field stratum string
 ---@field change string? With --previous: how the triage's reading moved ("OK to NG", "NG, other findings").
@@ -139,7 +142,8 @@ do
                 local corpus, group = sampling.group_of(facts)
                 local sheet = {
                     stem = stem, facts = facts, corpus = corpus, group = group,
-                    verdict = reading.verdict, types = types, first_type = first_type, drawn = false,
+                    verdict = reading.verdict, types = types, first_type = first_type,
+                    weighed = #reading.weighed > 0, drawn = false,
                 }
                 if not by_stem[stem] then sheets[#sheets + 1] = sheet else sheets[by_stem[stem]] = sheet end
                 by_stem[stem] = by_stem[stem] or #sheets
@@ -197,8 +201,9 @@ for _, name in ipairs(group_names) do
     groups[name].prone = groups[name].flagged / groups[name].sheets >= prone_rate
 end
 
----Did the triage have a difference to weigh: a reference plan that is not the
----audited plan (or did not finish), or a tighten plan that found something?
+---Did the triage have a difference to weigh: a priced reference plan that is not
+---the audited plan (or did not finish), or a tighten plan that found something?
+---(What the trim plan showed is for the triage to say: its `weighed`.)
 ---@param facts table
 ---@return boolean
 local function has_difference(facts)
@@ -227,7 +232,7 @@ local function place(sheet)
         end
     end
     if sheet.verdict ~= "OK" then return "flagged", sheet.first_type or "(no finding)" end
-    return has_difference(sheet.facts) and "ok_differs" or "ok_same", sheet.group
+    return (has_difference(sheet.facts) or sheet.weighed) and "ok_differs" or "ok_same", sheet.group
 end
 
 -- The layers whose strata are the groups.
