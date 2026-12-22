@@ -1,0 +1,659 @@
+---@diagnostic disable: undefined-global
+-- Renders one audited plan as a text sheet (for the reviewer) and as a plain
+-- facts record (for the mechanical triage and the aggregation). See
+-- tests/audit/README.md.
+--
+-- The sheet states only what can be computed: the targets, the books, the
+-- structure of the recipe set, and what the reference formulations do with the
+-- same problem. It passes no judgment -- that is the reviewer's job, guided by
+-- tests/audit/RUBRIC.md.
+
+local A = require "tests/audit/audit_lib"
+
+local M = {}
+
+-- List caps, so a pyanodon-size sheet stays readable.
+local MAX_PARTNERS = 6
+local MAX_GROUPS = 10
+local MAX_GROUP_MEMBERS = 8
+local MAX_BOUNDARY = 40
+local MAX_TRACES = 12
+local MAX_REFERENCE_ROWS = 8
+
+---@param v number
+---@return string
+local function num(v)
+    if v == 0 then return "0" end
+    local a = math.abs(v)
+    if a >= 1e6 or a < 1e-3 then return string.format("%.3g", v) end
+    if a >= 100 then return string.format("%.1f", v) end
+    return string.format("%.4g", v)
+end
+M.num = num
+
+local function pct(part, whole)
+    if whole <= 0 then return "-" end
+    local p = 100 * part / whole
+    if p > 99.95 then return "100%" end
+    if p < 0.05 then return "<0.1%" end
+    return string.format("%.1f%%", p)
+end
+
+---"x12" style factor of a over b, for a reader who should not have to divide.
+local function times(a, b)
+    if b <= 0 or a <= 0 then return "-" end
+    local r = a / b
+    if r >= 100 then return string.format("x%.0f", r) end
+    if r >= 10 then return string.format("x%.1f", r) end
+    if r >= 0.1 then return string.format("x%.2f", r) end
+    return string.format("x%.2g", r)
+end
+
+---"-37%" style change from a to b.
+local function change(from, to)
+    if from <= 0 then return "new" end
+    if to <= 0 then return "gone" end
+    local p = 100 * (to - from) / from
+    if math.abs(p) < 0.05 then return "unchanged" end
+    return string.format("%+.1f%%", p)
+end
+
+---A total in the solver's units, for the reader.
+local function units(v) return num(v) .. " units/s" end
+
+---A difference with its sign ("+0.33", "-11.31", "0").
+local function signed(v)
+    if math.abs(v) < 5e-7 then return "0" end
+    return (v > 0 and "+" or "") .. num(v)
+end
+
+local function ref(row) return string.format("#%d %s", row.index, row.label) end
+
+---Label lookup for material keys that appear in structure groups.
+local function labels_of(ledger, keys, cap)
+    local names = {}
+    for i, key in ipairs(keys) do
+        if i > cap then names[#names + 1] = string.format("+%d more", #keys - cap); break end
+        local m = ledger.materials[key]
+        names[#names + 1] = m and m.label or key
+    end
+    return "{" .. table.concat(names, ", ") .. "}"
+end
+
+local function groups_with(ledger, groups, key)
+    local out = {}
+    for _, group in ipairs(groups) do
+        for _, member in ipairs(group) do
+            if member == key then out[#out + 1] = group; break end
+        end
+    end
+    local parts = {}
+    for i, group in ipairs(out) do
+        if i > MAX_GROUPS then parts[#parts + 1] = string.format("(+%d more groups)", #out - MAX_GROUPS); break end
+        parts[#parts + 1] = labels_of(ledger, group, MAX_GROUP_MEMBERS)
+    end
+    return table.concat(parts, " ")
+end
+
+local function partners(list)
+    local entries = {}
+    for _, p in ipairs(list) do
+        if not p.row.bridge then entries[#entries + 1] = { row = p.row, rate = p.row.machines * p.per } end
+    end
+    table.sort(entries, function(a, b)
+        if a.rate ~= b.rate then return a.rate > b.rate end
+        return a.row.index < b.row.index
+    end)
+    local parts, hidden_idle, hidden_running = {}, 0, 0
+    for i, e in ipairs(entries) do
+        if i <= MAX_PARTNERS then
+            parts[#parts + 1] = e.row.idle and (ref(e.row) .. " (idle)") or string.format("%s (%s/s)", ref(e.row), num(e.rate))
+        elseif e.row.idle then
+            hidden_idle = hidden_idle + 1
+        else
+            hidden_running = hidden_running + 1
+        end
+    end
+    if hidden_running > 0 then parts[#parts + 1] = string.format("+%d more running", hidden_running) end
+    if hidden_idle > 0 then parts[#parts + 1] = string.format("+%d more idle", hidden_idle) end
+    if #parts == 0 then return "(only temperature relabelling)" end
+    return table.concat(parts, "; ")
+end
+
+---The part of a production target that is covered by importing the target
+---material itself; 0 for an input budget and for a trace.
+---@param target AuditTarget
+---@return number
+local function target_import(target)
+    if target.kind ~= "material" or target.role == "input" then return 0 end
+    if target.imported < A.TRACE_SHARE * (target.made + target.imported) then return 0 end
+    return target.imported
+end
+
+---Where a target sits in the recipe set.
+---@param structure AuditStructure
+---@param target AuditTarget
+---@return "recipe"|"input"|"product"|"makeable"|"once_fed"|"makeup"
+local function target_class(structure, target)
+    if target.kind ~= "material" then return "recipe" end
+    if target.role == "input" then return "input" end
+    if target.role ~= "intermediate" then return "product" end
+    local class = "makeable"
+    for key in pairs(target.keys) do
+        if structure.makeup[key] then return "makeup" end
+        if structure.intermediate[key] and not structure.from_raws[key] then class = "once_fed" end
+    end
+    return class
+end
+
+local TARGET_STRUCTURE = {
+    makeable = "MAKEABLE FROM RAW INPUTS",
+    once_fed = "MAKEABLE ONCE A LOOP IS FED",
+    makeup = "LOOP MAKEUP POSITION (the recipes cannot make a net amount of it without bringing in it or another member of its group)",
+}
+
+local function target_line(index, target, structure)
+    local wants = ({ equal = "exactly", lower = "at least", upper = "up to (a cap the plan should fill)" })[target.limit_type] or target.limit_type
+    local verdict = ({
+        met = "MET", short = "NOT MET (short)", over = "EXCEEDED", unfilled = "NOT FILLED", unknown = "?",
+    })[target.status]
+    if target.kind == "recipe" then
+        if target.role == "absent" then
+            return string.format("T%d  recipe %s: %s %s machine(s) asked, but no such recipe is placed. %s",
+                index, target.label, wants, num(target.required), verdict)
+        end
+        return string.format("T%d  recipe %s: %s %s machine(s) asked -> the plan runs %s. %s",
+            index, target.label, wants, num(target.required), num(target.made), verdict)
+    end
+    if target.role == "absent" then
+        return string.format("T%d  material %s: %s %s/s asked, but no placed recipe makes or uses it. %s",
+            index, target.label, wants, num(target.required), verdict)
+    elseif target.role == "input" then
+        return string.format("T%d  INPUT BUDGET for %s (a raw input: nothing placed makes it): %s %s/s asked -> the plan draws %s/s. %s",
+            index, target.label, wants, num(target.required), num(target.imported), verdict)
+    end
+    local line = string.format("T%d  PRODUCTION of %s: %s %s/s asked -> placed recipes make %s/s",
+        index, target.label, wants, num(target.required), num(target.made))
+    if target.imported > 0 then
+        line = line .. string.format(", and %s/s of this same material is brought in from outside (the solver adds both to reach the asked amount)", num(target.imported))
+    end
+    line = line .. ". " .. verdict
+    if target.status == "short" or target.status == "unfilled" then
+        line = line .. string.format(" by %s/s", num(target.required - target.made - target.imported))
+    end
+    if target.role == "intermediate" then
+        local leaves = target.made + target.imported - target.used
+        if leaves <= A.BALANCE_REL * math.max(target.made + target.imported, target.used) then leaves = 0 end
+        line = line .. string.format(" | placed recipes also use this material: %s/s is used inside the factory, %s/s leaves it",
+            num(target.used), num(leaves))
+        line = line .. " | structure: " .. TARGET_STRUCTURE[target_class(structure, target)]
+    end
+    return line
+end
+
+---@param ledger AuditLedger
+---@return table<string, true> keys of target materials
+local function target_materials(ledger)
+    local set = {}
+    for _, target in ipairs(ledger.targets) do
+        for key in pairs(target.keys or {}) do set[key] = true end
+    end
+    return set
+end
+
+---@param ledger AuditLedger
+---@return table<string, true> keys of target recipes
+local function target_recipes(ledger)
+    local set = {}
+    for _, target in ipairs(ledger.targets) do
+        if target.key then set[target.key] = true end
+    end
+    return set
+end
+
+local function import_structure(structure, ledger, m)
+    if structure.from_raws[m.key] then
+        return "MAKEABLE FROM RAW INPUTS. Some combination of the placed recipes produces this from raw inputs alone "
+            .. "(possibly leaving by-products over), so no plan is ever forced to import it."
+    elseif structure.makeup[m.key] then
+        return "LOOP MAKEUP POSITION. No combination of the placed recipes yields a net amount of this from raw inputs alone: "
+            .. "every way of making it uses up itself or another member of its group (a loop that loses its material, or only "
+            .. "passes it round). A plan that needs a net amount of a member -- to cover a loop's loss, or to take some out of "
+            .. "the loop -- must bring in at least one member of each group from outside: "
+            .. groups_with(ledger, structure.makeup_groups, m.key)
+    end
+    return "MAKEABLE ONCE A LOOP IS FED. Not makeable from raw inputs alone, but makeable as soon as the loop-makeup "
+        .. "materials upstream of it are supplied, so no plan is ever forced to import this material itself."
+        .. (structure.complete and "" or " (the structure search ran out of budget; this label is conservative)")
+end
+
+local function export_structure(structure, ledger, m, requested)
+    -- A target on a material that placed recipes also use pins how much of it is
+    -- made; it does not by itself make the material a product to ship.
+    local note = requested[m.key] and "(This is a target material.) " or ""
+    if structure.absorbable[m.key] then
+        return note .. "CONSUMABLE. Some combination of the placed recipes uses this up without leaving another intermediate over "
+            .. "(it may need more raw inputs, or imports), so no plan is ever forced to let it out. Whether THIS surplus "
+            .. "can be avoided at the asked targets is what the TIGHTEN plan in section G answers, not this label."
+    elseif structure.discard[m.key] then
+        return note .. "UNAVOIDABLE-SURPLUS POSITION. No combination of the placed recipes uses up a net amount of this without "
+            .. "leaving itself or another member of its group over (a loop that gains material or only passes it round, or a "
+            .. "by-product with nowhere to go). A plan left with a net amount of a member -- a loop's gain, or what is fed into "
+            .. "the loop -- must let at least one member of each group leave: "
+            .. groups_with(ledger, structure.discard_groups, m.key)
+    end
+    return note .. "CONSUMABLE ONCE A SURPLUS LEAVES DOWNSTREAM. Cannot be used up on its own, but can be as soon as the "
+        .. "unavoidable surplus further down is let out, so no plan is ever forced to let out this material itself."
+        .. (structure.complete and "" or " (the structure search ran out of budget; this label is conservative)")
+end
+
+---Short structure tag of an imbalanced intermediate, for the reference plans.
+local function class_tag(structure, m, status, requested)
+    if status == "import" then
+        return structure.from_raws[m.key] and "MAKEABLE" or (structure.makeup[m.key] and "LOOP MAKEUP" or "MAKEABLE ONCE FED")
+    end
+    local tag = structure.absorbable[m.key] and "CONSUMABLE" or (structure.discard[m.key] and "UNAVOIDABLE" or "CONSUMABLE ONCE LET OUT")
+    return requested[m.key] and (tag .. ", TARGET MATERIAL") or tag
+end
+
+local function flows(list, row)
+    local parts = {}
+    for _, amount in ipairs(list) do
+        parts[#parts + 1] = string.format("%s %s", A.material_label(amount), num(row.machines * (amount.amount_per_second or 0)))
+    end
+    if #parts == 0 then return "(nothing)" end
+    return table.concat(parts, ", ")
+end
+
+local function signature(list)
+    local parts = {}
+    for _, amount in ipairs(list) do parts[#parts + 1] = A.material_label(amount) end
+    if #parts == 0 then return "(nothing)" end
+    return table.concat(parts, " + ")
+end
+
+local function amount_list(list, cap)
+    if #list == 0 then return "(none)" end
+    local parts = {}
+    for i, m in ipairs(list) do
+        if i > cap then parts[#parts + 1] = string.format("+%d smaller ones", #list - cap); break end
+        parts[#parts + 1] = string.format("%s %s/s", m.label, num(math.abs(m.net)))
+    end
+    return table.concat(parts, "; ")
+end
+
+local function tagged_list(structure, list, status, requested)
+    if #list == 0 then return "(none)" end
+    local parts = {}
+    for i, m in ipairs(list) do
+        if i > MAX_BOUNDARY then parts[#parts + 1] = string.format("+%d smaller ones", #list - MAX_BOUNDARY); break end
+        parts[#parts + 1] = string.format("%s %s/s [%s]", m.label, num(math.abs(m.net)), class_tag(structure, m, status, requested))
+    end
+    return table.concat(parts, "; ")
+end
+
+local function change_list(entries, cap)
+    local parts = {}
+    for i, entry in ipairs(entries) do
+        if i > cap then parts[#parts + 1] = string.format("+%d more", #entries - cap); break end
+        parts[#parts + 1] = string.format("%s %s/s -> %s/s", entry.label or entry.material.label, num(entry.from), num(entry.to))
+    end
+    return table.concat(parts, "; ")
+end
+
+local function target_summary(ledger)
+    local bad = {}
+    for i, target in ipairs(ledger.targets) do
+        if target.status ~= "met" then bad[#bad + 1] = string.format("T%d %s", i, target.status) end
+        if target_import(target) > 0 then
+            bad[#bad + 1] = string.format("T%d supplied partly by importing the target material itself (%s/s)", i, num(target.imported))
+        end
+    end
+    if #bad == 0 then return "all met" end
+    return table.concat(bad, ", ")
+end
+
+---@param improvement AuditImprovement
+---@param tightened AuditLedger
+---@param plan AuditPlan
+---@return string
+local function tighten_block(improvement, tightened, plan)
+    local title = "TIGHTEN (the audited plan's own imports and surpluses are the only ones allowed and none may grow; it lowers what it can, then raw inputs and machines)"
+    local traces = improvement.traces_gone > 0
+        and string.format(" (%d trace imbalance(s) of the audited plan are not needed either.)", improvement.traces_gone) or ""
+    local out = {}
+    if improvement.verdict == "unavailable" then
+        out[#out + 1] = string.format("%s: not available (solver state: %s).", title, plan.state)
+    elseif improvement.verdict == "books" or improvement.verdict == "books_raw" then
+        out[#out + 1] = title .. (improvement.verdict == "books"
+            and ": THE AUDITED PLAN CAN BE IMPROVED WITHOUT MAKING ANYTHING WORSE (no import or surplus grows, no raw input is drawn in a larger amount)."
+            or ": THE AUDITED PLAN'S BOOKS CAN BE IMPROVED BY DRAWING MORE RAW INPUT (no import or surplus grows; raw inputs below).") .. traces
+        if improvement.targets_better then
+            out[#out + 1] = "    targets: " .. target_summary(tightened) .. " (the audited plan misses a target this one meets)"
+        end
+        for _, entry in ipairs(improvement.lowered) do
+            out[#out + 1] = string.format("    %s of %s: %s/s -> %s/s (%s)", entry.status, entry.material.label, num(entry.from),
+                num(entry.to), change(entry.from, entry.to))
+        end
+        out[#out + 1] = string.format("    machines: %s -> %s (%s)", num(improvement.machines_from), num(improvement.machines_to),
+            times(improvement.machines_to, improvement.machines_from))
+        if #improvement.raw_more > 0 then
+            out[#out + 1] = "    raw inputs it draws more of: " .. change_list(improvement.raw_more, MAX_REFERENCE_ROWS)
+        end
+    elseif improvement.verdict == "machines" then
+        out[#out + 1] = string.format("%s: SAME BOOKS ON FEWER MACHINES. %s -> %s machines (%s), with no raw input drawn in a larger amount.%s",
+            title, num(improvement.machines_from), num(improvement.machines_to),
+            change(improvement.machines_from, improvement.machines_to), traces)
+    else
+        out[#out + 1] = title .. ": NO IMPROVEMENT. Inside its own imports and surpluses the audited plan cannot lower any of them"
+            .. " without raising another, and cannot run on fewer machines without drawing more of some raw input." .. traces
+    end
+    return table.concat(out, "\n")
+end
+
+---@param structure AuditStructure
+---@param ledger AuditLedger The reference plan's books.
+---@param audited AuditLedger
+---@param plan AuditPlan
+---@param title string
+---@param meaning string
+---@return string
+local function reference_block(structure, ledger, audited, plan, title, meaning)
+    local out = {}
+    if plan.state ~= "finished" then
+        out[#out + 1] = string.format("%s (%s): not available (solver state: %s).", title, meaning, plan.state)
+        return table.concat(out, "\n")
+    end
+    if A.same_plan(ledger, audited) then
+        out[#out + 1] = string.format("%s (%s): SAME PLAN as the audited one (same targets, machines and imbalances, traces aside).", title, meaning)
+        return table.concat(out, "\n")
+    end
+    local requested = target_materials(ledger)
+    out[#out + 1] = string.format("%s (%s): A DIFFERENT PLAN.", title, meaning)
+    local compared = (audited.machines > 0 and ledger.machines > 0)
+        and string.format("the audited plan has %s, %s as many", num(audited.machines), times(audited.machines, ledger.machines))
+        or string.format("the audited plan has %s", num(audited.machines))
+    out[#out + 1] = string.format("    targets: %s | machines %s (%s) | %d of %d recipes running",
+        target_summary(ledger), num(ledger.machines), compared, ledger.running, #ledger.rows)
+    local gap = A.target_gap(audited)
+    local imports, audited_imports = A.import_units(ledger), A.import_units(audited)
+    local surplus, audited_surplus = A.surplus_units(ledger, structure), A.surplus_units(audited, structure)
+    -- Two import totals within the plan-comparison tolerance are the same total
+    -- (the triage reads them that way); print the difference as the reader
+    -- should take it.
+    local more = imports - audited_imports - gap
+    if math.abs(more) <= A.SAME_REL * (audited_imports + gap) then more = 0 end
+    out[#out + 1] = string.format("    import total: %s (the audited plan: %s%s; difference %s) | avoidable surplus total: %s (the audited plan: %s; difference %s)",
+        units(imports), units(audited_imports),
+        gap > 0 and string.format(", plus the %s of target it does not supply", units(gap)) or "",
+        signed(more),
+        units(surplus), units(audited_surplus), signed(surplus - audited_surplus))
+    out[#out + 1] = "    imported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "import"), "import", requested)
+    out[#out + 1] = "    exported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "export"), "export", requested)
+    out[#out + 1] = "    raw inputs drawn: " .. amount_list(A.boundary(ledger, "input"), MAX_REFERENCE_ROWS)
+        .. " | pure outputs: " .. amount_list(A.boundary(ledger, "output"), MAX_REFERENCE_ROWS)
+    local rows = {}
+    for _, row in ipairs(ledger.rows) do if not row.idle then rows[#rows + 1] = row end end
+    table.sort(rows, function(a, b)
+        if a.machines ~= b.machines then return a.machines > b.machines end
+        return a.index < b.index
+    end)
+    local parts = {}
+    for i, row in ipairs(rows) do
+        if i > MAX_REFERENCE_ROWS then parts[#parts + 1] = string.format("+%d more", #rows - MAX_REFERENCE_ROWS); break end
+        parts[#parts + 1] = string.format("%s %s", ref(row), num(row.machines))
+    end
+    out[#out + 1] = "    busiest recipes: " .. (#parts > 0 and table.concat(parts, "; ") or "(nothing runs)")
+    return table.concat(out, "\n")
+end
+
+---@class AuditReference
+---@field plan AuditPlan
+---@field ledger AuditLedger
+---@field improvement AuditImprovement? Only on the "tighten" reference.
+
+---Render the sheet.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param plan AuditPlan The plan under audit.
+---@param ledger AuditLedger Its books.
+---@param references table<string, AuditReference> Keyed "tighten" / "strict" / "sparing" / "lax"; any may be absent.
+---@return string
+function M.render(prob, structure, plan, ledger, references)
+    local out = {}
+    local function add(...) out[#out + 1] = string.format(...) end
+    local requested = target_materials(ledger)
+    local pinned = target_recipes(ledger)
+
+    add("PLAN AUDIT SHEET")
+    add("id: %s", prob.id)
+    add("problem: %s", prob.title)
+    add("plan under audit: %s (solver state: %s)", plan.name, plan.state)
+    add("")
+
+    add("== A. TARGETS (what was asked) ==")
+    for i, target in ipairs(ledger.targets) do out[#out + 1] = target_line(i, target, structure) end
+    if #ledger.targets == 0 then add("(no target)") end
+    add("")
+
+    local imports, exports = A.imbalances(ledger, "import"), A.imbalances(ledger, "export")
+    local trace_imports, trace_exports = A.imbalances(ledger, "import", true), A.imbalances(ledger, "export", true)
+    local inputs, outputs = A.boundary(ledger, "input"), A.boundary(ledger, "output")
+    local n_inter, n_balanced, n_unused = 0, 0, 0
+    for _, key in ipairs(ledger.order) do
+        local m = ledger.materials[key]
+        if m.role == "intermediate" then
+            n_inter = n_inter + 1
+            if m.status == "balanced" then n_balanced = n_balanced + 1 end
+            if m.status == "unused" then n_unused = n_unused + 1 end
+        end
+    end
+    local busiest
+    for _, row in ipairs(ledger.rows) do
+        if not busiest or row.machines > busiest.machines then busiest = row end
+    end
+
+    add("== B. SUMMARY ==")
+    add("machines: %s in total over %d placed recipes (%d running, %d idle)%s",
+        num(ledger.machines), #ledger.rows, ledger.running, #ledger.rows - ledger.running,
+        (busiest and busiest.machines > 0) and string.format("; busiest %s with %s", ref(busiest), num(busiest.machines)) or "")
+    add("intermediates (materials that placed recipes both make and use): %d -> %d balanced, %d untouched, %d IMPORTED, %d EXPORTED, %d with a trace imbalance",
+        n_inter, n_balanced, n_unused, #imports, #exports, #trace_imports + #trace_exports)
+    add("raw inputs in use (nothing placed makes them): %d | pure outputs (nothing placed uses them): %d", #inputs, #outputs)
+    add("import total: %s over the %d imported intermediate(s) | avoidable surplus total: %s (surplus outside the unavoidable-surplus positions) | solver units: 1 item, 10 of a fluid or 100 kJ of heat count as one unit",
+        units(A.import_units(ledger)), #imports, units(A.surplus_units(ledger, structure)))
+    add("")
+
+    add("== C. BOOKS THAT DO NOT BALANCE (intermediates crossing the factory boundary) ==")
+    if #imports + #exports == 0 then
+        add("(none: every intermediate is made as fast as it is used%s)", (#trace_imports + #trace_exports > 0) and ", traces aside" or "")
+    end
+    local n = 0
+    for _, m in ipairs(imports) do
+        n = n + 1
+        add("C%d  IMPORT  %s  %s/s brought in from outside", n, m.label, num(-m.net))
+        add("      the plan uses %s/s; its recipes make %s/s; the import covers %s of the use", num(m.used), num(m.made), pct(-m.net, m.used))
+        add("      made by: %s", partners(m.makers))
+        add("      used by: %s", partners(m.users))
+        add("      structure: %s", import_structure(structure, ledger, m))
+    end
+    for _, m in ipairs(exports) do
+        n = n + 1
+        add("C%d  EXPORT  %s  %s/s leaves the factory", n, m.label, num(m.net))
+        add("      the plan makes %s/s; its recipes use %s/s; %s of what is made leaves", num(m.made), num(m.used), pct(m.net, m.made))
+        add("      made by: %s", partners(m.makers))
+        add("      used by: %s", partners(m.users))
+        add("      structure: %s", export_structure(structure, ledger, m, requested))
+    end
+    if #trace_imports + #trace_exports > 0 then
+        local parts = {}
+        for _, pair in ipairs({ { trace_imports, "import" }, { trace_exports, "export" } }) do
+            for _, m in ipairs(pair[1]) do
+                if #parts >= MAX_TRACES then break end
+                parts[#parts + 1] = string.format("%s of %s %s/s (%s of its flow)", pair[2], m.label, num(math.abs(m.net)), pct(math.abs(m.net), math.max(m.made, m.used)))
+            end
+        end
+        local hidden = #trace_imports + #trace_exports - #parts
+        if hidden > 0 then parts[#parts + 1] = string.format("+%d more", hidden) end
+        add("traces (too small to count: under 1%% of the material's own flow, or numerical residue of the solver; never a finding): %s", table.concat(parts, "; "))
+    end
+    add("")
+
+    add("== D. RECIPES (machines | inputs -> outputs, per second at that machine count) ==")
+    local idle = {}
+    for _, row in ipairs(ledger.rows) do
+        if row.idle then
+            idle[#idle + 1] = row
+        else
+            add("#%-3d %-9s %s%s | %s -> %s", row.index, num(row.machines), row.label, pinned[row.key] and " [TARGET]" or "",
+                flows(A.each_in(row.line), row), flows(A.each_out(row.line), row))
+        end
+    end
+    if #idle > 0 then
+        add("idle recipes (placed but not running: 0 machines, or numerical residue):")
+        for _, row in ipairs(idle) do
+            add("#%-3d %s%s | %s -> %s", row.index, row.label, pinned[row.key] and " [TARGET]" or "",
+                signature(A.each_in(row.line)), signature(A.each_out(row.line)))
+        end
+    end
+    add("")
+
+    add("== E. FACTORY BOUNDARY THAT NEEDS NO JUSTIFICATION ==")
+    add("raw inputs (nothing placed makes these): %s", amount_list(inputs, MAX_BOUNDARY))
+    add("pure outputs (nothing placed uses these): %s", amount_list(outputs, MAX_BOUNDARY))
+    add("")
+
+    add("== F. STRUCTURE OF THE RECIPE SET (depends on the recipes only, not on any plan) ==")
+    local n_raws, n_makeup, n_discard = 0, 0, 0
+    for key in pairs(structure.intermediate) do
+        if structure.from_raws[key] then n_raws = n_raws + 1 end
+        if structure.makeup[key] then n_makeup = n_makeup + 1 end
+        if structure.discard[key] then n_discard = n_discard + 1 end
+    end
+    add("of %d intermediates, %d can be made from raw inputs alone; %d are loop-makeup positions; %d are unavoidable-surplus positions",
+        n_inter, n_raws, n_makeup, n_discard)
+    local function group_lines(title, groups)
+        if #groups == 0 then return end
+        add("%s", title)
+        for i, group in ipairs(groups) do
+            if i > MAX_GROUPS then add("    (+%d more groups)", #groups - MAX_GROUPS); break end
+            add("    %s", labels_of(ledger, group, MAX_GROUP_MEMBERS))
+        end
+    end
+    group_lines("loop-makeup groups (a plan that needs a net amount of a member -- a loop's loss, or what is taken out of the loop -- must import at least one member of the group):",
+        structure.makeup_groups)
+    group_lines("unavoidable-surplus groups (a plan left with a net amount of a member -- a loop's gain, or what is fed into the loop -- must let at least one member of the group leave):",
+        structure.discard_groups)
+    if not structure.complete then add("note: the exact structure search ran out of budget on this problem; the labels are conservative") end
+    add("")
+
+    add("== G. REFERENCE PLANS FOR THE SAME PROBLEM (mechanical evidence, not the answer) ==")
+    local shown = false
+    local tighten = references.tighten
+    if tighten and tighten.improvement then
+        shown = true
+        out[#out + 1] = tighten_block(tighten.improvement, tighten.ledger, tighten.plan)
+    end
+    for _, name in ipairs({ "strict", "sparing", "lax" }) do
+        local reference = references[name]
+        if reference and plan.name ~= name then
+            shown = true
+            out[#out + 1] = reference_block(structure, reference.ledger, ledger, reference.plan, name:upper(), ({
+                strict = "never imports what the recipes can make; a loop-makeup import or an unavoidable surplus costs what a raw input costs, any other surplus 1024 times that, a machine 1/64 of it -- so it buys loop makeup rather than let a surplus out",
+                sparing = "never imports what the recipes can make either, but a unit of loop-makeup import costs 64 times a unit of avoidable surplus -- so it buys as little loop makeup as the targets need and lets the surplus out",
+                lax = "may import or let out ANY intermediate at one flat price (1024 raw-input units per unit, a machine 1/64 of a unit), so it breaks the books wherever that is cheapest",
+            })[name])
+        end
+    end
+    if not shown then add("(none computed)") end
+    return table.concat(out, "\n") .. "\n"
+end
+
+---The books of one plan as plain data.
+---@param structure AuditStructure
+---@param ledger AuditLedger
+---@return table
+local function books(structure, ledger)
+    local requested = target_materials(ledger)
+    local record = {
+        machines = ledger.machines, running = ledger.running,
+        targets_ok = true, target_imported = 0, target_imported_makeup = 0, input_budgets = 0,
+        imports = {}, exports = {},
+        traces = #A.imbalances(ledger, "import", true) + #A.imbalances(ledger, "export", true),
+        inputs = #A.boundary(ledger, "input"), outputs = #A.boundary(ledger, "output"),
+    }
+    record.import_units = A.import_units(ledger)
+    record.surplus_units = A.surplus_units(ledger, structure)
+    record.target_gap, record.recipe_target_missed = A.target_gap(ledger)
+    record.missed_targets = {}
+    for _, target in ipairs(ledger.targets) do
+        if target.status ~= "met" then
+            record.targets_ok = false
+            record.missed_targets[#record.missed_targets + 1] = {
+                target = target.label, status = target.status, class = target_class(structure, target),
+            }
+        end
+        record.target_imported = record.target_imported + target_import(target)
+        if target_class(structure, target) == "makeup" then
+            record.target_imported_makeup = record.target_imported_makeup + target_import(target)
+        end
+        if target.role == "input" then record.input_budgets = record.input_budgets + 1 end
+    end
+    for _, m in ipairs(A.imbalances(ledger, "import")) do
+        local class = structure.from_raws[m.key] and "makeable" or (structure.makeup[m.key] and "makeup" or "once_fed")
+        record.imports[#record.imports + 1] = {
+            material = m.label, amount = -m.net, share = m.share, scale = m.scale, class = class, target = requested[m.key] == true,
+        }
+    end
+    for _, m in ipairs(A.imbalances(ledger, "export")) do
+        local class = structure.absorbable[m.key] and "consumable" or (structure.discard[m.key] and "unavoidable" or "once_let_out")
+        record.exports[#record.exports + 1] = {
+            material = m.label, amount = m.net, share = m.share, scale = m.scale, class = class, target = requested[m.key] == true,
+        }
+    end
+    return record
+end
+
+---Plain-data record of an audited plan and its reference plans, for the triage
+---and the aggregation (one JSON line per sheet). Lists are plain Lua arrays; the
+---caller tags them for the JSON encoder.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param plan AuditPlan
+---@param ledger AuditLedger
+---@param references table<string, AuditReference>
+---@return table
+function M.facts(prob, structure, plan, ledger, references)
+    local facts = books(structure, ledger)
+    facts.id, facts.plan, facts.state = prob.id, plan.name, plan.state
+    facts.recipes = #ledger.rows
+    facts.structure_complete = structure.complete
+    for _, name in ipairs({ "strict", "sparing", "lax" }) do
+        local reference = references[name]
+        if reference and plan.name ~= name then
+            local record = books(structure, reference.ledger)
+            record.state = reference.plan.state
+            record.same = reference.plan.state == "finished" and A.same_plan(reference.ledger, ledger)
+            facts[name] = record
+        end
+    end
+    local tighten = references.tighten
+    if tighten and tighten.improvement then
+        local improvement = tighten.improvement
+        local record = {
+            state = tighten.plan.state, verdict = improvement.verdict, machines = tighten.ledger.machines,
+            targets_better = improvement.targets_better, lowered = {}, raw_more = #improvement.raw_more,
+            traces_gone = improvement.traces_gone,
+        }
+        for _, entry in ipairs(improvement.lowered) do
+            record.lowered[#record.lowered + 1] = {
+                material = entry.material.label, status = entry.status, from = entry.from, to = entry.to,
+                share = entry.material.share, scale = entry.material.scale,
+            }
+        end
+        facts.tighten = record
+    end
+    return facts
+end
+
+return M
