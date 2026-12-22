@@ -91,6 +91,15 @@ Three independent parts, so that none of them has to be trusted alone:
    reader notices; both are worth a look, and they are the only sheets a person
    has to open.
 
+   It also holds what the reviewer read off each sheet against the facts: the
+   nine fields of the `read` block of a verdict line (solver state, targets, the
+   untouched-target marker, the outcome of TIGHTEN and of TRIM, the number of
+   avoidable imports, the import total, which reference plans are clean, the
+   machine total; `triage.read_of` gives what the sheet says). Two readers who
+   agree on a verdict have not shown that the reviewer read the sheet, and a
+   verdict that agrees on a misread sheet agrees by luck; the report counts the
+   sheets with every field right and lists the others (`READ` lines).
+
 The verdict classes and finding types (`outsourced`, `improvable`,
 `makeup_excess`, `target_missed`, `makeup_vs_surplus`, `surplus_trade`, ...) are
 defined in RUBRIC.md §4. Every threshold there is a named constant in `triage.lua` /
@@ -113,11 +122,11 @@ apart, and both are `NG`.
 | `shown.lua` | The number formats of a sheet, and the number a reader takes from each (shared by `sheet.lua` and `triage.lua`). |
 | `audit.lua` | One audited plan end to end (shared by the two generators). |
 | `make_sheets.lua` | CLI: sheets + `facts*.jsonl` for dumps / a directory of dumps / a bundle. |
-| `triage.lua` | The mechanical reading of RUBRIC.md R1–R8. |
+| `triage.lua` | The mechanical reading of RUBRIC.md R1–R8, and what a sheet says in the fields a reviewer reads off it. |
 | `make_sample.lua` | CLI: draws the sheets a reviewer reads when it is not to read them all. |
 | `sampling.lua` | The arithmetic of that draw: random stream, allocation, the bound on what was not read. |
 | `make_batches.lua` | CLI: packs sheets into batch files, one per reviewer session. |
-| `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers; report and TSV. |
+| `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers, and the reviewer's reading of each sheet vs. the facts; report and TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
 | `calibration_cases.lua` | The 141 calibration cases and why each answer is known. |
 | `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
