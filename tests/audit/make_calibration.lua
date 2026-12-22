@@ -177,7 +177,7 @@ for _, problem_id in ipairs(problems) do
                 or A.plan(prob, structure, base_name)
             local plan = plans[base_name]
             for _, change in ipairs(changes) do plan = spoil(prob, plan, change) end
-            local ledger, shown = audit.books(prob, plan, references, true)
+            local ledger, shown = audit.books(prob, structure, plan, references, { tighten = true, trim = true })
             -- What the reviewer sees names neither the problem nor the plan.
             local blind_prob = {}
             for key, value in pairs(prob) do blind_prob[key] = value end

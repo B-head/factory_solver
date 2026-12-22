@@ -1,7 +1,7 @@
 ---@diagnostic disable: undefined-global
 -- Write audit sheets: one text sheet per (problem, plan) plus one facts line.
 --
---   lua tests/audit/make_sheets.lua --out <dir> [--plan <name>[,<name>...]] [--refs tighten,strict,sparing,lax]
+--   lua tests/audit/make_sheets.lua --out <dir> [--plan <name>[,<name>...]] [--refs tighten,trim,strict,sparing,lax]
 --        ( --dump <file> | --dir <dir> | --bundle <file> [--name "<Solution>"] )...
 --        [--corpus <label>] [--shard <i>/<n>]
 --
@@ -10,7 +10,7 @@
 --              "strict", "sparing" or "lax" (the reference formulations themselves), or
 --              "file:<path>" for a Lua file returning { ["<recipe key>"] = machines }.
 --   --refs     reference plans printed next to the audited one (default
---              "tighten,strict,sparing,lax"; "-" for none).
+--              "tighten,trim,strict,sparing,lax"; "-" for none).
 --   --dump     one explorer dump.          --dir   every *.lua dump in a directory.
 --   --bundle   a bundle16-style file ({ [name] = { constraints, lines } }); every
 --              Solution in it, or just --name.
@@ -36,7 +36,7 @@ local function usage(message)
     os.exit(2)
 end
 
-local out_dir, plan_names, ref_names = nil, { "legacy" }, { "tighten", "strict", "sparing", "lax" }
+local out_dir, plan_names, ref_names = nil, { "legacy" }, { "tighten", "trim", "strict", "sparing", "lax" }
 local corpus, shard_i, shard_n = nil, 1, 1
 ---@type (fun(): AuditProblem)[]
 local loaders = {}
@@ -91,9 +91,10 @@ do
         i = i + 1
     end
 end
-local want_tighten = false
+-- The reference plans that are built from the audited plan's own books.
+local own = {}
 for _, name in ipairs(ref_names) do
-    if name == "tighten" then want_tighten = true end
+    if name == "tighten" or name == "trim" then own[name] = true end
 end
 if not out_dir then usage("--out is required") end
 if #loaders == 0 then usage("nothing to audit") end
@@ -110,7 +111,7 @@ for index, load in ipairs(loaders) do
             local references = audit.references(prob, structure, ref_names)
             for _, name in ipairs(plan_names) do
                 local plan = references[name] and references[name].plan or A.plan(prob, structure, name)
-                local ledger, shown = audit.books(prob, plan, references, want_tighten)
+                local ledger, shown = audit.books(prob, structure, plan, references, own)
                 local stem = audit.file_stem(prob.id) .. "__" .. audit.file_stem(plan.name)
                 audit.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown)
             end

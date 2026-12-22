@@ -102,7 +102,9 @@ order things matter:
 4. **A surplus is tolerated.** Factory games are forgiving about letting things
    out. What is not tolerated is a surplus the placed recipes could have used up
    *at no cost elsewhere* (no import grows, no other surplus grows): that is plain
-   waste. An unavoidable surplus costs nothing.
+   waste. A surplus at an unavoidable-surplus position costs nothing: something
+   has to leave there, and how much of which member of its group is a matter of
+   the route, not a book to improve.
 5. **Fewest machines** among the plans that are equal on 1-4.
 
 **The exception: a plan nobody would build.** A plan can do everything above and
@@ -121,6 +123,12 @@ Things that follow and surprise people:
   wins.
 - **A plan with no surplus can be the worse plan.** Buying loop makeup to burn a
   by-product (case 13) breaks 2.3: the surplus should have been let out.
+- **Working a leftover up is not automatically good.** A plan can draw raw input
+  and run machines only to turn a by-product into another material that leaves
+  the factory just the same (fuel oil put into cans made from raw plate, case
+  24). That is one surplus replaced by another, and which of the two leftovers a
+  player would rather have is not on the sheet: REVIEW, unless the work plainly
+  pays (rule R8 says when).
 - A plan may ship nothing at all (some problems only pin a recipe in the middle of
   a loop). That alone is not a defect.
 - Imports of different materials are compared by count in the solver's units (1
@@ -169,6 +177,33 @@ Things that follow and surprise people:
     FED]` on imports; `[CONSUMABLE]`, `[UNAVOIDABLE]`, with `TARGET MATERIAL`
     added when it is a material a target asks for, on exports) and the change
     (`gone`, or a percentage); and a `machines:` line.
+  - **TRIM** is the audited plan with machines switched off: no recipe runs on
+    more machines than the audited plan gives it, the targets stay met, no import
+    grows and no target material leaves in a larger amount. What else leaves the
+    factory is free. Its headline is one of: `NOTHING TO SWITCH OFF`; `THE TARGETS
+    ARE MET ON FEWER MACHINES`; `not computed` (the audited plan misses a target);
+    `not available`. Under `FEWER MACHINES` come six lines, all of them about the
+    machines that were switched off - the work the targets do not need:
+    - `machines: A -> B (-P%); the audited plan runs xK the machines and D more`.
+    - `raw inputs it saves`: the raw inputs that work drew, `in all N units/s`.
+    - `surpluses of the audited plan it does without`: what that work let out -
+      exports of the audited plan that are `gone` or smaller (a percentage) in
+      the trim plan, each with a tag.
+    - `surpluses it lets out instead`: what that work used up, and now leaves
+      (`new`, or a percentage).
+    - `pure outputs it gives up`: the products and by-products of that work.
+    - `avoidable surplus total: X (the audited plan: Y; difference D)`. D is trim
+      minus audited: a positive D is avoidable surplus the work was taking off.
+      Two ratios follow when they exist: `raw input saved per unit of avoidable
+      surplus added: R` (the raw input the work draws for each unit it takes off
+      the avoidable surplus) and `pure output given up per unit of surplus done
+      without: R` (how much of what the work makes is a product instead of
+      another leftover).
+
+    A trim plan on fewer machines is **not** a better plan by that alone. The
+    approved factories all run machines the targets do not strictly need, to
+    work a by-product up or recycle it away (cases 3 and 4). TRIM is evidence
+    for rules R7 and R8 and for nothing else.
   - **STRICT** and **SPARING** never import an avoidable material. When one of
     them meets the targets it proves the placed recipes can do without such
     imports, and shows what that costs. They differ in what loop makeup is worth:
@@ -187,11 +222,15 @@ Things that follow and surprise people:
       more)` - which of the two plans is larger, by what factor and by how many
       machines. `the same size` when they print alike; `by D machines` when the
       smaller one runs nothing.
-    - `import total: X (the audited plan: Y; difference D) | avoidable surplus
-      total: ... (...; difference E)`. The differences are reference minus
-      audited: a negative D is import the reference saves, a positive E is surplus
-      it adds. When it saves import and adds surplus, the line ends with `surplus
-      added per unit of import saved: R` (R = E / -D).
+    - `import total: X (the audited plan: Y; difference D; xK the audited total)
+      | avoidable surplus total: ... (...; difference E; xK the audited total)`.
+      The differences are reference minus audited: a negative D is import the
+      reference saves, a positive E is surplus it adds. `xK the audited total` is
+      the reference's total as a factor of the audited plan's (`x0.50` is half);
+      it is left out where either total is 0. A difference prints as `0` only
+      when the two totals are the same; a small one is printed and counts like
+      any other. When the reference saves import and adds surplus, the line
+      ends with `surplus added per unit of import saved: R` (R = E / -D).
     - its imported and exported intermediates, each with a tag.
   - A reference is **clean** when it is printed as `A DIFFERENT PLAN`, its targets
     line shows no target short / over / unfilled, and every one of its imported
@@ -202,7 +241,7 @@ Things that follow and surprise people:
 
 ## 4. Decision procedure
 
-Go through R1-R8 in order and collect findings. The verdict is the worst finding:
+Go through R1-R9 in order and collect findings. The verdict is the worst finding:
 **NG** if any finding is NG, else **REVIEW** if any is REVIEW, else **OK**.
 
 - NG: by section 2 the plan is of no use, or a plainly better one is on the sheet.
@@ -243,7 +282,10 @@ plan supplied as numbers). Anything else: NG `not_converged`.
 
 **R3 - TIGHTEN.**
 - `CAN BE IMPROVED ...`: the improvement is *material* when some listed import or
-  export is gone or cut by at least 20%, or the block has a `targets:` line.
+  export is gone or cut by at least 20%, or the block has a `targets:` line. An
+  export tagged `[UNAVOIDABLE]` without `TARGET MATERIAL` does not count,
+  whatever its change: a surplus at an unavoidable-surplus position costs
+  nothing (section 2), so letting less of it out proves no defect.
   - not material: no finding.
   - material: read the block's `machines:` line. The proof is *too large* when the
     tightened plan is out of scale next to the audited one. One exception: when
@@ -273,7 +315,8 @@ INPUTS` or `MAKEABLE ONCE A LOOP IS FED`; traces do not count):
 **R5 - more loop makeup than needed.** Only when the targets are met, R3 gave no
 NG, the audited plan has no avoidable import, and its `import total` (section B)
 is above 0. Take every clean reference whose import total is at most half the
-audited plan's, and sort it into one of three:
+audited plan's (its line says `x0.50 the audited total` or less, or its import
+total is 0), and sort it into one of three:
 - *out of scale*: the reference is out of scale next to the audited plan.
 - *dear*: not out of scale, but its line says `surplus added per unit of import
   saved: R` with R above 10.
@@ -292,13 +335,15 @@ Then:
 targets are met, R3 gave no NG, R5 found nothing, the audited plan has no
 avoidable import, and its `avoidable surplus total` (section B) is above 0. A
 clean reference that is not far out of scale, has an import total no larger than
-the audited plan's (D <= 0) and an avoidable surplus total of at most half the
-audited plan's: REVIEW `surplus_trade`. On paper the reference is the better plan
-(it uses up what the recipes can use and buys nothing for it), but it gets there
-by letting more out at `[UNAVOIDABLE]` positions, usually on more machines, and
-the cases measured so far do not show which of the two a player wants. Never NG.
-A reference that removes the surplus by importing more (D > 0) is no finding:
-that is the trade section 2 forbids.
+the audited plan's (its `import total` line says `difference 0` or a negative
+difference) and an avoidable surplus total of at most half the audited plan's
+(`x0.50 the audited total` or less, or 0): REVIEW `surplus_trade`. On paper the
+reference is the better plan (it uses up what the recipes can use and buys
+nothing for it), but it gets there by letting more out at `[UNAVOIDABLE]`
+positions, usually on more machines, and the cases measured so far do not show
+which of the two a player wants. Never NG. A reference that removes the surplus
+by importing more (a positive difference, however small) is no finding: that is
+the trade section 2 forbids.
 
 **R7 - scale of the audited plan.** For each of STRICT, SPARING and LAX that is `A
 DIFFERENT PLAN` meeting every target:
@@ -307,10 +352,44 @@ DIFFERENT PLAN` meeting every target:
 - the reference is not clean and the audited plan is far out of scale next to it:
   REVIEW `scale_vs_import`.
 
-One finding is enough: take the first that applies, in the order STRICT, SPARING,
-LAX.
+Then TRIM, when the targets are met and its headline is `THE TARGETS ARE MET ON
+FEWER MACHINES`:
+- its `machines:` line shows the audited plan far out of scale next to the trim
+  plan: REVIEW `scale_vs_surplus`. The plan runs hundreds of times the machines
+  its targets need, to keep something from leaving the factory. Only *far* out
+  of scale counts here: the trim plan gets small by letting out what the audited
+  plan works up, and an approved plan runs 36 times its trim plan (case 3).
 
-**R8 - anything else.** If the sheet contradicts itself, or the plan does something
+One finding is enough: take the first that applies, in the order STRICT, SPARING,
+LAX, TRIM.
+
+**R8 - work the targets do not need** (TRIM). Only when the targets are met and R3
+gave no NG. The finding needs all of 1-3 and neither excuse:
+
+1. TRIM's headline is `THE TARGETS ARE MET ON FEWER MACHINES`, and its `machines:`
+   line shows at least 5% fewer machines (-5.0% or beyond).
+2. `raw inputs it saves` is not `(none)`.
+3. Under `surpluses of the audited plan it does without`, some entry is `gone` or
+   cut by at least 20%.
+
+The excuses, both read off the `avoidable surplus total` line:
+
+- *cheap*: the difference is positive, and the line says `raw input saved per
+  unit of avoidable surplus added: R` with R at most 1. The work takes more off
+  the avoidable surplus than the raw input it draws.
+- *product*: the difference is positive, and the line says `pure output given up
+  per unit of surplus done without: R` with R at least 0.2. A good part of what
+  the work makes is a product, not another leftover.
+
+1-3 hold and neither excuse does: REVIEW `rework_trade`. The audited plan draws
+raw input and runs machines to turn something that leaves the factory into
+something else that leaves it. Never NG: the smaller plan is not plainly the
+better one (the player may want the leftover in its worked-up form), and a
+difference of 0 or below only means the work does not even lower the total.
+Work that draws no raw input - recycling a surplus away, as the approved scrap
+factories do - never comes under this rule (condition 2).
+
+**R9 - anything else.** If the sheet contradicts itself, or the plan does something
 a builder would plainly call wrong that no rule above names: REVIEW `other`, and
 say what. Never NG on your own authority, and do not use `other` for a recipe set
 that merely looks strange.
@@ -321,10 +400,13 @@ that merely looks strange.
 - Any raw input, in any amount. Any pure output.
 - An import at a `LOOP MAKEUP POSITION`, unless R3 or R5 says otherwise - also
   when it is the target material itself and running recipes use it.
-- An export at an `UNAVOIDABLE-SURPLUS POSITION`, unless R3 says otherwise.
+- An export at an `UNAVOIDABLE-SURPLUS POSITION` - also one that TIGHTEN could
+  lower, unless the material is a target material (R3).
 - A `CONSUMABLE` export when TIGHTEN says `NO IMPROVEMENT` (at these targets it
   cannot be used up without raising something else), unless R6 says otherwise.
-- A reference having fewer machines, when none of the rules above applies.
+- A reference having fewer machines, when none of the rules above applies. A
+  TRIM plan on fewer machines when neither R7 nor R8 applies: work that draws no
+  raw input, work that pays, work that makes a product.
 - Traces.
 - A target on a raw input (input budget); a filled "up to" cap.
 - A plan that ships nothing; fractional or tiny machine counts; a very large plan
@@ -332,10 +414,11 @@ that merely looks strange.
 
 ## 6. Casebook
 
-Twenty-three plans with their verdicts. Cases 1-4 are hand-built factories whose
+Twenty-nine plans with their verdicts. Cases 1-4 are hand-built factories whose
 plans the maintainer pins as regression baselines, and known regressions of them.
-Case 15 is such a baseline spoiled on purpose. The rest are from the random sample
-problems (cases 21 and 23 are another solver's plans). All are decided by the
+Cases 10 and 11 are other solvers' plans for two more of those factories, and
+case 15 is a baseline spoiled on purpose. The rest are from the random sample
+problems (cases 21, 23 and 29 are another solver's plans). All are decided by the
 rules above, and the numbers are the ones the sheets print.
 
 **Case 1 - quality loop, approved (OK).** Target: up to 0.5/s of epic circuits.
@@ -352,8 +435,8 @@ recipe running. Imports: `copper-cable [epic]` 0.75/s and `iron-plate [epic]`
 0.25/s, both `MAKEABLE ONCE A LOOP IS FED`. STRICT and SPARING: a different plan,
 targets all met, "machines 19.1 (the audited plan: 0.25; this plan is larger,
 x76.4 the machines and 18.85 more)", "import total: 74.17 units/s (the audited
-plan: 1 units/s; difference +73.17)". R4: a clean reference that is not far out of
-scale: NG. The audited import total being 74 times smaller changes nothing:
+plan: 1 units/s; difference +73.17; x74.2 the audited total)". R4: a clean
+reference that is not far out of scale: NG. The audited import total being 74 times smaller changes nothing:
 position beats amount, and the clean reference is the proof that the recipes can
 make the material.
 
@@ -361,7 +444,11 @@ make the material.
 `improvable`).** Target: at least 0.5/s of `copper-ore`, which placed recipes also
 use. The approved plan's line reads "placed recipes make 0.5/s. MET | ... 0.5/s is
 used inside the factory, 0/s leaves it"; 36 machines, down to research; nothing in
-section C. OK. The regression runs only the miner: 0.2 machines, "0/s is used
+section C. TRIM: `THE TARGETS ARE MET ON FEWER MACHINES`, "machines: 36 -> 1
+(-97.2%); the audited plan runs x36.0 the machines and 35 more", "raw inputs it
+saves: (none)": one machine meets the target when the plate is let out and the
+research given up. No finding - x36.0 is not far out of scale (R7), and the work
+draws no raw input (R8). OK. The regression runs only the miner: 0.2 machines, "0/s is used
 inside the factory, 0.5/s leaves it", one `CONSUMABLE` export. TIGHTEN: `CAN BE
 IMPROVED WITHOUT MAKING ANYTHING WORSE`, "export of copper-ore [CONSUMABLE, TARGET
 MATERIAL]: 0.5/s -> 0/s (gone)", "machines: 0.2 -> 36 (x180.0 the machines and
@@ -374,9 +461,14 @@ not make it a product.
 Seven exports (`iron-plate` 4.16/s, `ice` 2.575/s, ...), all `CONSUMABLE`;
 avoidable surplus total 10.17 units/s. TIGHTEN: `NO IMPROVEMENT`. STRICT and
 SPARING: `SAME PLAN`. LAX: a different plan that imports three `[MAKEABLE]`
-materials (not clean). Verdict OK: the label says some plan could use the exports
-up, TIGHTEN says this one cannot without raising something else, and no clean
-reference does without them (R6).
+materials (not clean). TRIM: "machines: 48.61 -> 22 (-54.7%); the audited plan
+runs x2.21 the machines and 26.61 more", "raw inputs it saves: (none)",
+"avoidable surplus total: 22 units/s (the audited plan: 10.17 units/s; difference
++11.83)": the recyclers alone fill the budget, and everything behind them works
+their output up. Verdict OK: the label says some plan could use the exports up,
+TIGHTEN says this one cannot without raising something else, and no clean
+reference does without them (R6). The work TRIM switches off draws no raw input,
+so R8 has nothing to say about it, and x2.21 is no matter of scale.
 
 **Case 5 - nothing runs (NG `target_missed`).** Target: exactly 1/s of
 `biter-egg`: "placed recipes make 0/s. NOT MET (short) by 1/s | NO RUNNING RECIPE
@@ -402,9 +494,10 @@ brought in ... MET", `LOOP MAKEUP POSITION`; the 1/s is used inside the factory.
 Import total 0.7022 units/s. STRICT and SPARING: targets all met, "machines 0.2227
 (the audited plan: 0.129; this plan is larger, x1.73 the machines and 0.09363
 more)", "import total: 0.03511 units/s (the audited plan: 0.7022 units/s;
-difference -0.6671) | avoidable surplus total: ... difference 0", importing
-`raw-fish` `[LOOP MAKEUP]`. R5: clean, at most half the import total, not out of
-scale, no surplus added: leaner. NG. The bought target material is makeup like any
+difference -0.6671; x0.05 the audited total) | avoidable surplus total: ...
+difference 0; x1.00 the audited total)", importing `raw-fish` `[LOOP MAKEUP]`.
+R5: clean, at most half the import total (x0.05), not out of scale, no surplus
+added: leaner. NG. The bought target material is makeup like any
 other, and the plan buys twenty times what the loop needs.
 
 **Case 8 - an avoidable import at equal size (NG `outsourced`).** Target: one
@@ -433,34 +526,35 @@ to avoid.
 
 **Case 11 - traces only (OK).** Section C lists two `UNAVOIDABLE-SURPLUS` seed
 exports and ends with "traces ...: export of yumako 0.00235/s (0.3% of its
-flow)". TIGHTEN: `NO IMPROVEMENT`. The references run "machines 10.23 (the audited
-plan: 10.25; the audited plan is larger, x1.00 the machines and 0.0141 more)".
-Nothing else. OK.
+flow)". TIGHTEN: `NO IMPROVEMENT`. TRIM: `NOTHING TO SWITCH OFF`. The references
+run "machines 10.23 (the audited plan: 10.25; the audited plan is larger, x1.00
+the machines and 0.0141 more)". Nothing else. OK.
 
 **Case 12 - out of scale (REVIEW `out_of_scale`).** Target: one machine of
 `wooden-chest`. 267.1 machines: the plan imports `combat-shotgun` 0.6/s at a makeup
 position, recycles it for wood and runs 167 machines of `submachine-gun` to absorb
 the by-products. STRICT: targets all met, "machines 1.063 (the audited plan:
 267.1; the audited plan is larger, x251.4 the machines and 266.1 more)", importing
-`wood` 1.5/s `[LOOP MAKEUP]` ("difference +0.9"). SPARING: `SAME PLAN`. LAX: 19.65
-machines, not clean. R5 does not apply (1.5 is not half of 0.6). R7: STRICT is
-clean and the audited plan is out of scale next to it: REVIEW. (Next to LAX it is
-x13.6, not far out of scale.) Counted in units the audited plan buys less makeup;
+`wood` 1.5/s `[LOOP MAKEUP]` ("difference +0.9; x2.50 the audited total").
+SPARING: `SAME PLAN`. LAX: 19.65 machines, not clean. TRIM: "machines: 267.1 ->
+1.813 (-99.3%); the audited plan runs x147.4 the machines and 265.3 more". R5
+does not apply (x2.50 is not half). R7: STRICT is clean and the audited plan is
+out of scale next to it: REVIEW. (Next to LAX it is x13.6 and next to TRIM
+x147.4, neither far out of scale; one finding is enough anyway.) Counted in units the audited plan buys less makeup;
 whether 0.6 shotguns a second and 266 more machines beat 1.5 planks a second is
 not for the sheet to say. Case 21 is the other side of this pair.
 
 **Case 13 - makeup bought to burn a by-product (NG `makeup_excess`).** Target:
 exactly 1/s of `ore-aluminium`, MET. 8.546 machines; four imports, all at makeup
 positions (water, syngas, methanol, tailings); import total 11.46 units/s, no
-surplus. TIGHTEN: `BY DRAWING MORE RAW INPUT`, but its only change is "import of
-tailings@10..100 [LOOP MAKEUP]: 1.667/s -> 1.602/s (-3.9%)": not material, no
-finding. STRICT: import total 11.38 (difference -0.07341): not half. SPARING:
-targets all met, "machines 4.138 (the audited plan: 8.546; the audited plan is
-larger, x2.07 the machines and 4.409 more)", "import total: 0.1538 units/s (the
-audited plan: 11.46 units/s; difference -11.3) | avoidable surplus total: 0.3316
-units/s (the audited plan: 0 units/s; difference +0.3316) | surplus added per unit
-of import saved: 0.02934". R5: clean, at most half, not out of scale, R far under
-10: leaner. NG. The audited plan buys 11.3 units/s of makeup so as not to let 0.33
+surplus. TIGHTEN: `NO IMPROVEMENT`. STRICT: import total 11.38 ("difference
+-0.07341; x0.99 the audited total"): not half. SPARING: targets all met,
+"machines 4.138 (the audited plan: 8.546; the audited plan is larger, x2.07 the
+machines and 4.409 more)", "import total: 0.1538 units/s (the audited plan: 11.46
+units/s; difference -11.3; x0.013 the audited total) | avoidable surplus total:
+0.3316 units/s (the audited plan: 0 units/s; difference +0.3316) | surplus added
+per unit of import saved: 0.02934". R5: clean, at most half (x0.013), not out of
+scale, R far under 10: leaner. NG. The audited plan buys 11.3 units/s of makeup so as not to let 0.33
 units/s of biomass out.
 
 **Case 14 - less makeup for somewhat more surplus (NG `makeup_excess`).** Target:
@@ -470,7 +564,8 @@ exports, avoidable surplus total 0.1602. TIGHTEN: `NO IMPROVEMENT`. STRICT: `SAM
 PLAN`. SPARING: targets all met, "machines 2.792 (the audited plan: 1.759; this
 plan is larger, x1.59 the machines and 1.032 more)", "import total: 0 units/s
 (...; difference -0.04815) | avoidable surplus total: 0.2917 units/s (...;
-difference +0.1315) | surplus added per unit of import saved: 2.731". LAX imports
+difference +0.1315; x1.82 the audited total) | surplus added per unit of import
+saved: 2.731". LAX imports
 a `[MAKEABLE]` material: not clean. R5: SPARING's 0 is at most half of 0.04815, it
 is not out of scale, and 2.731 is not above 10: leaner. NG. More surplus than the
 makeup saved is still the right trade: the surplus is tolerated, the module has
@@ -482,7 +577,9 @@ to be made in another factory.
 WORSE`, "targets: all met (the audited plan misses a target this one meets)", two
 seed exports -50.0%, "machines: 20.24 -> 10.12 (x0.50)". R2: no marker (the
 recipes do make the material), but TIGHTEN meets the target: NG `target_missed`.
-R3: material, and the tightened plan is smaller: NG `improvable`.
+R3: material by its `targets:` line (the two seed exports are `[UNAVOIDABLE]`
+and would not count on their own), and the tightened plan is smaller: NG
+`improvable`.
 
 **Case 16 - nothing runs and no reference shows a way (NG `target_missed`).**
 Target: exactly 1/s of `xyhiphoe`: "placed recipes make 0/s. NOT MET (short) by
@@ -501,11 +598,13 @@ what saves the target.
 
 **Case 18 - the books kept at an enormous scale (REVIEW `scale_vs_import`).**
 Target: one machine of `biomass-bhoddos-mk03`, MET. 170173.1 machines, no import,
-five exports. TIGHTEN: `NO IMPROVEMENT`. STRICT and SPARING: `SAME PLAN`. LAX:
-targets all met, "machines 15.84 (the audited plan: 170173.1; the audited plan is
-larger, x10741 the machines and 170157.3 more)", importing `bhoddos-mk03`
-0.3333/s `[MAKEABLE]`. R7: LAX is not clean and the audited plan is far out of
-scale next to it: REVIEW. The plan imports nothing it could make, and nobody
+five exports. TIGHTEN: `not available` (no finding). STRICT and SPARING: `SAME
+PLAN`. LAX: targets all met, "machines 15.84 (the audited plan: 170173.1; the
+audited plan is larger, x10741 the machines and 170157.3 more)", importing
+`bhoddos-mk03` 0.3333/s `[MAKEABLE]`. R7: LAX is not clean and the audited plan
+is far out of scale next to it: REVIEW. (TRIM switches off a fifth of the
+machines, x1.25; R8 finds nothing, because that work makes products: "pure output
+given up per unit of surplus done without: 17.06".) The plan imports nothing it could make, and nobody
 would build it; which of the two a player wants is the player's call.
 
 **Case 19 - a surplus that a reference moves to an unavoidable position (REVIEW
@@ -528,9 +627,10 @@ makeup position and used inside. 0.1 machines; two imports at makeup positions
 surplus. TIGHTEN: `NO IMPROVEMENT`. STRICT and LAX: `SAME PLAN`. SPARING: targets
 all met, "machines 0.2167 (the audited plan: 0.1; this plan is larger, x2.17 the
 machines and 0.1167 more)", "import total: 0.04 units/s (the audited plan: 0.13
-units/s; difference -0.09) | avoidable surplus total: 1.8 units/s (the audited
-plan: 0 units/s; difference +1.8) | surplus added per unit of import saved: 20".
-R5: clean, at most half, not out of scale, but 20 is above 10: dear, and no other
+units/s; difference -0.09; x0.31 the audited total) | avoidable surplus total:
+1.8 units/s (the audited plan: 0 units/s; difference +1.8) | surplus added per
+unit of import saved: 20". R5: clean, at most half (x0.31), not out of scale, but
+20 is above 10: dear, and no other
 reference qualifies: REVIEW. Saving 1/s of coolant by letting a quantum processor
 a second out is not plainly the better plan.
 
@@ -539,10 +639,10 @@ a second out is not plainly the better plan.
 machines, importing `wood` 1.5/s at a makeup position. TIGHTEN: `NO IMPROVEMENT`.
 STRICT: `SAME PLAN`. SPARING: targets all met, "machines 267.1 (the audited plan:
 1.063; this plan is larger, x251.4 the machines and 266.1 more)", "import total:
-0.6 units/s (the audited plan: 1.5 units/s; difference -0.9)", importing
-`combat-shotgun` `[LOOP MAKEUP]`. LAX: 19.65 machines, importing a `[MAKEABLE]`
-material: not clean. R5: SPARING is clean with at most half the import total, but
-it is out of scale: REVIEW, not NG. Each plan of this pair is REVIEW when it is
+0.6 units/s (the audited plan: 1.5 units/s; difference -0.9; x0.40 the audited
+total)", importing `combat-shotgun` `[LOOP MAKEUP]`. LAX: 19.65 machines,
+importing a `[MAKEABLE]` material: not clean. R5: SPARING is clean with at most
+half the import total (x0.40), but it is out of scale: REVIEW, not NG. Each plan of this pair is REVIEW when it is
 the audited one.
 
 **Case 22 - making the import takes a factory nobody would build (REVIEW
@@ -567,6 +667,113 @@ already too large, and x17.4 with 311.8 more is out of scale: REVIEW. R5: no
 reference has half the import total: no finding. (R2 does not apply: the target is
 met, and running recipes use the material.)
 
+**Case 24 - a leftover canned in raw plate (REVIEW `rework_trade`).** Target: one
+machine of `stripped-distillate-to-fuel-oil`, MET. 11.82 machines, no import; one
+export, `fuel-oil-canister` 4.808/s at an `UNAVOIDABLE-SURPLUS POSITION`;
+avoidable surplus total 0. TIGHTEN: `NO IMPROVEMENT`. TRIM: `THE TARGETS ARE MET
+ON FEWER MACHINES`, "machines: 11.82 -> 5.089 (-56.9%); the audited plan runs
+x2.32 the machines and 6.731 more", "raw inputs it saves: plastic-bar 9.615/s ->
+0/s; steel-plate 4.808/s -> 0/s; ... | in all 14.43 units/s", "surpluses of the
+audited plan it does without: fuel-oil-canister 4.808/s -> 0/s (gone)
+[UNAVOIDABLE]", "surpluses it lets out instead: fuel-oil@10 0/s -> 62.5/s (new)
+[UNAVOIDABLE]", "pure outputs it gives up: (none)", "avoidable surplus total: 0
+units/s (the audited plan: 0 units/s; difference 0) | pure output given up per
+unit of surplus done without: 0". STRICT and SPARING are that 5.089-machine plan
+(clean, x2.32: no matter of scale); LAX: `SAME PLAN`. R8: 1 (-56.9%), 2 and 3
+(gone) hold. Cheap: the difference is 0, not positive. Product: 0 is under 0.2.
+REVIEW. The fuel oil has to leave either way; the plan draws 14.43 units/s of
+plastic and steel and runs 6.7 machines to let it out in cans. Not NG: a player
+may want it canned.
+
+**Case 25 - a leftover worked up at twice its amount in raw input (REVIEW
+`rework_trade`).** Target: one machine of `chemical-plant-mk03`, MET. 10461.7
+machines, no import; four `CONSUMABLE` exports (`filtration-media` 4785.0/s,
+`iron-oxide` 2400.0/s, ...); avoidable surplus total 8178.5 units/s. TIGHTEN: `NO
+IMPROVEMENT`. STRICT and SPARING: `SAME PLAN`. LAX: 56.07 machines, importing
+three `[MAKEABLE]` materials - not clean, and x186.6 is not far out of scale (R7:
+no finding). TRIM: "machines: 10461.7 -> 7590.7 (-27.4%); the audited plan runs
+x1.38 the machines and 2871.0 more", "raw inputs it saves: pure-sand 28800.0/s ->
+90/s; glass 5810.0/s -> 68/s; ... | in all 39238.2 units/s", "surpluses of the
+audited plan it does without: filtration-media 4785.0/s -> 0/s (gone)
+[CONSUMABLE]", "surpluses it lets out instead: gravel 0/s -> 23925.0/s (new)
+[CONSUMABLE]", "pure outputs it gives up: (none)", "avoidable surplus total:
+27318.5 units/s (the audited plan: 8178.5 units/s; difference +19140.0) | raw
+input saved per unit of avoidable surplus added: 2.05 | pure output given up per
+unit of surplus done without: 0". R8: 1-3 hold. Cheap: the difference is
+positive, but 2.05 is above 1. Product: 0. REVIEW. The work does shrink the
+leftover (23925 gravel a second become 4785 filtration media), but it draws two
+units of raw input for every unit it takes off, and what it makes leaves the
+factory as well.
+
+**Case 26 - the same kind of work, cheap (OK).** Target: one machine of
+`engine-unit`, MET. 1.378 machines, no import; three `CONSUMABLE` exports
+(`iron-gear-wheel` 0.0825/s, `processing-unit` 0.075/s, `storage-tank`
+0.0075/s); avoidable surplus total 0.165. TIGHTEN: `NO IMPROVEMENT`. STRICT and
+SPARING: `SAME PLAN`. LAX is larger and not clean. TRIM: "machines: 1.378 ->
+1.085 (-21.2%); the audited plan runs x1.27 the machines and 0.2926 more", "raw
+inputs it saves: ... | in all 0.03375 units/s", "surpluses of the audited plan it
+does without: processing-unit 0.075/s -> 0.03749/s (-50.0%) [CONSUMABLE]; ...",
+"avoidable surplus total: 0.2886 units/s (the audited plan: 0.165 units/s;
+difference +0.1236) | raw input saved per unit of avoidable surplus added: 0.2732
+| pure output given up per unit of surplus done without: 0". R8: 1-3 hold, and
+the cheap excuse holds (the difference is positive and 0.2732 is at most 1): no
+finding. OK. A little raw input drawn to use a surplus up is what placed recipes
+are for.
+
+**Case 27 - the work makes a product (OK).** Target: one machine of
+`express-splitter`, MET. 74.52 machines, no import; four `CONSUMABLE` exports
+(`heavy-oil` 57.05/s, `iron-gear-wheel` 16.88/s, ...); avoidable surplus total
+31.67. TIGHTEN: `NO IMPROVEMENT`. STRICT and SPARING: `SAME PLAN`. LAX imports
+the `[MAKEABLE]` `express-splitter` itself: not clean, x5.45. TRIM: "machines:
+74.52 -> 55.01 (-26.2%); the audited plan runs x1.35 the machines and 19.51
+more", "raw inputs it saves: ... | in all 18.83 units/s", "surpluses of the
+audited plan it does without: heavy-oil@25 57.05/s -> 0/s (gone) [CONSUMABLE] |
+in all 5.705 units/s", "pure outputs it gives up: light-oil@25 26.79/s ->
+9.231/s; plastic-bar ...; artillery-turret 0.04688/s -> 0/s | in all 3.142
+units/s", "avoidable surplus total: 48.81 units/s (the audited plan: 31.67
+units/s; difference +17.14) | raw input saved per unit of avoidable surplus
+added: 1.098 | pure output given up per unit of surplus done without: 0.5506".
+R8: 1-3 hold. Cheap fails narrowly (1.098 is above 1). Product holds (the
+difference is positive and 0.5506 is at least 0.2): no finding. OK. The work
+turns coal, ice and gas that would otherwise leave into light oil, plastic and
+turrets; the heavy oil is what that leaves over.
+
+**Case 28 - thousands of machines to keep one by-product in (REVIEW
+`scale_vs_surplus`).** Target: one machine of `biomass-used-dingrit-mk04`, MET.
+6183.0 machines; nothing in section C. TIGHTEN: `NO IMPROVEMENT`. STRICT and
+SPARING: targets all met, "machines 4404.5 (the audited plan: 6183.0; the audited
+plan is larger, x1.40 the machines and 1778.5 more)", clean. LAX: `SAME PLAN`.
+TRIM: "machines: 6183.0 -> 1 (-100.0%); the audited plan runs x6183 the machines
+and 6182.0 more", "raw inputs it saves: ... | in all 623.3 units/s", "surpluses
+of the audited plan it does without: (none)", "surpluses it lets out instead:
+biomass 0/s -> 10/s (new) [CONSUMABLE]", "pure outputs it gives up: ... | in all
+49.37 units/s", "avoidable surplus total: 10 units/s (the audited plan: 0
+units/s; difference +10) | raw input saved per unit of avoidable surplus added:
+62.33". R7: next to STRICT the plan is not out of scale; next to TRIM it is far
+out of scale (x6183 and 6182.0 more): REVIEW. R8: condition 3 fails (the line
+`surpluses of the audited plan it does without` says none): no finding. The books
+are perfect, and every machine but the one asked for is there to use up the 10/s
+of biomass that one gives off. Whether to build that or let the biomass out is
+the player's call.
+
+**Case 29 - a surplus that costs nothing, removed on six times the machines
+(OK).** Target: one machine of `personal-roboport-mk2-equipment`, MET. 24.05
+machines, no import; one export, `soil` 0.2346/s at an `UNAVOIDABLE-SURPLUS
+POSITION`; avoidable surplus total 0. TIGHTEN: `CAN BE IMPROVED BY DRAWING MORE
+RAW INPUT`: "export of soil [UNAVOIDABLE]: 0.2346/s -> 0/s (gone)", "machines:
+24.05 -> 135.8 (x5.64 the machines and 111.7 more)", "raw inputs it draws more
+of: copper-ore 0/s -> 89.17/s; ...". TRIM: `NOTHING TO SWITCH OFF`. STRICT and
+SPARING: "machines 14.16 (the audited plan: 24.05; the audited plan is larger,
+x1.70 the machines and 9.889 more)", clean, exporting "soil 0.8024/s
+[UNAVOIDABLE]". LAX: 135.8 machines, nothing imported or exported. R3: the only
+lowered line is an export tagged `[UNAVOIDABLE]`, and soil is not a target
+material, so it does not count: not material, no finding. (Had it counted, x5.64
+would not have been out of scale and the verdict NG `improvable_with_raw` - for
+a plan that already lets out less soil than the strict plan does.) R7: x1.70 is
+not out of scale. OK. Something has to leave at that position; how much is a
+matter of route, and 89 ore a second through 112 more machines is not a better
+one.
+
 ## 7. Verdict format
 
 One JSON object per sheet; see [JUDGE.md](JUDGE.md).
@@ -575,4 +782,4 @@ Finding types, all of them: `not_converged`, `target_missed`, `improvable`,
 `improvable_with_raw`, `wasted_machines`, `outsourced`, `makeup_excess` (NG);
 `target_not_met`, `improvable_at_scale`, `import_vs_scale`, `import_trade`,
 `makeup_vs_surplus`, `makeup_vs_scale`, `surplus_trade`, `out_of_scale`,
-`scale_vs_import`, `other` (REVIEW).
+`scale_vs_import`, `scale_vs_surplus`, `rework_trade`, `other` (REVIEW).

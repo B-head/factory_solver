@@ -9,6 +9,7 @@
 -- tests/audit/RUBRIC.md.
 
 local A = require "tests/audit/audit_lib"
+local S = require "tests/audit/shown"
 
 local M = {}
 
@@ -20,15 +21,9 @@ local MAX_BOUNDARY = 40
 local MAX_TRACES = 12
 local MAX_REFERENCE_ROWS = 8
 
----@param v number
----@return string
-local function num(v)
-    if v == 0 then return "0" end
-    local a = math.abs(v)
-    if a >= 1e6 or a < 1e-3 then return string.format("%.3g", v) end
-    if a >= 100 then return string.format("%.1f", v) end
-    return string.format("%.4g", v)
-end
+-- The number formats are shared with the triage, which has to read a number
+-- the way the sheet shows it (tests/audit/shown.lua).
+local num, times, change, signed = S.num, S.times, S.change, S.signed
 M.num = num
 
 local function pct(part, whole)
@@ -39,33 +34,8 @@ local function pct(part, whole)
     return string.format("%.1f%%", p)
 end
 
----"x12" style factor of a over b, for a reader who should not have to divide.
-local function times(a, b)
-    if b <= 0 or a <= 0 then return "-" end
-    local r = a / b
-    if r >= 1000 then return string.format("x%.0f", r) end
-    if r >= 10 then return string.format("x%.1f", r) end
-    if r >= 0.1 then return string.format("x%.2f", r) end
-    return string.format("x%.2g", r)
-end
-
----"-37%" style change from a to b.
-local function change(from, to)
-    if from <= 0 then return "new" end
-    if to <= 0 then return "gone" end
-    local p = 100 * (to - from) / from
-    if math.abs(p) < 0.05 then return "unchanged" end
-    return string.format("%+.1f%%", p)
-end
-
 ---A total in the solver's units, for the reader.
 local function units(v) return num(v) .. " units/s" end
-
----A difference with its sign ("+0.33", "-11.31", "0").
-local function signed(v)
-    if math.abs(v) < 5e-7 then return "0" end
-    return (v > 0 and "+" or "") .. num(v)
-end
 
 ---How a reference plan's machine count compares with the audited plan's: which
 ---of the two is larger, by what factor and by how many machines (the scale rules
@@ -81,6 +51,17 @@ local function scale_note(audited, other)
     local who = other > audited and "this plan is larger" or "the audited plan is larger"
     if small <= 0 then return string.format("%s; %s, by %s machines", head, who, num(big - small)) end
     return string.format("%s; %s, %s the machines and %s more", head, who, times(big, small), num(big - small))
+end
+
+---A reference plan's total next to the audited plan's, as a factor: the makeup
+---and surplus rules of the rubric ask whether it is at most half, and two
+---rounded totals do not show that (0.8197 against 1.639 is exactly half).
+---@param total number
+---@param audited_total number
+---@return string "; xK the audited total", or nothing where either total is zero.
+local function share_note(total, audited_total)
+    local text = times(total, audited_total)
+    return text ~= "-" and string.format("; %s the audited total", text) or ""
 end
 
 local function ref(row) return string.format("#%d %s", row.index, row.label) end
@@ -371,10 +352,89 @@ local function tighten_block(structure, improvement, tightened, plan)
         out[#out + 1] = string.format("%s: SAME BOOKS ON FEWER MACHINES. %s -> %s machines (%s), with no raw input drawn in a larger amount.%s",
             title, num(improvement.machines_from), num(improvement.machines_to),
             change(improvement.machines_from, improvement.machines_to), traces)
+    elseif improvement.verdict == "trade" and plan.closed == false then
+        -- The closed solve did not finish and the priced one paid for an
+        -- imbalance the audited plan does not have: neither an improvement nor
+        -- the proof that there is none.
+        out[#out + 1] = title .. ": not available (the solve did not stay inside the audited plan's imports and surpluses)."
     else
         out[#out + 1] = title .. ": NO IMPROVEMENT. Inside its own imports and surpluses the audited plan cannot lower any of them"
             .. " without raising another, and cannot run on fewer machines without drawing more of some raw input." .. traces
     end
+    return table.concat(out, "\n")
+end
+
+---The avoidable surplus a trim plan lets out beyond the audited plan's, in slot
+---units: what the machines it switches off take off the avoidable surplus.
+---Zero when the two totals are the same total, or differ by under a hundredth
+---of the surplus the trim plan does without (work that turns a hundred units of
+---one surplus into another has not lowered the surplus by removing one).
+---@param trimmed AuditTrimmed
+---@return number
+local function trim_surplus_added(trimmed)
+    local added = trimmed.surplus_to - trimmed.surplus_from
+    local noise = A.SAME_REL * math.max(trimmed.surplus_from, trimmed.surplus_to) + A.IMPROVE_REL * trimmed.removed_units
+    -- 5e-7: below it the sheet prints the difference as 0 (signed()).
+    if math.abs(added) <= noise or math.abs(added) < 5e-7 then return 0 end
+    return added
+end
+
+---@param structure AuditStructure
+---@param trimmed AuditTrimmed
+---@param ledger AuditLedger The trim plan's books.
+---@param plan AuditPlan
+---@return string
+local function trim_block(structure, trimmed, ledger, plan)
+    local requested = target_materials(ledger)
+    local title = "TRIM (the audited plan with machines switched off: no recipe runs on more machines than the audited plan gives it,"
+        .. " the targets stay met, no intermediate is imported in a larger amount and no target material leaves in a larger amount;"
+        .. " what else leaves the factory is free; then as little raw input and import and as few machines as that allows)"
+    if trimmed.verdict == "skipped" then
+        return title .. ": not computed (the audited plan misses a target)."
+    elseif trimmed.verdict == "unavailable" then
+        return string.format("%s: not available (%s).", title,
+            plan.state ~= "finished" and ("solver state: " .. plan.state) or "the solve did not keep to the audited plan")
+    elseif trimmed.verdict == "same" then
+        return title .. ": NOTHING TO SWITCH OFF. The targets are not met on fewer machines by running the audited plan's recipes less."
+    end
+    local out = { title .. ": THE TARGETS ARE MET ON FEWER MACHINES." }
+    local from, to = trimmed.machines_from, trimmed.machines_to
+    out[#out + 1] = string.format("    machines: %s -> %s (%s); the audited plan runs %s", num(from), num(to), change(from, to),
+        to > 0 and string.format("%s the machines and %s more", times(from, to), num(from - to)) or string.format("%s more", num(from - to)))
+    -- cap: how many entries to print (nil: all of them -- rule R8 of the rubric
+    -- asks whether ANY surplus the trim plan does without is gone or cut by a
+    -- fifth, so that list is never shortened).
+    local function entries(list, tagged, cap)
+        if #list == 0 then return "(none)" end
+        local parts = {}
+        for i, entry in ipairs(list) do
+            if cap and i > cap then parts[#parts + 1] = string.format("+%d smaller ones", #list - cap); break end
+            parts[#parts + 1] = string.format("%s %s/s -> %s/s%s", entry.label or entry.material.label, num(entry.from), num(entry.to),
+                tagged and string.format(" (%s) [%s]", change(entry.from, entry.to), class_tag(structure, entry.material, "export", requested)) or "")
+        end
+        return table.concat(parts, "; ")
+    end
+    local function by_size(list)
+        table.sort(list, function(a, b)
+            local da, db = math.abs(a.from - a.to), math.abs(b.from - b.to)
+            if da ~= db then return da > db end
+            return (a.label or a.material.label) < (b.label or b.material.label)
+        end)
+        return list
+    end
+    out[#out + 1] = string.format("    raw inputs it saves: %s | in all %s",
+        entries(by_size(trimmed.raw_less), false, MAX_REFERENCE_ROWS), units(trimmed.raw_units))
+    out[#out + 1] = string.format("    surpluses of the audited plan it does without: %s | in all %s",
+        entries(by_size(trimmed.removed), true), units(trimmed.removed_units))
+    out[#out + 1] = string.format("    surpluses it lets out instead: %s | in all %s",
+        entries(by_size(trimmed.opened), true, MAX_REFERENCE_ROWS), units(trimmed.opened_units))
+    out[#out + 1] = string.format("    pure outputs it gives up: %s | in all %s",
+        entries(by_size(trimmed.output_less), false, MAX_REFERENCE_ROWS), units(trimmed.output_units))
+    local added = trim_surplus_added(trimmed)
+    out[#out + 1] = string.format("    avoidable surplus total: %s (the audited plan: %s; difference %s)%s%s",
+        units(trimmed.surplus_to), units(trimmed.surplus_from), signed(added),
+        (added > 0 and trimmed.raw_units > 0) and string.format(" | raw input saved per unit of avoidable surplus added: %s", num(trimmed.raw_units / added)) or "",
+        trimmed.removed_units > 0 and string.format(" | pure output given up per unit of surplus done without: %s", num(trimmed.output_units / trimmed.removed_units)) or "")
     return table.concat(out, "\n")
 end
 
@@ -402,22 +462,21 @@ local function reference_block(structure, ledger, audited, plan, title, meaning)
     local gap = A.target_gap(audited)
     local imports, audited_imports = A.import_units(ledger), A.import_units(audited)
     local surplus, audited_surplus = A.surplus_units(ledger, structure), A.surplus_units(audited, structure)
-    -- Two import totals within the plan-comparison tolerance are the same total
-    -- (the triage reads them that way); print the difference as the reader
-    -- should take it.
-    local more = imports - audited_imports - gap
-    if math.abs(more) <= A.SAME_REL * (audited_imports + gap) then more = 0 end
+    -- The differences as the reader should take them (and as the triage does):
+    -- zero only where the two totals agree to within the noise of two solves.
+    local more = A.total_difference(imports, audited_imports + gap)
+    local added = A.total_difference(surplus, audited_surplus)
     -- What the plan pays in surplus for the imports it saves, as one number: the
-    -- makeup rule of the rubric asks for it.
-    -- (Only when both differences print as non-zero.)
-    local added = surplus - audited_surplus
-    local balance = (more < 0 and signed(added) ~= "0" and added > 0)
+    -- makeup rule of the rubric asks for it. Only for a saving beyond the
+    -- plan-comparison tolerance (a ratio over a sliver of import says nothing),
+    -- and only when the surplus difference prints as non-zero.
+    local balance = (-more > A.SAME_REL * (audited_imports + gap) and signed(added) ~= "0" and added > 0)
         and string.format(" | surplus added per unit of import saved: %s", num(added / -more)) or ""
-    out[#out + 1] = string.format("    import total: %s (the audited plan: %s%s; difference %s) | avoidable surplus total: %s (the audited plan: %s; difference %s)%s",
+    out[#out + 1] = string.format("    import total: %s (the audited plan: %s%s; difference %s%s) | avoidable surplus total: %s (the audited plan: %s; difference %s%s)%s",
         units(imports), units(audited_imports),
         gap > 0 and string.format(", plus the %s of target it does not supply", units(gap)) or "",
-        signed(more),
-        units(surplus), units(audited_surplus), signed(added), balance)
+        signed(more), gap > 0 and "" or share_note(imports, audited_imports),
+        units(surplus), units(audited_surplus), signed(added), share_note(surplus, audited_surplus), balance)
     out[#out + 1] = "    imported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "import"), "import", requested)
     out[#out + 1] = "    exported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "export"), "export", requested)
     out[#out + 1] = "    raw inputs drawn: " .. amount_list(A.boundary(ledger, "input"), MAX_REFERENCE_ROWS)
@@ -441,13 +500,14 @@ end
 ---@field plan AuditPlan
 ---@field ledger AuditLedger
 ---@field improvement AuditImprovement? Only on the "tighten" reference.
+---@field trimmed AuditTrimmed? Only on the "trim" reference.
 
 ---Render the sheet.
 ---@param prob AuditProblem
 ---@param structure AuditStructure
 ---@param plan AuditPlan The plan under audit.
 ---@param ledger AuditLedger Its books.
----@param references table<string, AuditReference> Keyed "tighten" / "strict" / "sparing" / "lax"; any may be absent.
+---@param references table<string, AuditReference> Keyed "tighten" / "trim" / "strict" / "sparing" / "lax"; any may be absent.
 ---@return string
 function M.render(prob, structure, plan, ledger, references)
     local out = {}
@@ -584,6 +644,11 @@ function M.render(prob, structure, plan, ledger, references)
         shown = true
         out[#out + 1] = tighten_block(structure, tighten.improvement, tighten.ledger, tighten.plan)
     end
+    local trim = references.trim
+    if trim and trim.trimmed then
+        shown = true
+        out[#out + 1] = trim_block(structure, trim.trimmed, trim.ledger, trim.plan)
+    end
     for _, name in ipairs({ "strict", "sparing", "lax" }) do
         local reference = references[name]
         if reference and plan.name ~= name then
@@ -670,13 +735,13 @@ function M.facts(prob, structure, plan, ledger, references)
         end
     end
     local tighten = references.tighten
-    if tighten and tighten.improvement then
-        local improvement = tighten.improvement
+    local improvement = tighten and tighten.improvement
+    if tighten and improvement then
         local requested = target_materials(ledger)
         local record = {
-            state = tighten.plan.state, verdict = improvement.verdict, machines = tighten.ledger.machines,
+            state = tighten.plan.state, closed = tighten.plan.closed, verdict = improvement.verdict, machines = tighten.ledger.machines,
             targets_better = improvement.targets_better, lowered = {}, raw_more = #improvement.raw_more,
-            traces_gone = improvement.traces_gone,
+            traces_gone = improvement.traces_gone, paid = improvement.paid, outside = improvement.outside,
         }
         for _, entry in ipairs(improvement.lowered) do
             local key, class = entry.material.key, nil
@@ -691,6 +756,25 @@ function M.facts(prob, structure, plan, ledger, references)
             }
         end
         facts.tighten = record
+    end
+    local trim = references.trim
+    local trimmed = trim and trim.trimmed
+    if trim and trimmed then
+        local record = {
+            state = trim.plan.state, closed = trim.plan.closed, verdict = trimmed.verdict, machines = trimmed.machines_to,
+            removed = {}, opened = #trimmed.opened, raw_less = #trimmed.raw_less, output_less = #trimmed.output_less,
+            removed_units = trimmed.removed_units, opened_units = trimmed.opened_units,
+            raw_units = trimmed.raw_units, output_units = trimmed.output_units, raw_from = trimmed.raw_from,
+            surplus_units = trimmed.surplus_to, surplus_added = trim_surplus_added(trimmed),
+        }
+        for _, entry in ipairs(trimmed.removed) do
+            local key = entry.material.key
+            record.removed[#record.removed + 1] = {
+                material = entry.material.label, from = entry.from, to = entry.to,
+                class = structure.absorbable[key] and "consumable" or (structure.discard[key] and "unavoidable" or "once_let_out"),
+            }
+        end
+        facts.trim = record
     end
     return facts
 end
