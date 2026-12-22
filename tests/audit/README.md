@@ -435,9 +435,17 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   recycles what would otherwise leave. That is why the rule asks for raw input
   saved, and why the trim half of R7 uses the far larger scale test. The numbers
   on the other side (one unit of raw input per unit of surplus, a product share
-  of 0.2) were set on the corpus: of the 317 `legacy` plans that meet the rule's
-  three conditions, 270 are excused (16 cheap, 227 by their product, 27 both)
-  and 47 are `REVIEW`, among them the three the reviewer had found.
+  of 0.2) were set on the corpus: of the 318 `legacy` plans that meet the rule's
+  three conditions, 271 are excused (16 cheap, 225 by their product, 30 both;
+  two of them carry an `NG` of R3, so the rule is not applied to them) and 47
+  are `REVIEW`, among them the three the reviewer had found. Few verdicts
+  hang on the exact numbers. Of the 2054 `legacy` sheets and the 2054
+  `essential` ones: raw input per unit at 0.5 makes 4 and 13 more sheets
+  `REVIEW`, at 2 it makes 4 and 11 `OK`; a product share of 0.1 makes 2 and 3
+  `OK`, 0.5 makes 3 and 17 `REVIEW`; 1% fewer machines makes 7 and 11
+  `REVIEW`, 20% makes 9 and 18 `OK`; the cut of a surplus moves no sheet at 5%
+  and one of each at 50%. The scale test against the trim plan at 100 instead
+  of 300 makes 5 and 3 more sheets `REVIEW`, at 1000 it makes 2 and 4 `OK`.
 
 ## Limits
 
