@@ -278,6 +278,10 @@ function M.reinit_force_data(force_index)
             solution.lf_restart = nil
             solution.placement = nil
             solution.pm_restart = nil
+            -- The essential-set classification (and a job in flight) is keyed
+            -- by variable names and laid out by the module version that wrote
+            -- it: drop it and let the rebuild classify again.
+            solution.essential = nil
             -- solver_norm gained later: older saves lack it. Backfill the
             -- default so the dispatch (manage/pre_solve.lua) always reads a
             -- valid norm. Unlike the in-flight state above this is a user knob,

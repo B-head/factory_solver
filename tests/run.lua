@@ -113,6 +113,7 @@ local case_files = {
     "lp_linf_state_machine",
     "lp_l2_state_machine",
     "lp_placement_state_machine",
+    "lp_essential_state_machine",
     "lp_mode_compress",
     "lp_cascade",
     "chain_reachability",

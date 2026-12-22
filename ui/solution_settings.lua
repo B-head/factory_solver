@@ -23,6 +23,7 @@ local solver_norm_to_index = {
     ["legacy"] = 5,
     ["batch"] = 6,
     ["smart"] = 7,
+    ["essential"] = 8,
 }
 
 -- Amount quick-set popup (slider + belt/pump buttons). The slider sets a
@@ -732,6 +733,7 @@ return {
                 { "factory-solver-solver-norm-legacy" },
                 { "factory-solver-solver-norm-batch" },
                 { "factory-solver-solver-norm-smart" },
+                { "factory-solver-solver-norm-essential" },
             },
             handler = {
                 [defines.events.on_gui_selection_state_changed] = handlers.on_solver_norm_changed,

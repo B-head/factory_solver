@@ -18,6 +18,17 @@ Date: ????
       as active as in the all-escape solution, so the sparse re-solve cannot
       "balance" parts of the factory the target does not need by shutting
       them down.
+    - An experimental solver norm, "Structural (essential set)". Before
+      solving, it classifies the intermediates from the production lines
+      alone: which ones the factory structurally cannot make without an
+      outside supply (the only places where an import is legitimate), and
+      which ones it cannot avoid dumping. Imports and dumps are cheap only
+      there; an import anywhere else costs more than missing a target, so
+      it appears only as a last resort to keep the targets met. The rest of
+      the cost ladder is the "Legacy" one, with this exact classification
+      in place of Legacy's reachability heuristics. On large factories the
+      classification is computed over several ticks, and it is kept until a
+      production line changes.
   Changes:
     - The "balanced" (L2) norm now folds sibling import/dump channels after it
       solves: when the even spread splits one material's imbalance across its

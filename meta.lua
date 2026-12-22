@@ -22,7 +22,7 @@
 -- hidden. "l2_baseline" is the "l2" QP shaping WITHOUT the post-solve mode-
 -- compression fold -- exposed so the fold's effect can be compared side by
 -- side against "l2" on the same solution.
----@alias SolverNorm "l1"|"l2"|"l2_baseline"|"linf"|"legacy"|"cascade"|"batch"|"smart"
+---@alias SolverNorm "l1"|"l2"|"l2_baseline"|"linf"|"legacy"|"cascade"|"batch"|"smart"|"essential"
 ---@alias Craft LuaItemPrototype|LuaFluidPrototype|LuaRecipePrototype|LuaEntityPrototype|VirtualMaterial|VirtualRecipe
 -- Fluid temperature is carried range-only: a point temperature is the degenerate
 -- range minimum_temperature == maximum_temperature. There is no single-value
@@ -221,7 +221,7 @@ __factory_solver__storage = {}
 ---@field problem Problem?
 ---@field solver_state SolverState
 ---@field solver_iteration integer?
----@field solver_norm SolverNorm?  Per-solution import/dump balancing norm (manage/pre_solve.lua dispatch). "l1" un-gated baseline (linear elastic), "l2" QP least-norm on the violation elastics, "l2_baseline" the same QP shaping as "l2" but WITHOUT the post-solve mode-compression fold (a comparison baseline), "linf" lexicographic min-max, "batch" / "smart" the sparse elastic placements (all-elastic L2 base, then a restricted L2 on a Phase-I-measured-and-pruned / representative-derived escape placement with a physical guard), "legacy" the hard reachability gate + two-pass. "cascade" is the retired staged rescue, kept dispatchable (not exposed in the UI) so its fixtures keep validating. nil = "legacy" (the default; backfilled on load).
+---@field solver_norm SolverNorm?  Per-solution import/dump balancing norm (manage/pre_solve.lua dispatch). "l1" un-gated baseline (linear elastic), "l2" QP least-norm on the violation elastics, "l2_baseline" the same QP shaping as "l2" but WITHOUT the post-solve mode-compression fold (a comparison baseline), "linf" lexicographic min-max, "batch" / "smart" the sparse elastic placements (all-elastic L2 base, then a restricted L2 on a Phase-I-measured-and-pruned / representative-derived escape placement with a physical guard), "legacy" the hard reachability gate + two-pass, "essential" the legacy cost ladder gated by the exact structural classification of solver/essential_set.lua instead (imports cheap only where the line set structurally needs one). "cascade" is the retired staged rescue, kept dispatchable (not exposed in the UI) so its fixtures keep validating. nil = "legacy" (the default; backfilled on load).
 ---@field raw_variables PackedVariables?
 ---@field done_lines table<string, true>?
 ---@field forced_imports table<string, true>?  Legacy two-pass reclassify (manage/pre_solve.lua, used only when observe_price is disabled): avoidable cheats diagnosed from pass 1, re-seeded as |initial_source| imports for pass 2. nil during pass 1 / a clean solve.
@@ -241,6 +241,15 @@ __factory_solver__storage = {}
 ---@field placement PlacementState?  In-flight sparse elastic placement (manage/pre_solve.lua M.placement_step / solver/placement.lua), for solver_norm == "batch" / "smart": the all-elastic L2 base solve is held as the physical guard reference, then the L2 re-solves restricted to a sparse escape placement (Phase-I-measured or statically derived from the necessity law), widening on a guard failure. nil before the base solve; a "done" sentinel once settled. Plain tables (while in flight it carries the base Problem; manage/save.lua re-attaches its metatable on load).
 ---@field pm_restart boolean?  Internal flag: set when the placement re-arms solver_state="ready", so the rebuild keeps the in-flight placement state AND the settled target rescue instead of dropping them as it would for a fresh edit (same preserve-list role as lf_restart / lc_restart / ll_restart).
 ---@field law5a {hatch: table<string, true>, sink: table<string, true>}?  Strict law5a family-placement exclusions, cached per solution for solver_norm == "l1" / "l2_baseline" / "linf": every material row of every violation group whose base is NOT in the law5a family (SCC-unit members + multi-output junction outputs, solver/placement.lua M.law5a_placement) loses both its |shortage_source| import hatch and its |surplus_sink| dump escape via CreateProblemOptions.hatch_exclude / sink_exclude. Structural (depends only on the lines / constraints), so it survives every restart within a pipeline and is dropped on a fresh "ready" alongside the other per-norm state.
+---@field essential EssentialState?  Essential-set classification of the line set (manage/pre_solve.lua essential_gate / M.essential_step, solver/essential_set.lua), for solver_norm == "essential": which intermediates may legitimately be imported / dumped, as cost overrides for the build. Keyed by the line-set structure it was computed for, so it survives every re-solve (and a norm switch) until a line changes; while a classification job is in flight it holds the job instead. Plain tables, storage-safe.
+
+---@class EssentialState
+---@field structure EssentialStructure  The line-set structure this state belongs to -- the cache key: every "essential" rebuild compares its own structure against it and re-classifies on a difference.
+---@field job EssentialJob?  The classification in flight. While set, solver_state "calculating" means "classifying": no LP is being solved, and the pump advances this job by a fixed amount of work per tick. nil once finished.
+---@field shortage table<string, number>?  CreateProblemOptions.shortage_cost_overrides of the finished classification: the source tier on essential imports, the defeat multiplier on derived ones, nothing on rows the budget left unclassified.
+---@field surplus table<string, number>?  CreateProblemOptions.surplus_cost_overrides of the finished classification: the source tier on unavoidable dumps.
+---@field sides table<EssentialSideName, EssentialSideResult>?  The finished per-side lists (non-producible / essential / unknown / atoms), kept for diagnostics and a future UI.
+---@field work number?  Work the finished classification took, in the job's work units (diagnostic).
 
 ---@class PlacementState
 ---@field phase "phase1"|"prune"|"restricted"|"done"  "phase1" while a Phase-I feasibility measurement is in flight ("batch" only; one group opened per solve); "prune" while the irreducibility probes re-close each opening solo and drop the redundant ones ("batch" only); "restricted" while a placement-restricted L2 re-solve runs; "done" once the sparse answer stands (or the base was restored).

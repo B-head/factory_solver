@@ -8,6 +8,7 @@ local cascade = require "solver/cascade"
 local mode_compress = require "solver/mode_compress"
 local placement = require "solver/placement"
 local lpneed = require "solver/lpneed"
+local essential_set = require "solver/essential_set"
 local vk = require "solver/var_key"
 
 local iterate_limit = 600
@@ -31,6 +32,14 @@ local iterate_limit = 600
 --                 norm.
 --   "legacy"      the old hard reachability gate + two-pass diagnose (the
 --                 rollback path, kept as a conservative default).
+--   "essential"   the legacy cost ladder with the heuristic gate (reachability
+--                 verdict + deficit seeds + catalyst closure + two-pass
+--                 diagnose) replaced by the exact structural classification of
+--                 solver/essential_set.lua: an import is cheap only where the
+--                 line set structurally needs one, a dump only where it cannot
+--                 be avoided. The classification runs as a tick-sliced job
+--                 before the build (M.essential_step) and is kept per line-set
+--                 structure. One solve, plus the target rescue.
 -- "cascade" is the retired staged rescue (solver/cascade.lua), kept dispatchable
 -- but NOT offered in the UI, so its fixtures keep validating it. The target
 -- rescue (M.target_rescue_step) runs in front of every norm: targets are tier-1.
@@ -162,6 +171,99 @@ local function placement_tolerances(pm)
         math.max(PLACEMENT_SUPPORT_TOL_REL * S, placement_support_tol_abs)
 end
 
+-- Essential-set norm (solver_norm "essential"; solver/essential_set.lua and
+-- M.essential_step). The classification splits the intermediates of the line
+-- set, per side, into ESSENTIAL (the union of the minimal sets of imports that
+-- let the set make everything else -- the only places where an import is
+-- structurally legitimate) and DERIVED (always replaceable by fabrication from
+-- more-upstream imports); the dump side is the mirror. The costs then say:
+--   essential import, unavoidable dump   the source tier (what a raw input
+--                                        costs per slot unit): bookkeeping,
+--                                        not a penalty;
+--   derived import                       elastic_cost * ESSENTIAL_DERIVED_K;
+--   any other dump (waste)               the flat elastic tier, as in legacy;
+--   a row the budget left unclassified   the flat elastic tier on both sides
+--                                        (neither invited nor defeated).
+-- Machines, targets and raws keep the legacy tiers.
+--
+-- ESSENTIAL_DERIVED_K = 2^12 puts a derived import (2^22 per slot unit) ABOVE
+-- target relaxation (2^20), deliberately: the baseline would rather miss a
+-- target than import a derived material, and the lexicographic target rescue
+-- (M.target_rescue_step) then restores the target with the least such import.
+-- So a derived import appears only to save a target, or where avoiding it costs
+-- more than 4096 slot units of waste per unit imported. Research record
+-- (tests/research/probe_essential.lua, 2038 chain-explorer dumps): problems
+-- that import a derived material 364 under legacy, 66 at K = 2^8, 4 at 2^12;
+-- removing the hatches outright (0) abandons a target in 8 problems. This norm
+-- through the pump on the same dumps: the same 4 (each one a rescued target),
+-- no target given up, the plans of the research build; 2 solves stop at the
+-- iteration limit with residuals stalled near 1e-6 (one is a plan of 2e7
+-- machines for a unit target, which legacy answers by giving the target up).
+local ESSENTIAL_SOURCE_MULT = 1 / create_problem.elastic_cost
+local ESSENTIAL_DERIVED_K = 2 ^ 12
+-- The two classification knobs, in the job's own work units (arithmetic
+-- operations, never wall time -- every client must stop at the same place). A
+-- table, exported as M.essential_tuning, only so the headless suite can shrink
+-- them to make a small fixture span many ticks or run out of budget; nothing
+-- changes them in the game.
+--   work_per_tick  Stock Lua 5.2 does 1e7 - 2e7 units per second, so a slice
+--                  is 5 - 15 ms: the order of one interior-point iteration on
+--                  the same line sets (2 - 19 ms measured), i.e. a classifying
+--                  tick costs what a solving tick costs. Corpus cost at this
+--                  rate: median 1 tick, 90% within 2, 99% within 29, the
+--                  heaviest line set 85.
+--   budget         Per side, before the rest is left unclassified (see above):
+--                  about twelve times what the heaviest corpus line set needs
+--                  for both sides, and at most 1024 ticks per side.
+local essential_tuning = {
+    work_per_tick = 2 ^ 17,
+    budget = essential_set.default_budget,
+}
+
+---The cost overrides a finished classification stands for (see the table above).
+---@param job EssentialJob A finished job with both sides classified.
+---@return table<string, number> shortage CreateProblemOptions.shortage_cost_overrides
+---@return table<string, number> surplus CreateProblemOptions.surplus_cost_overrides
+local function essential_overrides(job)
+    local import, dump = job.sides.import, job.sides.dump
+    local shortage, surplus = {}, {}
+    for _, key in ipairs(job.structure.rows) do shortage[key] = ESSENTIAL_DERIVED_K end
+    for _, key in ipairs(import.essential) do shortage[key] = ESSENTIAL_SOURCE_MULT end
+    for _, key in ipairs(import.unknown) do shortage[key] = nil end
+    for _, key in ipairs(dump.essential) do surplus[key] = ESSENTIAL_SOURCE_MULT end
+    return shortage, surplus
+end
+
+---Check the classification held on the solution against the problem just built
+---(solver_norm == "essential"). The build under this norm keeps every escape
+---(the classification only re-prices them), so it has the PLAIN structure and
+---doubles as the classifier's input: no scratch build is needed. When the
+---structure differs from the classified one -- a line was added, removed or
+---re-tuned, or the constraints now reach other lines -- a new classification
+---job starts and takes over the "calculating" state (M.essential_step); the
+---problem just built is discarded by the rebuild that follows the job.
+---Comparing on EVERY rebuild, instead of trusting the fresh-edit detection,
+---means a stale classification can never price a changed line set.
+---@param solution Solution
+---@return boolean pending True when a classification must finish before this build may be solved.
+local function essential_gate(solution)
+    local structure = essential_set.structure(solution.problem)
+    local es = solution.essential
+    if es and essential_set.same_structure(es.structure, structure) then
+        if not es.job then return false end
+        -- An edit that left the line set's structure alone (a target amount,
+        -- say) re-armed "ready" while the job was in flight: carry on with it.
+    else
+        solution.essential = {
+            structure = structure,
+            job = essential_set.begin(structure, { budget = essential_tuning.budget }),
+        }
+    end
+    solution.solver_state = "calculating"
+    solution.solver_iteration = nil
+    return true
+end
+
 ---Compute (once per solution, cached on solution.law5a) the strict law5a
 ---family-placement exclusions and stamp them onto `options`: every material
 ---row whose base is NOT in the family (SCC-unit members + multi-output
@@ -208,6 +310,8 @@ local substitution_enabled = true
 
 local M = {}
 
+M.essential_tuning = essential_tuning
+
 ---comment
 ---@return ForceLocalData?
 ---@return Solution?
@@ -246,6 +350,15 @@ function M.forwerd_solve(force_data, solution)
         return normalized
     end
 
+    -- An essential-set classification in flight owns the "calculating" state:
+    -- no LP is being solved yet (see essential_gate / M.essential_step). Any
+    -- edit re-arms "ready" as usual and lands in the rebuild below, which
+    -- re-checks the structure.
+    if solution.solver_state == "calculating" and solution.essential and solution.essential.job then
+        M.essential_step(solution)
+        return
+    end
+
     if solution.solver_state == "ready" then
         -- A fresh "ready" (edit / migration / new solution) drops in-flight
         -- target-rescue state so the next solve restarts from a clean baseline.
@@ -276,6 +389,13 @@ function M.forwerd_solve(force_data, solution)
         solution.tr_restart = nil
 
         local norm = solution.solver_norm or "legacy"
+        -- A classification job left in flight by a switch away from the
+        -- essential norm belongs to no pipeline any more. (A FINISHED
+        -- classification is kept: it is keyed by the line-set structure, so
+        -- switching back re-uses it.)
+        if norm ~= "essential" and solution.essential and solution.essential.job then
+            solution.essential = nil
+        end
         local options = nil
         -- The cascade build in flight this tick (nil = the un-gated baseline).
         -- A cascade build is shaped after create_problem and skips the
@@ -530,6 +650,35 @@ function M.forwerd_solve(force_data, solution)
                 else
                     apply_l2 = true
                 end
+            elseif norm == "essential" then
+                solution.forced_imports = nil
+                solution.reclassify_pending = nil
+                solution.linf = nil
+                solution.lf_restart = nil
+                solution.l2_compress = nil
+                solution.lc_restart = nil
+                solution.l2_lock = nil
+                solution.ll_restart = nil
+                solution.placement = nil
+                solution.pm_restart = nil
+                -- Essential set: the PLAIN build (no gate, no cycle-entry
+                -- seeding -- the exact classification replaces them all) with
+                -- the escapes re-priced by the classification held on the
+                -- solution. Every escape stays in the build, so essential_gate
+                -- below can read the structure off this very problem; when no
+                -- classification is known yet the build is un-priced and is
+                -- only ever classified, never solved.
+                options = {
+                    reachability_gating = false,
+                    deficit_seeding = false,
+                    catalyst_closure = false,
+                    surplus_sink_gating = false,
+                }
+                local es = solution.essential
+                if es and not es.job then
+                    options.shortage_cost_overrides = es.shortage
+                    options.surplus_cost_overrides = es.surplus
+                end
             else
                 -- "legacy": the original gated solver -- the hard reachability
                 -- gate plus deficit / catalyst cycle-entry seeding and the
@@ -641,6 +790,13 @@ function M.forwerd_solve(force_data, solution)
         -- (which see solution, not problem) can gray out isolated lines without
         -- reaching through solution.problem (which is nil after migrations).
         solution.inactive_recipe_variables = solution.problem.inactive_recipe_variables
+
+        -- Essential set: classify (or re-check) before anything is solved. A
+        -- pending classification takes the "calculating" state and this build
+        -- is dropped by the rebuild that follows it.
+        if norm == "essential" and essential_gate(solution) then
+            return
+        end
 
         -- Fold proportional doubletons out once per "ready" rebuild. The reduced
         -- problem (and its reconstruction map) ride on solution.problem so they
@@ -814,8 +970,32 @@ function M.forwerd_solve(force_data, solution)
             end
         end
     end
-    -- "l1": the baseline (plus the target rescue above) is the answer; no
-    -- downstream loop.
+    -- "l1" / "essential": the baseline (plus the target rescue above) is the
+    -- answer; no downstream loop.
+end
+
+---Advance the essential-set classification in flight by one tick's worth of
+---work (solver_norm == "essential"; see essential_gate). The job is plain data
+---on the solution, so it survives save/load and reaches a joining client
+---mid-flight, and its work is counted in operations, so every client stops at
+---the same place. When it finishes, the result is kept on the solution as the
+---two cost-override tables (plus the per-side lists, for diagnostics and a
+---future UI) under the structure it was computed for, and "ready" is re-armed
+---as a FRESH solve -- a classification only ever runs in front of a baseline,
+---so there is no pipeline state to preserve and no restart flag.
+---@param solution Solution
+function M.essential_step(solution)
+    local es = assert(solution.essential)
+    local job = assert(es.job)
+    if not essential_set.advance(job, essential_tuning.work_per_tick) then
+        return
+    end
+    es.job = nil
+    es.sides = job.sides
+    es.work = job.work
+    es.shortage, es.surplus = essential_overrides(job)
+    solution.solver_state = "ready"
+    solution.solver_iteration = nil
 end
 
 ---Advance the L2 two-stage violation lock one step after a terminal solve
