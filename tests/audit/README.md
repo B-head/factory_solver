@@ -199,13 +199,14 @@ Rules for this session:
 
 In Claude Code this is one subagent per batch (`model: sonnet`), a dozen at a
 time. A session reads about 140 kB of text (the rubric is 50 kB of it; a batch
-holds seven or eight sheets under the 90 kB limit) and takes about half a minute.
+holds seven or eight sheets under the 90 kB limit) and takes about half a minute
+and 125k tokens.
 `aggregate.lua` reports sheets without a verdict and unreadable lines; rerun just
 those with `make_batches.lua --only <file of sheet stems>`.
 
 ## Reading a sample
 
-The triage reads every sheet for nothing; a reviewer session cost about 117k
+The triage reads every sheet for nothing; a reviewer session cost about 125k
 tokens per batch when it was last measured (see the record). `make_sample.lua`
 picks the sheets the reviewer reads, so
 that its reading goes where a wrong verdict is most likely and still says
@@ -400,7 +401,10 @@ surplus up.
 
 The numbers this revision brought in (5%, a fifth, one unit of raw input, 0.2, and
 the use of *far out of scale* against the trim plan) are mine, like the earlier
-ones, and are put to the maintainer in the report.
+ones, and were put to the maintainer in the report, with what hangs on them. The
+answer (2026-12-23): these are thresholds this audit method newly defined, the
+maintainer has no information to judge them by yet, and later research will have
+to tell; until then they stand as proposed.
 
 ## What the thresholds are
 
@@ -554,12 +558,38 @@ own branch (`claude/project-thread-sdqtlk` at 5872bfc) with this folder copied i
 Data: the research corpus (1678 pyanodon and 360 Space Age dumps) and the 16
 hand-built factories normalized with Factorio 2.1 data. All numbers below are
 sheets, read with the rules as they stand after the revision of 2026-12-23.
-"bd42c05" is the commit with the rules after the rulings of 2026-12-22, the ones
-a reviewer model has read.
+"bd42c05" is the commit with the rules after the rulings of 2026-12-22, before
+that revision.
 
 **Calibration (141 cases).** The triage's verdict matches the key on 141 of 141,
-with the key's finding types on all 140 cases that ask for some. No reviewer
-model has read this version of the rubric yet.
+with the key's finding types on all 140 cases that ask for some.
+
+**The reviewer on the present rubric** (Sonnet, 2026-12-23; 51 sessions, 6.36
+million tokens in all, about 125k and half a minute per session, none failed or
+had to be repeated).
+
+- The calibration set, 141 cases in 19 sessions: 141 of 141 with the key, and the
+  key's finding types on all 140 cases that ask for some.
+- The `legacy` sample, 231 sheets in 32 sessions: 231 agree with the triage, with
+  the same finding types on every sheet. So nothing is left to settle, and the
+  bounds of the draw hold: at most 31 (5.2%) of the 592 flagged sheets, 39 (7.1%)
+  of the 552 `ok_differs` and 97 (11.6%) of the 839 `ok_same` would be read
+  differently by the reviewer, at 95%; the 16 hand-built factories and the 55
+  sheets the revision changed were read in full.
+- What it read off the sheets: every one of the nine fields of the `read` block
+  is what the sheet says, on all 372 sheets.
+- No finding `other` on any sheet. That is the channel through which the two
+  gaps of the earlier runs came in (below), so its silence says something: on
+  372 sheets the reviewer saw nothing the rules do not name. The three sheets
+  of the last gap are in the sample again and read `REVIEW rework_trade` for
+  both readers.
+
+What this run measures is that Sonnet reads a sheet correctly and applies the
+rules as they are written. It does not measure the rules: 113 of the 141
+calibration answers are the rubric's own (only the 16 approved plans and the 12
+recorded defects come from outside it), and a sheet on which both readers follow
+a rule that is wrong for the game reads as an agreement. What hangs on the two
+treatments nobody has approved is under "What the thresholds are".
 
 **The reviewer on the rubric of bd42c05** (Sonnet, 2026-12-22; 38 sessions, 4.47
 million tokens in all, about 117k per session). The calibration set of that time,
@@ -623,7 +653,7 @@ bundle16`, `--previous` the triage of bd42c05): 231 of the 2054 sheets - 16
 `ok_same`; 179 pyanodon, 36 Space Age, 16 hand-built; 12 of the 24 groups are
 prone. If a reviewer agrees with the triage on all of them, at most 31 (5.2%) of
 the flagged sheets, 39 (7.1%) of `ok_differs` and 97 (11.6%) of `ok_same`
-differ, at 95%. 32 batches. Not read by a reviewer yet. The `OK` sheets on which
+differ, at 95%. 32 batches, read by Sonnet (above). The `OK` sheets on which
 a rule looked at the trim plan and let it pass number 226 (170 by an excuse of
 R8, 88 by the scale test, 32 of them both); all are in `ok_differs` or `always`,
 and 27 are in the sample.
@@ -691,11 +721,13 @@ disagreements were faults of the method, fixed since:
 The run stopped there, and the maintainer chose a sample over reading everything
 ("Reading a sample").
 
-**Cost.** A reviewer session took about 117k tokens and half a minute per batch
-with the rubric of bd42c05 (36 kB; it is 50 kB now, and a sheet is longer by its
-TRIM block); twenty sessions in parallel worked. That run spent close to one
-token per byte it was given (4.47 million tokens for 4.57 MB of rubric, task
-description and batches), which puts a session of the present rubric near 135k
-tokens - an estimate, not a measurement: 19 sessions for the calibration set, 32
-for the `legacy` sample and 34 for the `essential` one. All 2054 sheets of one
-plan generate in about 8 minutes on four LuaJIT processes.
+**Cost.** With the present rubric (50 kB) a reviewer session takes about 125k
+tokens and half a minute per batch (85k to 131k, 10 to 41 seconds; sixteen
+sessions in parallel worked, twenty did with the rubric before). The 51 sessions
+of 2026-12-23 spent 6.36 million tokens on 7.06 MB of rubric, task description
+and batches, 0.90 tokens per byte given: 2.35 million for the calibration set
+(19 sessions) and 4.02 million for the `legacy` sample (32). At that rate the
+`essential` sample (34 sessions, 4.64 MB) would take about 4.2 million; it has
+not been read. The run on the rubric of bd42c05 (36 kB) took about 117k tokens a
+session, 0.98 per byte. All 2054 sheets of one plan generate in about 8 minutes
+on four LuaJIT processes.
