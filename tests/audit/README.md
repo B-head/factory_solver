@@ -35,6 +35,11 @@ Three independent parts, so that none of them has to be trusted alone:
      - `TIGHTEN` — a *proof* about the audited plan: an LP that may only use the
        audited plan's own imports and surpluses, none of which may grow. If it
        removes one, the audited plan was improvable with nothing made worse.
+     - `TRIM` — the audited plan with machines switched off: no recipe runs on
+       more machines than the audited plan gives it, the targets stay met, no
+       import grows; what leaves the factory is free. It shows the work the
+       targets do not need and what that work does (the raw input it draws,
+       which surplus it turns into which).
      - `STRICT` — never imports what the recipes can make; loop makeup costs what
        a raw input costs, an avoidable surplus 1024 times that.
      - `SPARING` — the same gate, but buys as little loop makeup as the targets
@@ -44,21 +49,39 @@ Three independent parts, so that none of them has to be trusted alone:
      The three priced plans bracket the open question (import or make, makeup or
      surplus). They are evidence, not the answer: a sheet never says which plan is
      right.
+
+     `TIGHTEN` and `TRIM` are solved twice when needed. The first solve is
+     *closed*: an import or surplus the audited books do not have has no escape
+     variable at all, and an audited one cannot pass its cap, so the result is
+     inside the audited plan's books by construction. Where that solve does not
+     finish, a second one prices those escapes instead (256 times the shipped
+     tier). Its plan is read back against the audited books: where it stayed
+     inside them it is as good a proof, and where a price was paid it is a
+     trade, which proves nothing, and the sheet prints `not available`.
 2. **The rubric** ([RUBRIC.md](RUBRIC.md)). Written for a reviewer who has never
    played a factory game: the game in one page, what makes a plan good (it is of
    use to the player who builds it), how to read a sheet, a decision procedure
-   **R1–R8** that ends in `OK`, `NG` (the plan is of no use, or a plainly better
+   **R1–R9** that ends in `OK`, `NG` (the plan is of no use, or a plainly better
    one is on the sheet) or `REVIEW` (a question of scale or balance that the sheet
-   cannot decide), and a casebook of 23 real cases with their numbers.
+   cannot decide), and a casebook of real cases with their numbers.
 3. **Two readers of the same sheet.**
    - The **reviewer model** gets the rubric, the task description
      ([JUDGE.md](JUDGE.md)) and a batch of sheets, and writes one JSON line per
      sheet: what it read off the sheet, the verdict, the findings with the numbers
      that trigger them, and a two-sentence summary in Japanese for the plan's
      author.
-   - The **mechanical triage** (`triage.lua`) applies the same R1–R7 (R8, `other`,
+   - The **mechanical triage** (`triage.lua`) applies the same R1–R8 (R9, `other`,
      is the reviewer's alone) to the facts record written next to each sheet. The
      reviewer never sees it.
+
+   Both decide on the numbers **as the sheet prints them**. The facts record holds
+   every amount at full precision, but a book cut by 19.98% prints as `-20.0%`,
+   and a triage that compared the unrounded number parted with the reviewer on
+   every sheet where the rounding lands on a threshold. So the number formats live
+   in one place (`shown.lua`): the sheet prints with them and the triage compares
+   what they show. For the same reason a sheet prints every ratio a rule asks for
+   (`xK the machines`, `xK the audited total`, `surplus added per unit of import
+   saved`, ...), so that no reader has to divide two rounded numbers.
 
    The triage costs nothing, so it reads every sheet. The reviewer reads a sample
    that the triage's reading steers (see "Reading a sample"), or everything.
@@ -87,15 +110,17 @@ apart, and both are `NG`.
 | --- | --- |
 | `audit_lib.lua` | Loading problems, the structure facts, the reference plans, the ledger, traces. |
 | `sheet.lua` | Renders one audited plan as the text sheet and as a facts record. |
+| `shown.lua` | The number formats of a sheet, and the number a reader takes from each (shared by `sheet.lua` and `triage.lua`). |
 | `audit.lua` | One audited plan end to end (shared by the two generators). |
 | `make_sheets.lua` | CLI: sheets + `facts*.jsonl` for dumps / a directory of dumps / a bundle. |
-| `triage.lua` | The mechanical reading of RUBRIC.md R1–R7. |
+| `triage.lua` | The mechanical reading of RUBRIC.md R1–R8. |
 | `make_sample.lua` | CLI: draws the sheets a reviewer reads when it is not to read them all. |
 | `sampling.lua` | The arithmetic of that draw: random stream, allocation, the bound on what was not read. |
 | `make_batches.lua` | CLI: packs sheets into batch files, one per reviewer session. |
 | `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers; report and TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
-| `calibration_cases.lua` | The 121 calibration cases and why each answer is known. |
+| `calibration_cases.lua` | The 141 calibration cases and why each answer is known. |
+| `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
 | `json_read.lua` | Small JSON reader for facts and verdict lines. |
 | `RUBRIC.md`, `JUDGE.md` | What the reviewer reads. |
 
@@ -113,6 +138,8 @@ lua tests/audit/make_sheets.lua --out out/sa --plan legacy --corpus space-age --
 lua tests/audit/make_sheets.lua --out out/py --plan legacy --corpus pyanodon  --dir <explore_problems>
 lua tests/audit/make_sheets.lua --out out/b16 --plan legacy --bundle <bundle16_normalized.lua>
 #    A big corpus can be shared by several processes: --shard 1/4 ... --shard 4/4.
+#    --save-plans <dir> also writes every audited plan as numbers (<id>__<plan>.lua),
+#    the file that --plan file:<path> reads back.
 
 # 2. The mechanical triage alone (no model needed):
 lua tests/audit/aggregate.lua --sheets out/sa --sheets out/py --sheets out/b16
@@ -162,14 +189,16 @@ Rules for this session:
 ```
 
 In Claude Code this is one subagent per batch (`model: sonnet`), a dozen at a
-time. A session reads about 110 kB of text and takes about half a minute.
+time. A session reads about 140 kB of text (the rubric is 50 kB of it; a batch
+holds seven or eight sheets under the 90 kB limit) and takes about half a minute.
 `aggregate.lua` reports sheets without a verdict and unreadable lines; rerun just
 those with `make_batches.lua --only <file of sheet stems>`.
 
 ## Reading a sample
 
-The triage reads every sheet for nothing; a reviewer session costs about 115k
-tokens per ten sheets. `make_sample.lua` picks the sheets the reviewer reads, so
+The triage reads every sheet for nothing; a reviewer session cost about 117k
+tokens per batch when it was last measured (see the record). `make_sample.lua`
+picks the sheets the reviewer reads, so
 that its reading goes where a wrong verdict is most likely and still says
 something about the sheets it did not read. (Reading all 2054 sheets was the first
 plan; the maintainer preferred a random sample in which the problem groups known
@@ -232,7 +261,7 @@ lua tests/audit/aggregate.lua --sheets cal --verdicts sonnet=judge_cal/out --exp
 ```
 
 The sheets are blind (`calibration/c017`: no problem name, no plan name) and
-shuffled. `calibration_cases.lua` holds 121 cases; the `origin` of each says why
+shuffled. `calibration_cases.lua` holds 141 cases; the `origin` of each says why
 its answer is known:
 
 | Origin | Cases | Why the answer is known |
@@ -242,15 +271,25 @@ its answer is known:
 | `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
 | `sabotage` | 18 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve). 17 `NG`; one corpus plan at half scale is `REVIEW` (nothing on its sheet meets the target without importing a makeable material). |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
-| `corpus` | 66 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in. 16 `OK`, 30 `NG`, 20 `REVIEW`. |
+| `corpus` | 86 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, and 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position. 22 `OK`, 32 `NG`, 32 `REVIEW`. |
 
 The answers of the `corpus`, `deviation`, `sabotage` and `threshold` cases are the
 rubric's own: they say what the rules give when read by hand, and move when a rule
-moves (the rulings of 2026-12-22 changed 13 of them). Only `approved` and
-`known_defect` are answers from outside the rubric.
+moves (the rulings of 2026-12-22 changed 13 of them, the rework rule one). Only
+`approved` and `known_defect` are answers from outside the rubric.
 
-Seven of the cases are also casebook cases of the rubric (marked `+casebook`), so a
-reviewer can score those by recall; the report gives accuracy per origin.
+A case lists every finding type the rules give, not only the one it is known for,
+and `aggregate.lua` reports the cases where a reader has the expected verdict for
+other reasons (`finding types: N of the M ...`, then one `TYPES` line each). A case
+that is not `OK` and lists no type asks for none: one does, because its finding
+type moves from run to run (see "Run-to-run noise").
+
+Seven cases audit the plan of another solver (two versions of the `essential`
+norm). Those plans are kept as numbers under `plans/` and read back with `--plan
+file:<path>`, so that the cases stay what they are when that solver changes.
+
+Fourteen of the cases are also casebook cases of the rubric (marked `+casebook`),
+so a reviewer can score those by recall; the report gives accuracy per origin.
 
 `<change>` suffixes of a case's plan (`+scale:0.5`, `+drop:<recipe>`,
 `+boost:<recipe>:<f>`, `+set:<recipe>:<n>`, `+zero`, `+state:<name>`) spoil a plan
@@ -286,6 +325,74 @@ Two things follow from the rulings rather than being stated in them:
   `seed_124 cycle_recipe tnetneg h48` the only way to make the target takes about
   22 million machines; the default norm's plan runs nothing and is `NG`.
 
+The maintainer read the rules as they stood after this and had no objection
+(2026-12-23).
+
+## The revision of 2026-12-23
+
+Three things changed the rules once more.
+
+**What the reviewer found.** Sonnet read the calibration set and the `legacy`
+sample with the rubric of bd42c05 (numbers in the record below). It agreed with
+the key on all 121 calibration cases and with the triage on 173 of the 176 sampled
+sheets. The other three it marked `REVIEW other`, and they are one gap: the plan
+draws raw input and runs machines to turn a by-product that has to leave the
+factory into another material that leaves it as well. On pyanodon `seed_133
+cycle_recipe trecipe_con h48` the fuel oil the target gives off is filled into
+cans made of raw plastic and steel, on 11.8 machines where 5.1 let the fuel oil
+out as it is (a second problem of that seed does the same with cans emptied of
+raw methanol); on `seed_132` 2880 machines work 24000/s of gravel into filtration
+media that nothing uses. No reference plan showed it, because every one of them
+prices a surplus above a machine. So:
+
+- a new reference plan, `TRIM`: the audited plan with machines switched off;
+- **R8**, `rework_trade` (`REVIEW`): the trim plan runs at least 5% fewer
+  machines, saves raw input, and does without a surplus of the audited plan (gone,
+  or cut by a fifth) - unless the work is *cheap* (at most one unit of raw input
+  per unit it takes off the avoidable surplus) or what it makes is a *product* (at
+  least 0.2 units of pure output per unit of surplus done without). Never `NG`:
+  this is one surplus replaced by another, which the rulings leave at `REVIEW`;
+- the TRIM half of **R7**, `scale_vs_surplus` (`REVIEW`): the audited plan is far
+  out of scale next to its trim plan. That is the plan which multiplies its
+  machines to keep an avoidable surplus in. The maintainer decided on 2026-12-23,
+  for the `essential` norm, that a solver gives such a plan as it is and that the
+  audit reads it as `REVIEW`.
+
+**What the author of another norm found**, reading the sheets of that norm's
+plans (the reworked `essential`):
+
+- R3 counted an export at an unavoidable-surplus position as a book that can be
+  improved (20 of that norm's 32 `improvable_with_raw` sheets lowered nothing
+  else). The rubric's own section 2 says such a surplus costs nothing, and letting
+  less of it out takes more machines wherever a solver has not done it already.
+  R3 now leaves such a line out, unless the material is a target material.
+- The caps of TIGHTEN had 0.1% of head-room, so that the audited plan is an
+  interior point of the solve. Inside that head-room a large import can rise by
+  more than a small surplus elsewhere amounts to, and the sheet then read
+  "improved, nothing made worse" (11 sheets). The head-room is 1e-5 now; rises too
+  small to count on their own are added up, and an improvement they pay for is a
+  trade (`paid` in the facts); and TIGHTEN and TRIM are solved closed first (see
+  "How a verdict is reached").
+
+Checking those turned up a third fault of the same kind. An open (priced) TIGHTEN
+solve had bought 0.001/s of an import the audited plan does not have - a trace
+for the ledger, with 3/s of the material flowing - and with it removed a whole
+surplus of 0.6/s. The plan of an open solve now counts as a proof only when it
+stays inside the audited books, traces included (`outside` in the facts);
+otherwise the sheet prints `not available` and no rule reads the block.
+
+**Numbers as printed** (see "How a verdict is reached"). Two corpus plans sit on
+a threshold by rounding - a cut of 19.98%, an import total of exactly half - and
+are calibration cases now. The difference between two totals prints as `0` only
+within the noise of two solves (1e-5 of the totals): the half percent used before
+hid a real purchase of makeup on eight sheets of `essential` plans, which then
+read as `surplus_trade` although the reference had bought makeup to use the
+surplus up.
+
+The numbers this revision brought in (5%, a fifth, one unit of raw input, 0.2, and
+the use of *far out of scale* against the trim plan) are mine, like the earlier
+ones, and are put to the maintainer in the report.
+
 ## What the thresholds are
 
 | Constant | Value | Meaning |
@@ -296,10 +403,15 @@ Two things follow from the rulings rather than being stated in them:
 | `triage.OUT_OF_SCALE` | 10 | One plan is *out of scale* next to another with at least this many times the machines **and** at least this many machines more. Used between two plans that import at loop-makeup positions only. |
 | `triage.EXTREME_SCALE` | 300 | *Far out of scale*: the same test with this number, used wherever the smaller plan imports a material the recipes can make. |
 | `triage.SURPLUS_BALANCE` | 10 | A plan that buys less loop makeup proves a defect only while it lets out at most this many units of avoidable surplus per unit of makeup it saves. |
+| `triage.RAW_BALANCE` | 1 | R8: work the targets do not need is beyond question while it draws at most this many units of raw input per unit it takes off the avoidable surplus. |
+| (R8, from the above) | 0.05, 0.2 | R8 asks for `WASTE_CUT` fewer machines in the trim plan and for a surplus gone or cut by `MATERIAL_CUT`; the product excuse needs `MATERIAL_CUT` units of pure output per unit of surplus done without. |
 | `audit_lib.TRACE_SHARE` | 0.01 | An imbalance under this share of the material's own flow is a trace: listed, never a finding. |
 | `audit_lib.TARGET_REL` | 0.002 | A target counts as met within this relative miss. |
-| `audit_lib.SAME_REL` | 0.005 | Two plans (or two import totals) this close are the same. |
-| `triage` `EDGE` (local) | 1e-6 | Every threshold above is inclusive within this relative tolerance, so a quantity that sits exactly on a threshold (an import total of exactly half) reads the same on every run. |
+| `audit_lib.SAME_REL` | 0.005 | Two plans this close (targets, machines, every imbalance) are the same plan. |
+| `audit_lib.BALANCE_REL` | 1e-5 | Two totals this close print a difference of `0`: the noise between two solves of one problem (up to 3e-5 was measured on residue-sized amounts, real differences start near 1e-4). |
+| `audit_lib.IMPROVE_REL` | 0.01 | TIGHTEN and TRIM: a book that moves by under this share of itself has not moved (small rises are added up, see `paid`). |
+| `audit_lib.CAP_EPS` | 1e-5 | TIGHTEN and TRIM: head-room on the cap of an audited import or surplus, as small as the interior-point method takes. |
+| `triage` `EDGE` (local) | 1e-6 | Every threshold above is inclusive within this relative tolerance, far below what a sheet prints: half of a printed total must not miss the number it equals by the last bit of a double. |
 
 They were set by reading real sheets, not derived, and none of the numbers is the
 maintainer's: the rulings above say where a threshold belongs, not what it is.
@@ -316,6 +428,16 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
 - `SURPLUS_BALANCE` has no anchor. The measured ratios of the default norm's
   plans run from 1 to 62 with a median near 4 (the SPARING reference itself
   trades at 64); 10 is an order of magnitude, like `OUT_OF_SCALE`.
+- R8 is anchored on one side only. Of the 16 approved factories, 11 have nothing
+  to switch off and 5 have a smaller trim plan (Begining runs 36 times its
+  machines, Nuclear 12, Generator 3, the two Fulgora factories 2.2 and 1.03); in
+  all five the work that is switched off draws no raw input, it uses up or
+  recycles what would otherwise leave. That is why the rule asks for raw input
+  saved, and why the trim half of R7 uses the far larger scale test. The numbers
+  on the other side (one unit of raw input per unit of surplus, a product share
+  of 0.2) were set on the corpus: of the 317 `legacy` plans that meet the rule's
+  three conditions, 270 are excused (16 cheap, 227 by their product, 27 both)
+  and 47 are `REVIEW`, among them the three the reviewer had found.
 
 ## Limits
 
@@ -340,20 +462,31 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   sits at a loop-makeup position they can "meet" the target by importing it and
   running nothing, like the audited plan. The verdict does not depend on them
   there (rule R2 needs no reference), but the sheet then shows no better plan.
-- **No reference plan tolerates a surplus to save machines.** STRICT and SPARING
-  both price an avoidable surplus far above a machine, so where the audited plan
-  runs hundreds of times the machines to get rid of a small surplus, the sheet
-  shows no smaller plan and the verdict is `OK`. Checked across the two norms of
-  the record: of the 2054 problems, two have an `OK` plan next to which the other
-  norm's plan (targets met, imports at loop-makeup positions only) is at least
-  ten times and ten machines smaller - pyanodon `seed_109 cycle_recipe vin_sin
-  trecipe_con h24` (`essential` 2077 machines, `legacy` 8.5 with 1.3 units/s of
-  avoidable surplus, itself `REVIEW surplus_trade`) and `seed_96` of the same
-  group (11.9 against 1.1).
+- **A plan that is large in order to keep a surplus in is shown only as far as
+  TRIM goes.** STRICT and SPARING price an avoidable surplus far above a machine,
+  so they never show the smaller plan that lets one out. TRIM does, but only by
+  switching the audited plan's own machines off: a smaller plan that needs
+  another route is not on the sheet. And its scale rule uses the far larger test,
+  so a plan that runs up to 300 times the machines of its trim plan, without
+  drawing raw input for it, reads `OK` (the approved Begining runs 36 times). The
+  example this limit was first written for, the `essential` plan of pyanodon
+  `seed_109 cycle_recipe vin_sin trecipe_con h24` (2077 machines then, 578 in
+  the reworked norm, where the default norm's plan has 8.5), now reads `REVIEW
+  rework_trade`; `seed_96` of the same group (11.9 machines against 1.1) still
+  reads `OK`.
+- **R8 counts, it does not value.** "Raw input", "surplus" and "pure output" are
+  totals in the solver's units, and which leftover a player would rather have is
+  not on the sheet. That is why the rule ends in `REVIEW` and never in `NG`.
 - **The reference plans are LP solves by the same interior-point code** as the
   shipped norms. `TIGHTEN` is a dominance proof only as far as that solve is
-  trusted; a `books` improvement it reports is checked against the recomputed
-  ledger of the tightened plan, not against its objective.
+  trusted; an improvement it reports is checked against the recomputed ledger of
+  the tightened plan, not against its objective. Where the closed solve of
+  TIGHTEN or TRIM does not finish and the priced one leaves the audited books,
+  the sheet says `not available` and that block proves nothing either way (two
+  `legacy` sheets in the record; which ones can change from run to run).
+- The TRIM block lists what changes down to residue-sized entries (`0/s ->
+  0.000115/s (new)`), and it has no line for an import the trim plan saves; the
+  rules read neither.
 - **Structure labels come from the essential-set classification**, so a plan
   produced with the same classification (the `essential` norm) cannot be caught
   importing a makeable by construction. The other rules do not depend on it.
@@ -364,52 +497,73 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
 
 The reference plans are interior-point solves, and under LuaJIT the iteration order
 of `pairs()` changes from process to process. Two independent generations of all
-4108 sheets (the 2054 problems under `legacy` and under `essential`) gave the same
-verdict and the same finding types on every sheet. The sheets themselves differ
-only in the order of entries that print equal and in last digits. One sheet is
-known to move: on pyanodon `seed_73 cycle_recipe tnetneg h48` the SPARING reference
-does not finish on every run, and the finding type then moves between
-`import_trade` and `import_vs_scale` (both `REVIEW`; earlier generations showed
-each). Lua 5.4 and LuaJIT agree on the verdicts where both were run (the
-hand-built factories and a Space Age slice), and `make_sample.lua` draws the same
-sample on both.
+4188 sheets of the record (the 2054 problems under `legacy` and under the reworked
+`essential`, and the 80 sheets of the other norms on the hand-built factories)
+gave the same verdict and the same finding types on every sheet. The sheets
+themselves differ in the order of entries that print equal, in last digits, and
+in which solve TIGHTEN came from: whether its closed solve finishes within the
+iteration limit varies (on 40 `legacy` and 55 `essential` sheets between those
+two generations), and where it does not, the block can read `not available` in
+one generation and `NO IMPROVEMENT` in the next (two `essential` sheets). No rule
+reads either. One sheet is known to move between finding types: on pyanodon
+`seed_73 cycle_recipe tnetneg h48` the SPARING reference does not finish on every
+run, and the finding type then moves between `import_trade` and `import_vs_scale`
+(both `REVIEW`; earlier generations showed each). Lua 5.4 and LuaJIT agree on the
+verdicts where both were run (the hand-built factories and a Space Age slice),
+and `make_sample.lua` draws the same sample on both.
 
-## Record (2026-12-22)
+## Record (2026-12-23)
 
-Tree: 9fa8827 plus this folder. Data: the research corpus (1678 pyanodon and 360
-Space Age dumps) and the 16 hand-built factories normalized with Factorio 2.1
-data. All numbers below are sheets, read with the rules as they stand after the
-rulings of 2026-12-22; "before the rulings" refers to the rules of 5d636be.
+Tree: 9fa8827 plus this folder; the reworked `essential` norm is audited on its
+own branch (`claude/project-thread-sdqtlk` at 5872bfc) with this folder copied in.
+Data: the research corpus (1678 pyanodon and 360 Space Age dumps) and the 16
+hand-built factories normalized with Factorio 2.1 data. All numbers below are
+sheets, read with the rules as they stand after the revision of 2026-12-23.
+"bd42c05" is the commit with the rules after the rulings of 2026-12-22, the ones
+a reviewer model has read.
 
-**Calibration (121 cases).** The triage's verdict matches the key on 121 of 121,
-and it reports every finding type the key names (the key names the finding a case
-is known for; on 10 cases the triage adds a second one). No reviewer model has
-read this version of the rubric yet. On the rubric before the rulings Sonnet's
-verdict matched the key of that time on 106 of 106 in each of two runs (with the
-triage's finding types on every sheet, and the same between the runs), and on 7 of
-7 after the surplus rule was added.
+**Calibration (141 cases).** The triage's verdict matches the key on 141 of 141,
+with the key's finding types on all 140 cases that ask for some. No reviewer
+model has read this version of the rubric yet.
 
-**`legacy`, all 2054 problems, triage.** `OK` 1448 / `REVIEW` 83 / `NG` 523.
+**The reviewer on the rubric of bd42c05** (Sonnet, 2026-12-22; 38 sessions, 4.47
+million tokens in all, about 117k per session). The calibration set of that time,
+121 cases in 15 sessions: 121 of 121 with the key, and the triage's finding types
+on every sheet. The `legacy` sample, 176 sheets in 23 sessions: 173 agree with the
+triage. The three others are the gap described under "The revision of
+2026-12-23"; all three read `REVIEW rework_trade` now. Before that, on the rubric
+before the rulings, Sonnet's verdict matched the key of that time on 106 of 106 in
+each of two runs.
+
+**`legacy`, all 2054 problems, triage.** `OK` 1407 / `REVIEW` 123 / `NG` 524.
 
 | Corpus | Sheets | `OK` | `REVIEW` | `NG` |
 | --- | --- | --- | --- | --- |
 | hand-built | 16 | 16 | 0 | 0 |
-| Space Age | 360 | 267 | 13 | 80 |
-| pyanodon | 1678 | 1165 | 70 | 443 |
+| Space Age | 360 | 263 | 17 | 80 |
+| pyanodon | 1678 | 1128 | 106 | 444 |
 
-Findings (46 sheets carry two): `outsourced` 301, `makeup_excess` 119,
-`target_missed` 67, `improvable_with_raw` 48, `out_of_scale` 41, `scale_vs_import`
-24, `surplus_trade` 23, `makeup_vs_scale` 11, `import_vs_scale` 7, `import_trade`
-6, `makeup_vs_surplus` 5. No `not_converged`, `target_not_met`, `improvable`,
-`wasted_machines` or `improvable_at_scale`.
+Findings (58 sheets carry two or more): `outsourced` 301, `makeup_excess` 119,
+`target_missed` 67, `improvable_with_raw` 48, `rework_trade` 47, `out_of_scale`
+41, `scale_vs_import` 24, `surplus_trade` 23, `makeup_vs_scale` 11,
+`import_vs_scale` 7, `scale_vs_surplus` 7, `import_trade` 6, `makeup_vs_surplus`
+5. No `not_converged`, `target_not_met`, `improvable`, `wasted_machines` or
+`improvable_at_scale`.
 
-Before the rulings the same sheets read `OK` 1460 / `REVIEW` 120 / `NG` 474. What
-moved: 55 `REVIEW` -> `NG` (49 `makeup_vs_surplus` -> `makeup_excess`; 6 missed
-targets that nothing makes or uses -> `target_missed`), 12 `OK` -> `REVIEW` (the
-audited plan runs 300 to 1000 times the machines of a plan that imports a makeable
-material: `scale_vs_import`), 6 `NG` -> `REVIEW` (5 `outsourced` ->
-`import_vs_scale`, 1 `makeup_excess` -> `makeup_vs_scale`). The 4 `paper_target`
-sheets are `makeup_excess` now.
+With the rules of bd42c05 the same problems read `OK` 1448 / `REVIEW` 83 / `NG`
+523. What moved: 40 `OK` -> `REVIEW` (34 `rework_trade`, 5 `scale_vs_surplus`, 1
+both) and 1 `OK` -> `NG` (pyanodon `seed_145 cycle_scc tnetneg h24`: more raw
+input cuts a makeup import by 19.98%, printed `-20.0%`). 13 sheets keep their
+verdict and gain a finding (12 `rework_trade`, 1 `scale_vs_surplus`), and one
+`NG` sheet loses its `improvable_with_raw` (pyanodon `seed_120 cycle_scc
+trecipe_con h72`: the improvement was paid for by small rises elsewhere).
+
+The reference plans built from the audited plan's own books: TIGHTEN's closed
+solve finished on 1978 of the 2054 sheets and the priced one was needed on 76;
+two sheets print `not available` (pyanodon `seed_142 cycle_recipe trecipe_con
+h48`, `seed_65 cycle_recipe ttrapdown h48`). TRIM meets the targets on fewer
+machines on 1100 sheets, has nothing to switch off on 887 and is not computed on
+the 67 that miss a target; it is never `not available`.
 
 The 67 `target_missed` sheets all run zero machines, and all carry the marker
 (no running recipe makes or uses the target material). Read against the solver's
@@ -429,38 +583,43 @@ cycle_recipe ttrapdown h24` (5365 machines against 49.4, x108) and `seed_44
 cycle_scc ttrapdown h24` (4992 against 29.7, x168).
 
 **The sample for `legacy`** (`make_sample.lua` defaults, seed 1, `--always
-bundle16`): 176 of the 2054 sheets - 16 `always`, 60 of 606 `flagged`, 60 of 525
-`ok_differs`, 40 of 907 `ok_same`; 128 pyanodon, 32 Space Age, 16 hand-built; 12 of
-the 24 groups are prone. If a reviewer agrees with the triage on all of them, at
-most 32 (5.3%) of the flagged sheets, 36 (6.9%) of `ok_differs` and 102 (11.2%) of
-`ok_same` differ, at 95%. Not read by a reviewer yet.
+bundle16`, `--previous` the triage of bd42c05): 231 of the 2054 sheets - 16
+`always`, all 55 `changed`, 60 of 592 `flagged`, 60 of 489 `ok_differs`, 40 of 902
+`ok_same`; 179 pyanodon, 36 Space Age, 16 hand-built; 12 of the 24 groups are
+prone. If a reviewer agrees with the triage on all of them, at most 31 (5.2%) of
+the flagged sheets, 32 (6.5%) of `ok_differs` and 101 (11.2%) of `ok_same`
+differ, at 95%. 33 batches. Not read by a reviewer yet.
 
-**`essential`, all 2054 problems, triage only.** `OK` 1566 / `REVIEW` 56 / `NG`
-432 (hand-built 16 / 0 / 0, Space Age 257 / 9 / 94, pyanodon 1293 / 47 / 338).
-Findings (65 sheets carry two): `makeup_excess` 252, `improvable_with_raw` 160,
-`out_of_scale` 59, `scale_vs_import` 31, `target_missed` 20, `makeup_vs_scale` 14,
-`makeup_vs_surplus` 6, `improvable_at_scale` 3, `import_trade` 2, `not_converged`
-2, `surplus_trade` 2, `import_vs_scale` 1, `improvable` 1. No `outsourced`.
+**`essential` (reworked, 5872bfc), all 2054 problems, triage only.** `OK` 1878 /
+`REVIEW` 175 / `NG` 1 (hand-built 16 / 0 / 0, Space Age 345 / 15 / 0, pyanodon
+1517 / 160 / 1). Findings (6 sheets carry two): `rework_trade` 71, `out_of_scale`
+65, `scale_vs_import` 32, `scale_vs_surplus` 9, `surplus_trade` 2, `import_trade`
+1, and on one sheet `not_converged` with `target_missed` (pyanodon `seed_124
+cycle_recipe tnetneg h48`, the problem whose honest plan takes 22 million
+machines). No `outsourced`, `makeup_excess` or `improvable_with_raw`.
 
-Against `legacy`, problem by problem: 222 `NG` -> `OK` and 22 `REVIEW` -> `OK`,
-but 124 `OK` -> `NG` and 14 `REVIEW` -> `NG`; 294 are `NG` under both. The norm
-prices loop makeup like a raw input and an avoidable surplus 1024 times that, so
-it buys makeup to remove small surpluses (`makeup_excess` 119 -> 252) and leaves
-imports that more raw input would remove (`improvable_with_raw` 48 -> 160). On 18
-problems it brings the target material in and runs nothing, 17 of them with the
-target at a loop-makeup position; with the 2 plans that did not converge these are
-the 20 `target_missed`. Before the rulings these sheets read `OK` 1579 / `REVIEW`
-111 / `NG` 364; 75 went from `REVIEW` to `NG`, 72 of them `makeup_vs_surplus` ->
-`makeup_excess`. A sample with
-`--previous <the legacy tsv>` draws 236 sheets, 60 of them from the 570 problems
-the triage reads differently under the two norms.
+Against `legacy`, problem by problem: 481 `NG` -> `OK`, 42 `NG` -> `REVIEW`, 27
+`REVIEW` -> `OK`; 37 `OK` -> `REVIEW` (32 `out_of_scale`, 4 `rework_trade`, 1
+`scale_vs_surplus`); one problem is `NG` under both. The norm does not import
+what the recipes can make and buys no makeup to remove a surplus, and it removes
+an avoidable surplus at any number of machines - by its definition, and by the
+maintainer's decision of 2026-12-23 it gives such a plan as it is. That is what
+the audit shows as `REVIEW`: of the 1407 problems whose `legacy` plan is `OK`, the
+`essential` plan runs at least 3 times the machines on 52, at least 10 times on
+33 and at least 100 times on 11. A sample with `--previous <the legacy tsv>` draws
+236 sheets (34 batches), 60 of them from the 616 problems the triage reads
+differently under the two norms.
+
+The first version of the norm (a758d17) read `OK` 1566 / `REVIEW` 56 / `NG` 432
+with the rules of bd42c05: it priced loop makeup like a raw input and bought it
+to remove small surpluses (`makeup_excess` 252, `improvable_with_raw` 160).
 
 **Other plans on the hand-built factories** (the shipped norms `l1`, `linf`,
-`batch`, `smart` and the LAX formulation; 80 sheets): `OK` 62 / `NG` 18, as before
-the rulings. The 18 are the plans that leave the approved baseline: the
-quality-loop cheat (5), Fulgora top down and bottom up importing makeable
-intermediates (5 each), and the space platform importing an intermediate (2) or
-letting ice out (1).
+`batch`, `smart` and the LAX formulation; 80 sheets): `OK` 62 / `NG` 18, as with
+every earlier version of the rules. The 18 are the plans that leave the approved
+baseline: the quality-loop cheat (5), Fulgora top down and bottom up importing
+makeable intermediates (5 each), and the space platform importing an
+intermediate (2) or letting ice out (1).
 
 **Sonnet over the corpus, before the rulings (history).** The first plan was to
 have the reviewer read every sheet. 444 of the 2054 `legacy` sheets were read (the
@@ -477,6 +636,7 @@ disagreements were faults of the method, fixed since:
 The run stopped there, and the maintainer chose a sample over reading everything
 ("Reading a sample").
 
-**Cost of a reviewer session.** About 115k tokens and half a minute per batch of
-ten sheets; twenty sessions in parallel worked. All 2054 sheets of one plan
-generate in about 7 minutes on four LuaJIT processes.
+**Cost.** A reviewer session took about 117k tokens and half a minute per batch
+with the rubric of bd42c05 (36 kB; it is 50 kB now, and a sheet is longer by its
+TRIM block); twenty sessions in parallel worked. All 2054 sheets of one plan
+generate in about 8 minutes on four LuaJIT processes.
