@@ -60,7 +60,7 @@ for the query counts):
 - Pruning solves fell from 6,543 to 3,347, or 48.8%.
 - In 14,561 queries the static test never said "feasible" where the LP said
   "infeasible", which is the only dangerous direction.
-- Every final set was confirmed feasible.
+- No final set failed a separate feasibility check.
 - 86.5% of the final sets were identical. The rest kept slightly more, because
   the static test is exact and the LP forgives small residuals.
 
@@ -97,10 +97,10 @@ re-aggregated): 99.35% of the elastics that L2 uses are already on a
 structurally plausible group, so restricting L2 to those groups changes almost
 nothing.
 
-**Opening whole batches is fast but uncontrolled.** Opening every group with a
-positive artificial at once took 2.16 solves and cut active groups from 18.7 to
-7.8. The physical flow, however, grew up to 430 times. This was replaced by
-opening one group at a time.
+**Opening whole batches is fast but uncontrolled.** **Measured** (2026-07-10, not
+re-aggregated): opening every group with a positive artificial at once took 2.16
+solves and cut active groups from 18.7 to 7.8. The physical flow, however, grew up
+to 430 times. This was replaced by opening one group at a time.
 
 **One Phase-I solve cannot name the minimal set.** The cheapest way to express an
 infeasibility and the elastics that are needed are different questions.

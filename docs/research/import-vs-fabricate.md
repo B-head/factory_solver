@@ -44,7 +44,8 @@ but it stays at 2^20 because the budget row removes the need.
 After solving, `legacy` checks each penalized import. If the material's own loop
 could produce a surplus of it, the import was avoidable; the material is then
 allowed as a cheap loop input and the problem is solved once more (`e7738fa`,
-`9edf5cc`). The better of the two answers is kept. **Verified**
+`9edf5cc`). The second answer stands; the two are
+not compared. **Verified**
 (`tests/cases/lp_two_pass_reclassify.lua`).
 
 **Measured** (2026-06-05, 309 pyanodon problems): total penalized import fell from
@@ -103,7 +104,8 @@ misplaced price.
 
 ### Why no static rule was found
 
-Several candidates were tested and all failed:
+Several candidates were tested and all failed (these figures were not
+re-aggregated):
 
 - *Depth from raw materials, or recipe count.* No useful correlation with the
   required price.

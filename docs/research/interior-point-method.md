@@ -102,9 +102,10 @@ inequality. **Verified**.
 The solution was unchanged on all 639. An older note says the reduction shifted
 137 problems; that measurement belongs to a different fold that never shipped.
 
-Folding one recipe into another was tried too. It removes only about 6% of rows,
-because nearly every material has its own import or dump variable and those break
-the fixed ratio between recipes. It also made one problem singular.
+Folding one recipe into another was tried too. **Measured** (2026-06-07, not
+re-aggregated): it removes only about 6% of rows, because nearly every material
+has its own import or dump variable and those break the fixed ratio between
+recipes. It also made one problem singular.
 
 ## Scaling
 
@@ -144,8 +145,8 @@ only in the probe. The shipped two-stage L2 later converged on all 1,678
 
 ## Warm starts
 
-A warm start helps in one situation only: solving nearly the same linear problem
-again after an edit.
+A warm start is worth using only when nearly the same linear problem is solved
+again, such as after an edit or in the second solve of `legacy`.
 
 - **Between stages of a staged solve: always cold** (`6cf1304`, `6f79b56`).
   Each stage has a different objective, so the last answer is a corner far from
