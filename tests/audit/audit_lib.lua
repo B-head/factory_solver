@@ -554,6 +554,7 @@ end
 ---@field made number Recipe: machines. Material: per second made by placed recipes.
 ---@field used number Material targets: per second used by placed recipes.
 ---@field imported number Material targets: per second of the target material brought in.
+---@field untouched boolean Material targets: placed recipes make or use the material, but none of them runs.
 ---@field status "met"|"short"|"over"|"unfilled"|"unknown"
 ---@field constraint_key string The constrained recipe / material key, as the solver names it.
 ---@field key string? Recipe targets: the recipe key.
@@ -871,7 +872,7 @@ function M.ledger(prob, x)
     for _, c in ipairs(prob.constraints) do
         local target = {
             limit_type = c.limit_type, required = c.limit_amount_per_second, made = 0, imported = 0, used = 0,
-            constraint_key = vname(c),
+            untouched = false, constraint_key = vname(c),
         }
         if c.type == "recipe" or c.type == "virtual_recipe" then
             target.kind = "recipe"
@@ -885,7 +886,7 @@ function M.ledger(prob, x)
             target.label = M.material_label(c)
             target.keys = {}
             local bare_fluid = c.type == "fluid" and c.minimum_temperature == nil
-            local present, makeable, usable = false, false, false
+            local present, makeable, usable, touched = false, false, false, false
             for _, m in pairs(ledger.materials) do
                 local hit
                 if bare_fluid then
@@ -901,18 +902,24 @@ function M.ledger(prob, x)
                         if not maker.row.bridge then
                             makeable = true
                             target.made = target.made + maker.row.machines * maker.per
+                            if not maker.row.idle then touched = true end
                         end
                     end
                     for _, user in ipairs(m.users) do
                         if not user.row.bridge then
                             usable = true
                             target.used = target.used + user.row.machines * user.per
+                            if not user.row.idle then touched = true end
                         end
                     end
                     if m.status == "import" then target.imported = target.imported - m.net end
                 end
             end
             target.role = (not present and "absent") or (not makeable and "input") or (not usable and "output") or "intermediate"
+            -- The plan does nothing about the target: no running recipe makes the
+            -- material and none uses it. (A material no placed recipe touches is
+            -- "absent" instead: no plan could.)
+            target.untouched = present and not touched
         end
         local got = target.made + target.imported
         local slack = M.TARGET_REL * math.abs(target.required) + M.TARGET_ABS
