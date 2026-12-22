@@ -3451,6 +3451,16 @@ end
 -- cascade is checked by check_bundle16_v060 against the 0.6.0 baseline; these four
 -- run the SAME tier-sum comparison against that baseline -- only the solver norm
 -- changes (check_bundle16_norms).
+--
+-- "essential" (experimental, like "batch" / "smart") is not in the list. It was
+-- measured once with the list extended by hand (2026-12-22, Factorio 2.0.77, SA
+-- mod set): all 16 finish and 15 MATCH. "Asteroid up cycleing" diverges on
+-- surplus,machines -- M=249.465 imp=27.1882 sur=0 against the baseline's
+-- M=221.018 imp=26.7972 sur=0.0016741: the three normal chunk kinds are one
+-- atom, so it imports all three instead of oxide alone and runs more
+-- reprocessing to dump nothing. Adding the norm needs that pin, and the same
+-- measurement on 2.1 data, where this problem has another baseline
+-- (BUNDLE16_V060_OVERRIDE_2_1).
 local BUNDLE16_NORMS = { "l1", "l2", "linf", "legacy" }
 -- (norm -> problem-name -> true): the bundle16 problems a norm does NOT reproduce
 -- the 0.6.0 (cascade) baseline on -- the EXPECTED divergences (XFAIL), since each
