@@ -54,7 +54,7 @@ local FEAS_TOL = tonumber(os.getenv("FS_FEAS_TOL") or "") or 1e-6
 -- { pivot threshold, Bland's rule from the start }
 local STRATEGIES = { { 1e-7, false }, { 1e-5, false }, { 1e-9, false }, { 1e-7, true }, { 1e-9, true } }
 
----@class EssentialStructure
+---@class EssentialDenseStructure
 ---@field rows string[] Intermediate material keys, sorted.
 ---@field row_index table<string, integer>
 ---@field cols string[] Recipe / bridge primal keys, sorted.
@@ -67,7 +67,7 @@ local STRATEGIES = { { 1e-7, false }, { 1e-5, false }, { 1e-9, false }, { 1e-7, 
 ---Extract the intermediates x structure-columns matrix from a built plain problem.
 ---@param problem Problem
 ---@param sign number? +1 (default) import side; -1 dump-side mirror.
----@return EssentialStructure
+---@return EssentialDenseStructure
 function M.structure(problem, sign)
     sign = sign or 1
     local rows, row_index = {}, {}
@@ -134,7 +134,7 @@ end
 ---the producible rows and 0 elsewhere, and the duals of the first row block are a
 ---potential p (S^T p <= 0) with p_i >= 1 on every non-producible row -- so the
 ---answer carries both certificates.
----@param st EssentialStructure
+---@param st EssentialDenseStructure
 ---@param free table<integer, true> Row indices importable at will.
 ---@param pivot_eps number Smallest tableau entry accepted as a pivot.
 ---@param bland_only boolean Use Bland's rule from the first pivot.
@@ -334,7 +334,7 @@ end
 ---cheating a blocked row by a hair does occur, and only the potential of the
 ---same basis exposes it. `st.uncertified` counts the queries no attempt could
 ---certify; those fall back to the first attempt's reading.
----@param st EssentialStructure
+---@param st EssentialDenseStructure
 ---@param free table<integer, true>
 ---@return table<integer, true> producible
 ---@return boolean certified
@@ -378,7 +378,7 @@ local function to_set(list)
 end
 
 ---@class EssentialFinder
----@field st EssentialStructure
+---@field st EssentialDenseStructure
 ---@field budget integer
 ---@field N0 integer[] Rows not producible from raws alone (the maximal support).
 ---@field atoms integer[][] Minimal supports found so far.
@@ -386,7 +386,7 @@ end
 ---Thrown (as a table) when the query budget runs out.
 local BUDGET = { budget_exceeded = true }
 
----@param st EssentialStructure
+---@param st EssentialDenseStructure
 ---@param budget integer? Maximum cone queries (default 6000).
 ---@return EssentialFinder
 function M.finder(st, budget)

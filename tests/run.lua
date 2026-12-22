@@ -97,6 +97,7 @@ local case_files = {
     "lp_material_classification",
     "lp_class_cost",
     "material_cycles",
+    "essential_set",
     "problem_dump",
     "lp_fuel_burnt_result",
     "lp_fuel_spent_fluid",
