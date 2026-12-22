@@ -141,10 +141,17 @@ local function clean(record)
     return usable(record) and #avoidable_imports(record) == 0
 end
 
+---`weighed` names what the trim plan showed that a rule looked at and let pass
+---(`rework_cheap`, `rework_product`: an excuse of R8 settled it; `trim_scale`:
+---the audited plan is out of scale next to its trim plan, but not far out of
+---scale). No finding comes of it; tests/audit/make_sample.lua reads it, because
+---an `OK` that rests on such a pass is where a wrong `OK` would sit.
 ---@param facts table A facts record (tests/audit/sheet.lua M.facts).
----@return { verdict: "OK"|"REVIEW"|"NG", findings: { type: string, verdict: string, detail: string }[] }
+---@return { verdict: "OK"|"REVIEW"|"NG", findings: { type: string, verdict: string, detail: string }[], weighed: string[] }
 function M.triage(facts)
     local findings = {}
+    ---@type string[]
+    local weighed = {}
     local function add(verdict, kind, detail, ...)
         findings[#findings + 1] = { type = kind, verdict = verdict, detail = string.format(detail, ...) }
     end
@@ -349,6 +356,8 @@ function M.triage(facts)
                     "the trim plan meets the targets on %.4g machines instead of %.4g and %.4g units/s less raw input, with no more avoidable surplus (%.4g, audited %.4g units/s); the audited plan only turns one surplus into another",
                     trim.machines, facts.machines, trim.raw_units, trim.surplus_units, facts.surplus_units)
             end
+        elseif cut then
+            weighed[#weighed + 1] = cheap and "rework_cheap" or "rework_product"
         end
     end
 
@@ -380,18 +389,21 @@ function M.triage(facts)
     -- (the approved baselines run up to 36 times the machines of their trim
     -- plans), so, as with a plan that gets small by importing, only the far
     -- larger factor makes a question of it.
-    if not scaled and trim and trim.verdict == "fewer" and facts.targets_ok
-        and larger(facts.machines, trim.machines, M.EXTREME_SCALE) then
-        add("REVIEW", "scale_vs_surplus",
-            "the trim plan meets the targets on %.4g machines instead of %.4g by letting out what the other machines work up (avoidable surplus %.4g instead of %.4g units/s)",
-            trim.machines, facts.machines, trim.surplus_units, facts.surplus_units)
+    if not scaled and trim and trim.verdict == "fewer" and facts.targets_ok then
+        if larger(facts.machines, trim.machines, M.EXTREME_SCALE) then
+            add("REVIEW", "scale_vs_surplus",
+                "the trim plan meets the targets on %.4g machines instead of %.4g by letting out what the other machines work up (avoidable surplus %.4g instead of %.4g units/s)",
+                trim.machines, facts.machines, trim.surplus_units, facts.surplus_units)
+        elseif larger(facts.machines, trim.machines, M.OUT_OF_SCALE) then
+            weighed[#weighed + 1] = "trim_scale"
+        end
     end
 
     local verdict = "OK"
     for _, finding in ipairs(findings) do
         if RANK[finding.verdict] > RANK[verdict] then verdict = finding.verdict end
     end
-    return { verdict = verdict, findings = findings }
+    return { verdict = verdict, findings = findings, weighed = weighed }
 end
 
 return M

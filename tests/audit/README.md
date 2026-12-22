@@ -212,8 +212,8 @@ layer its number of sheets:
 | `always` | A corpus named with `--always` (the hand-built factories). | all of them |
 | `changed` | With `--previous <tsv of an earlier aggregate run>`: the triage reads the problem differently than it did then. This is what a change to the solver did. | 60 |
 | `flagged` | The triage says `NG` or `REVIEW`. | 60 |
-| `ok_differs` | `OK`, but a reference plan is another plan or TIGHTEN found something: the triage weighed a difference and let it pass, which is where a wrong `OK` would sit. | 60 |
-| `ok_same` | `OK`, and every reference plan is the audited plan again. | 40 |
+| `ok_differs` | `OK`, but a priced reference plan is another plan, TIGHTEN found something, or TRIM showed work that a rule looked at and let pass (an excuse of R8 settled it, or the plan is out of scale next to its trim plan without being far out of scale): the triage weighed a difference, which is where a wrong `OK` would sit. | 60 |
+| `ok_same` | `OK`, and nothing of that kind. | 40 |
 
 **Strata.** A layer is split into strata, and each stratum is a simple random
 sample of its sheets:
@@ -584,11 +584,14 @@ cycle_scc ttrapdown h24` (4992 against 29.7, x168).
 
 **The sample for `legacy`** (`make_sample.lua` defaults, seed 1, `--always
 bundle16`, `--previous` the triage of bd42c05): 231 of the 2054 sheets - 16
-`always`, all 55 `changed`, 60 of 592 `flagged`, 60 of 489 `ok_differs`, 40 of 902
+`always`, all 55 `changed`, 60 of 592 `flagged`, 60 of 552 `ok_differs`, 40 of 839
 `ok_same`; 179 pyanodon, 36 Space Age, 16 hand-built; 12 of the 24 groups are
 prone. If a reviewer agrees with the triage on all of them, at most 31 (5.2%) of
-the flagged sheets, 32 (6.5%) of `ok_differs` and 101 (11.2%) of `ok_same`
-differ, at 95%. 33 batches. Not read by a reviewer yet.
+the flagged sheets, 39 (7.1%) of `ok_differs` and 97 (11.6%) of `ok_same`
+differ, at 95%. 32 batches. Not read by a reviewer yet. The `OK` sheets on which
+a rule looked at the trim plan and let it pass number 226 (170 by an excuse of
+R8, 88 by the scale test, 32 of them both); all are in `ok_differs` or `always`,
+and 27 are in the sample.
 
 **`essential` (reworked, 5872bfc), all 2054 problems, triage only.** `OK` 1878 /
 `REVIEW` 175 / `NG` 1 (hand-built 16 / 0 / 0, Space Age 345 / 15 / 0, pyanodon
@@ -638,5 +641,9 @@ The run stopped there, and the maintainer chose a sample over reading everything
 
 **Cost.** A reviewer session took about 117k tokens and half a minute per batch
 with the rubric of bd42c05 (36 kB; it is 50 kB now, and a sheet is longer by its
-TRIM block); twenty sessions in parallel worked. All 2054 sheets of one plan
-generate in about 8 minutes on four LuaJIT processes.
+TRIM block); twenty sessions in parallel worked. That run spent close to one
+token per byte it was given (4.47 million tokens for 4.57 MB of rubric, task
+description and batches), which puts a session of the present rubric near 135k
+tokens - an estimate, not a measurement: 19 sessions for the calibration set, 32
+for the `legacy` sample and 34 for the `essential` one. All 2054 sheets of one
+plan generate in about 8 minutes on four LuaJIT processes.
