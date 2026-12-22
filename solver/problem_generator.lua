@@ -11,7 +11,8 @@ local vk = require "solver/var_key"
 ---@field has_quad boolean? True once set_quad puts a nonzero diagonal quadratic objective coefficient on any primal; gates the QP Newton path in linear_programming. nil/false = pure LP (the shipped/headless default).
 ---@field bridges NormalizedProductionLine[] Temperature bridges injected by create_problem; populated externally after construction.
 ---@field inactive_recipe_variables table<string, true>? Recipe variables omitted from the LP because they are not connected to any user Constraint; populated by create_problem.
----@field reduced Problem? Proportional row reduction (solver\substitution.lua): the smaller problem the IPM actually solves, built once per "ready" rebuild in manage\pre_solve.lua. nil when substitution is disabled.
+---@field pinned_gap boolean? Opt-in for builds with a wide price ladder (the essential norm, manage/pre_solve.lua): the solver measures the duality gap only over the complementarity pairs that are not on its lower clamp, so that a variable held at the clamp by a very large reduced cost cannot keep the solve from finishing (solver\linear_programming.lua unpinned_mean). nil/false = the plain mean over every pair.
+---@field reduced Problem? Proportional row reduction (solver\substitution.lua): the smaller problem the IPM actually solves, built once per "ready" rebuild in manage/pre_solve.lua. nil when substitution is disabled.
 ---@field reconstruction Reconstruction? Companion to `reduced`: maps each folded-out variable back to k * x_rep so the reduced solution unfolds into full variable space.
 local M = {}
 

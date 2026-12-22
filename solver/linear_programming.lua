@@ -426,6 +426,41 @@ local function certify_zeros(x, s, A, AT, b, primal, denom, length, tolerance)
     return csr_matrix.with_vector(out, length), count, snapped, rnorm / denom, "greedy"
 end
 
+---The mean complementarity product x_i*s_i over the pairs that can still
+---shrink (Problem.pinned_gap).
+---
+---Every iterate is clamped to [2^-52, 2^52] (machine_lower_epsilon /
+---machine_upper_epsilon), so a variable that is zero at the optimum stops at
+---2^-52 and its product with its reduced cost stops at 2^-52 * s_i. The
+---stopping test compares the MEAN product with an absolute tolerance, which
+---that floor passes easily while reduced costs stay near the cost tiers -- but
+---one variable whose reduced cost reaches ~1e10 (a wide price ladder times the
+---amplification of a long chain: 2^-52 * 1e10 = 2e-6, twenty times the default
+---tolerance) holds the mean above it for good. Residuals at 1e-16, the
+---objective settled, and the solve runs to the iterate limit: "unfinished".
+---
+---A pair with one side ON the clamp is therefore left out of the mean: that
+---side is zero as far as the iterate can represent it, and the product says
+---how large its partner is, not how far the pair is from complementary. What
+---is left out of the measured duality gap is at most 2^-52 times the partner,
+---per such pair -- the resolution the clamp gives the solve anyway.
+---@param x CsrMatrix
+---@param s CsrMatrix
+---@param length integer
+---@return number
+local function unpinned_mean(x, s, length)
+    local x_list, s_list = csr_matrix.to_list(x), csr_matrix.to_list(s)
+    local sum, count = 0, 0
+    for i = 1, length do
+        local xi, si = x_list[i] or 0, s_list[i] or 0
+        if xi > machine_lower_epsilon and si > machine_lower_epsilon then
+            sum = sum + xi * si
+            count = count + 1
+        end
+    end
+    return count > 0 and sum / count or 0
+end
+
 ---Uses a primal-dual interior point method (long-step path-following). One
 ---Cholesky factorisation of A·D²·Aᵀ per iteration drives a single Newton step.
 ---Modified-Cholesky pivot flooring (in csr_matrix) keeps a cancelled pivot from
@@ -621,6 +656,19 @@ function M.solve(problem, solver_state, iteration, raw_variables, tolerance, ite
     -- NaN, so the convergence test never trips and the solve spins to the
     -- iterate limit. An empty LP is trivially optimal, so report mu = 0.
     local mu_criteria = p_degree > 0 and vector_sum(duality_gap) / p_degree or 0
+    -- Problem.pinned_gap: measure the duality gap over the pairs that can still
+    -- shrink (see unpinned_mean) -- here, and for the centring target of the
+    -- Newton step below: left on the full mean, the step keeps steering the
+    -- free pairs to a share of the floor's products and they never get under
+    -- the tolerance either. Gated per problem, so every solve that does not
+    -- ask for it runs exactly the arithmetic it ran before.
+    local mu_path = nil
+    if problem.pinned_gap and p_degree > 0 then
+        ---@cast x CsrMatrix
+        ---@cast s CsrMatrix
+        mu_path = unpinned_mean(x, s, p_degree)
+        mu_criteria = mu_path
+    end
 
     -- log.trace("i = %i, p_rel = %g, d_rel = %g, mu = %g",
     --     iteration, p_criteria, d_criteria, mu_criteria)
@@ -687,7 +735,7 @@ function M.solve(problem, solver_state, iteration, raw_variables, tolerance, ite
     -- so D² = X·S⁻¹ and the step collapses to the original primal-dual form; the
     -- has_quad branch below reproduces it byte-for-byte. The Cholesky retry that
     -- follows is unaffected by Q.
-    local mu = vector_sum(duality_gap) / p_degree
+    local mu = mu_path or vector_sum(duality_gap) / p_degree
 
     -- Cholesky stability is handled in two COMPLEMENTARY layers, because the
     -- near-singular A·D²·Aᵀ has two distinct round-off failure modes (as the IPM
