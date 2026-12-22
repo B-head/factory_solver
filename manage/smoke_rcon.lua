@@ -3459,16 +3459,19 @@ end
 -- changes (check_bundle16_norms).
 --
 -- "essential" (experimental, like "batch" / "smart") is not in the list. It was
--- measured once with the list extended by hand (2026-12-22, Factorio 2.0.77, SA
--- mod set): all 16 finish and 15 MATCH. "Asteroid up cycleing" diverges on
+-- measured with the list extended by hand (2026-12-22, Factorio 2.0.77, SA mod
+-- set), once for each version of its prices and with the same result both
+-- times: all 16 finish and 15 MATCH. "Asteroid up cycleing" diverges on
 -- surplus,machines -- M=249.465 imp=27.1882 sur=0 against the baseline's
--- M=221.018 imp=26.7972 sur=0.0016741: the three normal chunk kinds are one
--- atom, so it imports all three instead of oxide alone and runs more
--- reprocessing to dump nothing. That is the price ladder at work, not a
--- defect: at this build's prices (an essential import 1, a machine about 1/64,
--- a waste dump 1024 a unit) its plan costs 31.15 where the legacy plan costs
--- 32.57. Adding the norm needs that pin, and the same measurement on 2.1 data,
--- where this problem has another baseline (BUNDLE16_V060_OVERRIDE_2_1).
+-- M=221.018 imp=26.7972 sur=0.0016741. The three normal chunk kinds are one
+-- atom, and the plan buys 9.06274/s of each where "legacy" buys oxide alone
+-- (headless on the same data: M=224.945 imp=27.2684 sur=0.0016819) and
+-- reprocesses less. That is the price ladder at work, not a defect: makeup is
+-- bought as sparingly as the targets allow, and at this norm's prices (makeup
+-- 2^16 a unit, a machine 1/64) the 0.08/s more that the legacy plan buys
+-- costs 5256 where the 24.5 machines it saves are worth 0.38. Adding the norm
+-- needs that pin, and the same measurement on 2.1 data, where this problem
+-- has another baseline (BUNDLE16_V060_OVERRIDE_2_1).
 local BUNDLE16_NORMS = { "l1", "l2", "linf", "legacy" }
 -- (norm -> problem-name -> true): the bundle16 problems a norm does NOT reproduce
 -- the 0.6.0 (cascade) baseline on -- the EXPECTED divergences (XFAIL), since each
