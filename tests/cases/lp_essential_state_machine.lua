@@ -1,10 +1,10 @@
 -- The essential-set norm's STATE MACHINE (manage/pre_solve.lua forwerd_solve +
--- essential_gate + essential_step), driven end-to-end headless. The classifier
--- itself is pinned in essential_set.lua; what this file pins is the tick-pump
--- orchestration around it:
+-- essential_gate + essential_step + essential_plan_step), driven end-to-end
+-- headless. The classifier itself is pinned in essential_set.lua; what this file
+-- pins is the tick-pump orchestration around it:
 --
 --   * the classification runs BEFORE any LP iteration, spread over ticks, and the
---     build that follows prices each escape by its class;
+--     build that follows shapes each escape by its class;
 --   * the classification is keyed by the line set's structure -- a target edit
 --     re-uses it, a line edit redoes it, an edit in the middle of a job either
 --     carries the job on or replaces it;
@@ -12,10 +12,14 @@
 --     classification;
 --   * the job is plain data on the solution (it has to survive a save, and every
 --     multiplayer client has to hold the same one);
---   * a budget that runs out leaves the unclassified rows on the flat tier;
---   * a derived import is priced above target relaxation: where fabrication is
---     affordable the set fabricates, and where it is not the baseline gives the
---     target up and the lexicographic target rescue brings it back with the import.
+--   * a budget that runs out leaves the unclassified rows a makeup-priced hatch;
+--   * the prices: a raw input is drawn before anything else is left unbalanced,
+--     and makeup is not bought to remove a surplus;
+--   * a derived import has no hatch at all -- the set fabricates, whatever the
+--     waste -- unless the targets cannot be met without one, and then the solve
+--     is repeated with those hatches back in;
+--   * a target met on paper only (its material brought in and let out again) is
+--     re-solved both ways -- made, or used -- and the better plan stands.
 --
 -- forwerd_solve is headless-safe except for the production-line normalizer
 -- (prototype reads), so the pump helper stubs
@@ -31,9 +35,15 @@ local fixture = require "tests/cases/fixture"
 local item, line = fixture.item, fixture.line
 
 local ELASTIC = create_problem.elastic_cost
--- manage/pre_solve.lua: ESSENTIAL_DERIVED_K = 2^12 on the elastic tier.
-local DERIVED = ELASTIC * 2 ^ 12
+-- manage/pre_solve.lua: ESSENTIAL_MAKEUP_K = 2^6 and ESSENTIAL_DERIVED_K = 2^16
+-- on the elastic tier, ESSENTIAL_RAW_COST = 2^-10, an unavoidable dump at the
+-- old source tier.
+local MAKEUP = ELASTIC * 2 ^ 6
+local DERIVED = ELASTIC * 2 ^ 16
 local SOURCE = 1
+local RAW = 2 ^ -10
+-- "This material has no import hatch" in an assert_prices table.
+local NO_HATCH = false
 
 local function key(name) return "item/" .. name .. "/normal" end
 
@@ -82,6 +92,38 @@ local function byproduct_lines(j)
         line("r_a", { item("A", 1), item("J", j) }, { item("raw", 1) }),
         line("r_x", { item("W", 1) }, { item("J", 1), item("A", 1) }),
     }
+end
+
+---A lossy two-step loop { B, C } with the target on C, and a second lossy
+---loop { D, E } whose D the only consumer of C needs `d` of per C.
+---  r_1: 3 B -> C                r_2: C + d D -> 0.1 B + W
+---  r_3: D -> E                  r_4: E -> 0.5 D
+---Every intermediate is a loop-makeup position (nothing makes B, C, D or E from
+---a raw input), so each can be brought in at the makeup price. For a target of
+---one C a second the cheapest way to satisfy the |limit| row is then to bring
+---one C in and let it out again (one makeup unit plus one waste dump) -- no
+---recipe runs. The two honest plans cost more:
+---  make   bring in 3 B and let r_1 make the C (3 makeup units; the C is let out,
+---         because using it up in r_2 would need D);
+---  use    bring in the C and use it up in r_2, which needs d D (1 + d units).
+---So `d` decides which one is the better plan.
+---@param d number
+local function paper_lines(d)
+    return {
+        line("r_1", { item("C", 1) }, { item("B", 3) }),
+        line("r_2", { item("B", 0.1), item("W", 1) }, { item("C", 1), item("D", d) }),
+        line("r_3", { item("E", 1) }, { item("D", 1) }),
+        line("r_4", { item("D", 0.5) }, { item("E", 1) }),
+    }
+end
+
+---@param name string
+---@param amount number
+---@param limit_type string?
+---@return Constraint
+local function constraint(name, amount, limit_type)
+    return { type = "item", name = name, quality = "normal",
+        limit_type = limit_type or "equal", limit_amount_per_second = amount }
 end
 
 ---@param lines NormalizedProductionLine[]
@@ -180,14 +222,33 @@ local function cost(solution, name)
     return assert(solution.problem.primals[name], "no variable " .. name).cost
 end
 
----Assert the cost of the import and dump escapes of each named material.
+---Assert the cost of the import and dump escapes of each named material
+---(NO_HATCH as the import price: the build has no import hatch for it).
 ---@param solution table
----@param expected table<string, { [1]: number, [2]: number }> item name -> { shortage cost, surplus cost }
+---@param expected table<string, { [1]: number|false, [2]: number }> item name -> { shortage cost, surplus cost }
 local function assert_prices(solution, expected)
     for name, pair in pairs(expected) do
-        harness.assert_eq(cost(solution, vk.shortage_source(key(name))), pair[1], "import price of " .. name)
+        if pair[1] == NO_HATCH then
+            harness.assert_eq(solution.problem.primals[vk.shortage_source(key(name))], nil, "no import hatch for " .. name)
+        else
+            harness.assert_eq(cost(solution, vk.shortage_source(key(name))), pair[1], "import price of " .. name)
+        end
         harness.assert_eq(cost(solution, vk.surplus_sink(key(name))), pair[2], "dump price of " .. name)
     end
+end
+
+---@param solution table
+---@return number builds Problems built while the pump ran (the caller pumps to completion).
+local function pump_counting_builds(solution)
+    local builds, last = 0, solution.problem
+    pump(solution, nil, function(s)
+        if s.problem ~= last then
+            last = s.problem
+            builds = builds + 1
+        end
+        return false
+    end)
+    return builds
 end
 
 ---A copy that shares nothing with the original, refusing anything a save could
@@ -224,9 +285,9 @@ local function same(a, b)
 end
 
 local BARREL_PRICES = {
-    empty = { SOURCE, ELASTIC }, full = { SOURCE, ELASTIC },
-    milk = { DERIVED, ELASTIC }, husk = { DERIVED, ELASTIC },
-    slime = { DERIVED, SOURCE }, goo = { DERIVED, SOURCE },
+    empty = { MAKEUP, ELASTIC }, full = { MAKEUP, ELASTIC },
+    milk = { NO_HATCH, ELASTIC }, husk = { NO_HATCH, ELASTIC },
+    slime = { NO_HATCH, SOURCE }, goo = { NO_HATCH, SOURCE },
 }
 
 ---The barrel fixture's settled plan at `rate` T/s.
@@ -259,8 +320,8 @@ table.insert(cases, {
         with_tuning({ work_per_tick = 64 }, function()
             local solution = new_solution(barrel_lines(), target(1))
 
-            -- Tick 1: the build is only read for its structure; a job starts and
-            -- owns the "calculating" state. No LP iteration has happened.
+            -- Tick 1: a plain build is only read for its structure; a job starts
+            -- and owns the "calculating" state. No LP iteration has happened.
             local record = pump(solution, nil, 1)
             harness.assert_eq(solution.solver_state, "calculating", "state after the first tick")
             harness.assert_true(job_in_flight(solution), "a classification job is in flight")
@@ -281,7 +342,7 @@ table.insert(cases, {
             harness.assert_eq(table.concat(es.sides.dump.essential, " "),
                 key("goo") .. " " .. key("slime"), "dump-side essential set")
 
-            -- The next tick builds the priced problem and starts the LP.
+            -- The next tick builds the shaped problem and starts the LP.
             pump(solution, record, 1)
             harness.assert_eq(solution.solver_state, "calculating", "the LP is running")
             harness.assert_eq(solution.solver_iteration, 1, "first LP iteration")
@@ -292,8 +353,12 @@ table.insert(cases, {
             harness.assert_eq(record.jobs, 1, "one classification for the whole solve")
             assert_barrel_plan(solution, 1)
             assert_prices(solution, BARREL_PRICES)
-            -- The source-tier import needed no target rescue.
+            harness.assert_eq(cost(solution, vk.initial_source(key("grass"))), RAW, "price of a raw input")
+            -- A tenth of a makeup unit per target unit is far from giving the
+            -- target up: no rescue, no second solve.
             harness.assert_eq(solution.target_rescue and solution.target_rescue.budget, nil, "no rescue fired")
+            harness.assert_eq(es.open, nil, "the derived hatches stayed out")
+            harness.assert_eq(es.paper, nil, "no paper target")
         end)
     end,
 })
@@ -317,7 +382,7 @@ table.insert(cases, {
         assert_barrel_plan(solution, 3)
 
         -- A new line that makes barrels from a raw input removes the atom: the
-        -- classification is redone and an import of barrels is now a derived one.
+        -- classification is redone and barrels lose their import hatch.
         solution.fixture_lines = barrel_lines(true)
         solution.solver_state = "ready"
         local third = pump(solution)
@@ -326,9 +391,9 @@ table.insert(cases, {
         harness.assert_eq(#solution.essential.sides.import.essential, 0, "no import-side atom any more")
         harness.assert_eq(solution.solver_state, "finished", "solver_state")
         assert_prices(solution, {
-            empty = { DERIVED, ELASTIC }, full = { DERIVED, ELASTIC },
-            milk = { DERIVED, ELASTIC }, husk = { DERIVED, ELASTIC },
-            slime = { DERIVED, SOURCE }, goo = { DERIVED, SOURCE },
+            empty = { NO_HATCH, ELASTIC }, full = { NO_HATCH, ELASTIC },
+            milk = { NO_HATCH, ELASTIC }, husk = { NO_HATCH, ELASTIC },
+            slime = { NO_HATCH, SOURCE }, goo = { NO_HATCH, SOURCE },
         })
         harness.assert_near(value(solution, "recipe/r_barrel/normal"), 0.3, 1e-4, "barrels are made")
         harness.assert_near(
@@ -468,7 +533,7 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
-    name = "essential pump: a budget that runs out leaves the unclassified rows on the flat tier",
+    name = "essential pump: a budget that runs out leaves the unclassified rows a makeup-priced hatch",
     run = function()
         with_tuning({ budget = 0 }, function()
             local solution = new_solution(barrel_lines(), target(1))
@@ -478,12 +543,18 @@ table.insert(cases, {
             harness.assert_true(not sides.import.complete and not sides.dump.complete, "neither side finished")
             harness.assert_eq(#sides.import.unknown, 6, "every row is unclassified on the import side")
             harness.assert_eq(#sides.dump.unknown, 6, "every row is unclassified on the dump side")
-            -- Not known to be essential: no source-tier invitation. Not known to
-            -- be derived: no defeat price. The flat tier of the plain build.
-            local flat = { ELASTIC, ELASTIC }
-            assert_prices(solution, { empty = flat, full = flat, milk = flat, husk = flat, slime = flat, goo = flat })
-            harness.assert_eq(solution.solver_state, "finished", "the plain build still solves")
+            -- Not known to be derived: the hatch stays. Not known to be a makeup
+            -- position either, but that is what an import that stays costs. Not
+            -- known to be unavoidable: a dump is waste.
+            local unknown = { MAKEUP, ELASTIC }
+            assert_prices(solution, {
+                empty = unknown, full = unknown, milk = unknown, husk = unknown, slime = unknown, goo = unknown,
+            })
+            harness.assert_eq(solution.solver_state, "finished", "the build still solves")
             harness.assert_near(value(solution, "recipe/r_use/normal"), 1, 1e-4, "the target recipe runs")
+            harness.assert_near(value(solution, "recipe/r_milk/normal"), value(solution, "recipe/r_fill/normal"), 1e-4,
+                "what a raw input makes is still made")
+            harness.assert_near(value(solution, vk.shortage_source(key("milk"))), 0, 1e-6, "not bought")
 
             -- The verdict is kept like any other: no retry on the next solve.
             solution.constraints[1].limit_amount_per_second = 2
@@ -494,44 +565,74 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
-    name = "essential pump: a derived import loses to fabrication where the flat tier would take it",
+    name = "essential pump: a raw input is drawn before an unavoidable surplus is let out",
     run = function()
-        -- Making one A leaves three J to dump: 3 x elastic_cost of waste against
-        -- one elastic_cost for importing A outright. The flat tier imports.
-        with_tuning({ budget = 0 }, function()
-            local flat = new_solution(byproduct_lines(3), target(1))
-            pump(flat)
-            harness.assert_eq(flat.solver_state, "finished", "flat solver_state")
-            harness.assert_near(value(flat, vk.shortage_source(key("A"))), 1, 1e-4,
-                "the flat tier imports the derived material")
-            harness.assert_near(value(flat, "recipe/r_a/normal"), 0, 1e-5, "and does not make it")
-        end)
-
-        -- Classified, A is derived: its import costs more than any plan that
-        -- fabricates it, so the set makes A and dumps the by-product as waste.
-        local solution = new_solution(byproduct_lines(3), target(1))
+        -- Two ways to T: r_a draws one raw and leaves one S, which only ever
+        -- turns into more S (an unavoidable-surplus position: letting it out
+        -- costs the old source tier, 1 a unit); r_b draws five raw and leaves
+        -- nothing. With a raw input priced like that dump (the first version of
+        -- this norm) r_a won, 2 against 5. A raw input is what the user put the
+        -- recipes there to draw: r_b, and no surplus.
+        local solution = new_solution({
+            line("r_a", { item("T", 1), item("S", 1) }, { item("raw", 1) }),
+            line("r_b", { item("T", 1) }, { item("raw", 5) }),
+            line("r_s", { item("G", 1) }, { item("S", 1) }),
+            line("r_g", { item("S", 1.1) }, { item("G", 1) }),
+        }, target(1))
         pump(solution)
         harness.assert_eq(solution.solver_state, "finished", "solver_state")
-        assert_prices(solution, { A = { DERIVED, ELASTIC }, J = { DERIVED, ELASTIC } })
-        harness.assert_near(value(solution, "recipe/r_a/normal"), 1, 1e-4, "A is made")
-        harness.assert_near(value(solution, vk.shortage_source(key("A"))), 0, 1e-6, "no derived import")
-        harness.assert_near(value(solution, vk.surplus_sink(key("J"))), 3, 1e-3, "the by-product is dumped")
-        harness.assert_near(value(solution, vk.elastic_limit(key("T"))), 0, 1e-6, "the target is met")
-        harness.assert_eq(solution.target_rescue and solution.target_rescue.budget, nil, "no rescue fired")
+        assert_prices(solution, { S = { NO_HATCH, SOURCE }, G = { NO_HATCH, SOURCE } })
+        harness.assert_near(value(solution, "recipe/r_b/normal"), 1, 1e-4, "the clean recipe makes the target")
+        harness.assert_near(value(solution, "recipe/r_a/normal"), 0, 1e-5, "the recipe with the by-product stays off")
+        harness.assert_near(value(solution, vk.initial_source(key("raw"))), 5, 5e-4, "raw input drawn")
+        harness.assert_near(value(solution, vk.surplus_sink(key("S"))), 0, 1e-5, "nothing is let out")
     end,
 })
 
 table.insert(cases, {
-    name = "essential pump: a derived import that saves a target comes in through the target rescue",
+    name = "essential pump: makeup is not bought to remove a surplus",
     run = function()
-        -- Now one A leaves 50000 J: fabrication costs 50000 x elastic_cost, far
-        -- more than the derived import (2^12 x elastic_cost), which in turn costs
-        -- more than giving the target up (target_cost = 2^10 x elastic_cost). So
-        -- the baseline gives the target up, and the lexicographic rescue -- targets
-        -- first -- brings it back with the cheapest means left: the import.
-        harness.assert_true(DERIVED > create_problem.target_cost,
-            "a derived import has to cost more than target relaxation")
-        local solution = new_solution(byproduct_lines(50000), target(1))
+        -- T comes with one J. The only recipe that uses J up needs one M, and M
+        -- sits in a loop that loses half of it ({ M, N } is a makeup position).
+        -- Priced like a raw input (the first version) the M was bought to make
+        -- the J disappear. A surplus is something a factory can live with; a
+        -- supply that another factory has to deliver is not: the J is let out.
+        local solution = new_solution({
+            line("r_t", { item("T", 1), item("J", 1) }, { item("raw", 1) }),
+            line("r_j", { item("W", 1) }, { item("J", 1), item("M", 1) }),
+            line("r_m1", { item("N", 1) }, { item("M", 1) }),
+            line("r_m2", { item("M", 0.5) }, { item("N", 1) }),
+        }, target(1))
+        pump(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        assert_prices(solution, { M = { MAKEUP, ELASTIC }, N = { MAKEUP, ELASTIC }, J = { NO_HATCH, ELASTIC } })
+        harness.assert_near(value(solution, "recipe/r_t/normal"), 1, 1e-4, "the target is made")
+        harness.assert_near(value(solution, vk.surplus_sink(key("J"))), 1, 1e-4, "the by-product is let out")
+        harness.assert_near(value(solution, vk.shortage_source(key("M"))) + value(solution, vk.shortage_source(key("N"))),
+            0, 1e-6, "no makeup is bought")
+        harness.assert_near(value(solution, "recipe/r_j/normal"), 0, 1e-5, "the recipe that needs it stays off")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: a derived material has no import hatch -- the set fabricates, whatever the waste",
+    run = function()
+        -- Making one A leaves three J to let out. A is derived (a raw input
+        -- makes it): there is no hatch to bring it in through.
+        local solution = new_solution(byproduct_lines(3), target(1))
+        pump(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        assert_prices(solution, { A = { NO_HATCH, ELASTIC }, J = { NO_HATCH, ELASTIC } })
+        harness.assert_near(value(solution, "recipe/r_a/normal"), 1, 1e-4, "A is made")
+        harness.assert_near(value(solution, vk.surplus_sink(key("J"))), 3, 1e-3, "the by-product is let out")
+        harness.assert_near(value(solution, vk.elastic_limit(key("T"))), 0, 1e-6, "the target is met")
+        harness.assert_eq(solution.target_rescue and solution.target_rescue.budget, nil, "no rescue fired")
+
+        -- Now one A leaves 50000 J: more waste than the target is worth at the
+        -- baseline's prices, so the baseline gives the target up -- and the
+        -- lexicographic rescue, targets first, brings it back by the only means
+        -- the build has. The hatches stay out: the target CAN be met without.
+        solution = new_solution(byproduct_lines(50000), target(1))
         local record = pump(solution)
         harness.assert_eq(record.jobs, 1, "the rescue's rebuilds re-use the classification")
         harness.assert_eq(solution.solver_state, "finished", "solver_state")
@@ -540,10 +641,156 @@ table.insert(cases, {
             "the target rescue fired and settled")
         harness.assert_true(value(solution, vk.elastic_limit(key("T"))) <= 2e-6,
             "the target is met within the rescued budget")
-        harness.assert_near(value(solution, vk.shortage_source(key("A"))), 1, 1e-4,
-            "the derived import saves the target")
-        harness.assert_near(value(solution, "recipe/r_a/normal"), 0, 1e-5, "the ruinous fabrication stays off")
-        assert_prices(solution, { A = { DERIVED, ELASTIC }, J = { DERIVED, ELASTIC } })
+        harness.assert_near(value(solution, "recipe/r_a/normal"), 1, 1e-4, "A is still made")
+        harness.assert_near(value(solution, vk.surplus_sink(key("J"))), 50000, 1, "at the price of the waste")
+        harness.assert_eq(solution.essential.open, nil, "the derived hatches stayed out")
+        assert_prices(solution, { A = { NO_HATCH, ELASTIC }, J = { NO_HATCH, ELASTIC } })
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: the derived hatches come back only when the targets cannot be met without them",
+    run = function()
+        -- T = 1 needs one A, one A needs one raw, and the user capped the raw
+        -- input at half of that. Closed, the build can make half the target and
+        -- no rescue can do better. So the solve is repeated with the derived
+        -- hatches back in, priced above giving the target up -- the rescue of
+        -- THAT build buys the half A that is missing.
+        local solution = new_solution({
+            line("r_t", { item("T", 1) }, { item("A", 1) }),
+            line("r_a", { item("A", 1) }, { item("raw", 1) }),
+        }, { constraint("T", 1), constraint("raw", 0.5, "upper") })
+        local record = pump(solution)
+        harness.assert_eq(record.jobs, 1, "one classification for the whole cycle")
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        harness.assert_eq(solution.essential.open, true, "the derived hatches were reopened")
+        assert_prices(solution, { A = { DERIVED, ELASTIC } })
+        harness.assert_true(DERIVED > create_problem.target_cost,
+            "a reopened hatch has to cost more than target relaxation")
+        local rescue = solution.target_rescue
+        harness.assert_true(rescue ~= nil and rescue.phase == "done" and rescue.budget ~= nil,
+            "the reopened build's own rescue fired and settled")
+        harness.assert_true(value(solution, vk.elastic_limit(key("T"))) <= 2e-6, "the target is met")
+        harness.assert_near(value(solution, "recipe/r_a/normal"), 0.5, 1e-4, "the capped raw input is used up")
+        harness.assert_near(value(solution, vk.initial_source(key("raw"))), 0.5, 1e-4, "and not exceeded")
+        harness.assert_near(value(solution, vk.shortage_source(key("A"))), 0.5, 1e-4,
+            "the derived import covers exactly what is missing")
+
+        -- The decision belongs to these targets. With the cap lifted the next
+        -- solve starts closed again and needs nothing else.
+        solution.constraints[2].limit_amount_per_second = 2
+        solution.constraints[1].limit_amount_per_second = 2
+        solution.solver_state = "ready"
+        local again = pump(solution)
+        harness.assert_eq(again.jobs, 0, "a target edit re-uses the classification")
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        harness.assert_eq(solution.essential.open, nil, "closed again")
+        assert_prices(solution, { A = { NO_HATCH, ELASTIC } })
+        harness.assert_near(value(solution, "recipe/r_a/normal"), 2, 2e-4, "A is made")
+        harness.assert_near(value(solution, "recipe/r_t/normal"), 2, 2e-4, "the target is made")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: a paper target is re-solved both ways and \"use\" stands when it is the better plan",
+    run = function()
+        -- d = 0.2: using the C up needs a fifth of a D -- 1.2 makeup units
+        -- against the 3 of making it.
+        local solution = new_solution(paper_lines(0.2), { constraint("C", 1) })
+        local builds = pump_counting_builds(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        local paper = solution.essential.paper
+        harness.assert_true(paper ~= nil, "the baseline met the target on paper")
+        harness.assert_eq(paper.phase, "done", "the variants settled")
+        harness.assert_true(paper.keys[key("C")] == true, "the paper target is C")
+        harness.assert_true(paper.make ~= nil and paper.use ~= nil, "both variants were solved")
+        harness.assert_near(paper.make.miss, 0, 2e-6, "\"make\" meets the target")
+        harness.assert_near(paper.use.miss, 0, 2e-6, "\"use\" meets the target")
+        harness.assert_true(paper.use.cost < paper.make.cost, "\"use\" is the cheaper plan")
+        -- What no single solve offers: each honest plan costs more than the
+        -- paper one (one makeup unit and one waste dump), which is why the
+        -- baseline chose that.
+        harness.assert_true(paper.use.cost > MAKEUP + ELASTIC, "and costs more than the paper plan did")
+        harness.assert_eq(paper.mode, "use", "\"use\" stands")
+        -- classify, baseline, "make", "use": the winner stands as solved.
+        harness.assert_eq(builds, 4, "builds")
+
+        harness.assert_eq(solution.problem.primals[vk.surplus_sink(key("C"))], nil, "the build has no dump for C")
+        -- (r_2 hands back a little B, which r_1 turns into a thirtieth of the C.)
+        harness.assert_near(value(solution, vk.shortage_source(key("C"))) + value(solution, "recipe/r_1/normal"),
+            1, 1e-3, "the C is brought in")
+        harness.assert_true(value(solution, vk.shortage_source(key("C"))) > 0.9, "nearly all of it")
+        harness.assert_near(value(solution, "recipe/r_2/normal"), 1, 1e-3, "and used up")
+        harness.assert_near(value(solution, vk.shortage_source(key("D"))) + value(solution, vk.shortage_source(key("E"))),
+            0.2, 1e-3, "with the D that takes")
+        harness.assert_near(value(solution, vk.elastic_limit(key("C"))), 0, 2e-6, "the target is met")
+        harness.assert_eq(next(create_problem.diagnose_paper_targets(
+                solution.raw_variables.x, solution.problem.primals, solution.constraints, solution.fixture_lines, 5e-4, 1e-6)),
+            nil, "and no longer on paper")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: \"make\" stands when it is the better plan, and the decision is redone for new targets",
+    run = function()
+        -- d = 10: using the C up would need ten D -- 11 makeup units against 3.
+        local solution = new_solution(paper_lines(10), { constraint("C", 1) })
+        local builds = pump_counting_builds(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        local paper = solution.essential.paper
+        harness.assert_true(paper ~= nil and paper.phase == "done", "the variants settled")
+        harness.assert_true(paper.make.cost < paper.use.cost, "\"make\" is the cheaper plan")
+        harness.assert_eq(paper.mode, "make", "\"make\" stands")
+        -- classify, baseline, "make", "use", and "make" once more to stand.
+        harness.assert_eq(builds, 5, "builds")
+
+        harness.assert_eq(solution.problem.primals[vk.shortage_source(key("C"))], nil, "the build has no import hatch for C")
+        harness.assert_near(value(solution, "recipe/r_1/normal"), 1, 1e-3, "the C is made")
+        harness.assert_near(value(solution, vk.shortage_source(key("B"))), 3, 3e-3, "from the B that takes")
+        harness.assert_near(value(solution, vk.surplus_sink(key("C"))), 1, 1e-3, "and leaves the factory")
+        harness.assert_near(value(solution, "recipe/r_2/normal"), 0, 1e-5, "the dear consumer stays off")
+        harness.assert_near(value(solution, vk.elastic_limit(key("C"))), 0, 2e-6, "the target is met")
+
+        -- The same line set at another target: the classification is re-used,
+        -- the paper decision is not -- it is taken again from a closed baseline.
+        solution.constraints[1].limit_amount_per_second = 2
+        solution.solver_state = "ready"
+        local record = pump(solution, nil, 1)
+        harness.assert_eq(solution.essential.paper, nil, "a target edit drops the paper decision")
+        pump(solution, record)
+        harness.assert_eq(record.jobs, 0, "no new classification")
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        paper = solution.essential.paper
+        harness.assert_true(paper ~= nil and paper.phase == "done" and paper.mode == "make", "decided again")
+        harness.assert_near(value(solution, "recipe/r_1/normal"), 2, 2e-3, "the edited target is made")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: the solve cycle is plain data and resumes from a copy with the same answer",
+    run = function()
+        -- The whole cycle of the dearest case (classification, baseline,
+        -- both variants, the settling solve), with solution.essential replaced
+        -- by a copy that shares nothing with it before every tick.
+        local whole = new_solution(paper_lines(10), { constraint("C", 1) })
+        pump(whole)
+        local copied = new_solution(paper_lines(10), { constraint("C", 1) })
+        local record = { ticks = 0, job_ticks = 0, jobs = 0 }
+        local with_paper = 0
+        while copied.solver_state == "ready" or copied.solver_state == "calculating" do
+            if copied.essential then
+                copied.essential = plain_copy(copied.essential, "solution.essential")
+                if copied.essential.paper then with_paper = with_paper + 1 end
+            end
+            pump(copied, record, 1)
+            assert(record.ticks <= 5000, "livelock")
+        end
+        harness.assert_true(with_paper > 10, "the state was copied while the variants were in flight")
+        harness.assert_eq(copied.solver_state, "finished", "solver_state")
+        harness.assert_true(same(copied.essential, whole.essential), "the copied run ends on the same state")
+        for name, x in pairs(whole.raw_variables.x) do
+            harness.assert_eq(copied.raw_variables.x[name], x, name .. " is bit-identical")
+        end
     end,
 })
 

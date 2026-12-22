@@ -10,6 +10,7 @@ local placement = require "solver/placement"
 local lpneed = require "solver/lpneed"
 local essential_set = require "solver/essential_set"
 local vk = require "solver/var_key"
+local tn = require "manage/typed_name"
 
 local iterate_limit = 600
 
@@ -32,14 +33,19 @@ local iterate_limit = 600
 --                 norm.
 --   "legacy"      the old hard reachability gate + two-pass diagnose (the
 --                 rollback path, kept as a conservative default).
---   "essential"   the legacy cost ladder with the heuristic gate (reachability
---                 verdict + deficit seeds + catalyst closure + two-pass
---                 diagnose) replaced by the exact structural classification of
---                 solver/essential_set.lua: an import is cheap only where the
---                 line set structurally needs one, a dump only where it cannot
---                 be avoided. The classification runs as a tick-sliced job
---                 before the build (M.essential_step) and is kept per line-set
---                 structure. One solve, plus the target rescue.
+--   "essential"   the heuristic gate (reachability verdict + deficit seeds +
+--                 catalyst closure + two-pass diagnose) replaced by the exact
+--                 structural classification of solver/essential_set.lua, and
+--                 the cost ladder re-priced from it (see "Essential-set norm"
+--                 below): no import hatch for what the recipes can make, a
+--                 loop's makeup dearer than a surplus, an unavoidable surplus
+--                 and raw input cheap. The classification runs as a
+--                 tick-sliced job before the build (M.essential_step) and is
+--                 kept per line-set structure. A short solve cycle
+--                 (M.essential_plan_step) reopens the hatches only when a
+--                 target cannot be met without them, and settles a target
+--                 that is met on paper only; every solve of it has its own
+--                 target rescue.
 -- "cascade" is the retired staged rescue (solver/cascade.lua), kept dispatchable
 -- but NOT offered in the UI, so its fixtures keep validating it. The target
 -- rescue (M.target_rescue_step) runs in front of every norm: targets are tier-1.
@@ -171,36 +177,93 @@ local function placement_tolerances(pm)
         math.max(PLACEMENT_SUPPORT_TOL_REL * S, placement_support_tol_abs)
 end
 
--- Essential-set norm (solver_norm "essential"; solver/essential_set.lua and
--- M.essential_step). The classification splits the intermediates of the line
--- set, per side, into ESSENTIAL (the union of the minimal sets of imports that
--- let the set make everything else -- the only places where an import is
+-- Essential-set norm (solver_norm "essential"; solver/essential_set.lua,
+-- M.essential_step and M.essential_plan_step). The classification splits the
+-- intermediates of the line set, per side, into ESSENTIAL (import side: the
+-- union of the minimal sets of imports that let the set make everything else,
+-- i.e. the loop-makeup positions -- the only places where an import is
 -- structurally legitimate) and DERIVED (always replaceable by fabrication from
--- more-upstream imports); the dump side is the mirror. The costs then say:
---   essential import, unavoidable dump   the source tier (what a raw input
---                                        costs per slot unit): bookkeeping,
---                                        not a penalty;
---   derived import                       elastic_cost * ESSENTIAL_DERIVED_K;
---   any other dump (waste)               the flat elastic tier, as in legacy;
---   a row the budget left unclassified   the flat elastic tier on both sides
---                                        (neither invited nor defeated).
--- Machines, targets and raws keep the legacy tiers.
+-- more-upstream imports); the dump side is the mirror (a surplus no plan can
+-- avoid against one some combination of the recipes uses up). The build then
+-- says, per slot unit (create_problem's amount weights):
+--   raw input                 ESSENTIAL_RAW_COST: nearly free. The user placed
+--                             the recipes that draw it, so drawing more of it
+--                             is how every other imbalance should be closed;
+--                             it only has to cost something so that a draw
+--                             nobody needs stays at zero.
+--   machine                   recipe_epsilon (2^-6), as everywhere: sixteen
+--                             raw units.
+--   unavoidable dump          the legacy source tier (1): bookkeeping, not a
+--                             penalty. Paid where the recipes must let
+--                             something out, so a plan is not bent out of
+--                             shape (more makeup, far more machines) to hide it.
+--   any other dump (waste)    the flat elastic tier (2^10), as in legacy.
+--   makeup (essential import) elastic_cost * ESSENTIAL_MAKEUP_K (2^16): a
+--                             supply some other factory has to deliver, so it
+--                             is bought only as far as the targets need it --
+--                             a unit of it is worth ESSENTIAL_MAKEUP_K units
+--                             of surplus let out instead.
+--   derived import            no hatch at all. Only when the targets cannot be
+--                             met without one (M.essential_plan_step, "open")
+--                             is the solve repeated with these hatches back
+--                             in, at elastic_cost * ESSENTIAL_DERIVED_K (2^26,
+--                             above target relaxation, so the baseline still
+--                             refuses them and the target rescue buys the
+--                             least that saves the target).
+--   a row the budget left     makeup on the import side, waste on the dump
+--   unclassified              side: neither invited nor removed.
+-- Targets keep the legacy tier. That puts a target (2^20) only 16 makeup units
+-- above giving up, so a loop that needs more makeup than that per unit of its
+-- target is abandoned by the baseline and restored by the lexicographic target
+-- rescue (M.target_rescue_step) -- which is what the rescue is for.
 --
--- ESSENTIAL_DERIVED_K = 2^12 puts a derived import (2^22 per slot unit) ABOVE
--- target relaxation (2^20), deliberately: the baseline would rather miss a
--- target than import a derived material, and the lexicographic target rescue
--- (M.target_rescue_step) then restores the target with the least such import.
--- So a derived import appears only to save a target, or where avoiding it costs
--- more than 4096 slot units of waste per unit imported. Research record
--- (tests/research/probe_essential.lua, 2038 chain-explorer dumps): problems
--- that import a derived material 364 under legacy, 66 at K = 2^8, 4 at 2^12;
--- removing the hatches outright (0) abandons a target in 8 problems. This norm
--- through the pump on the same dumps: the same 4 (each one a rescued target),
--- no target given up, the plans of the research build; 2 solves stop at the
--- iteration limit with residuals stalled near 1e-6 (one is a plan of 2e7
--- machines for a unit target, which legacy answers by giving the target up).
-local ESSENTIAL_SOURCE_MULT = 1 / create_problem.elastic_cost
-local ESSENTIAL_DERIVED_K = 2 ^ 12
+-- The first version of this norm (2026-12-22, K = 2^12 on a derived import,
+-- makeup at the source tier) was the same build with the makeup priced like a
+-- raw input. An audit of its plans against written criteria (tests/audit on
+-- the research branch, 2054 plans) found that upside down: it bought makeup to
+-- remove a surplus (180 plans) and left imports and surpluses that more raw
+-- input would have removed (163), 364 defective plans in all. The prices
+-- above are the audit's own reference plan ("sparing") plus the cheap raw
+-- input, which is what removed those two classes.
+--
+-- Under the audit's rules as revised for the maintainer's rulings of the same
+-- day (plans OK / to be looked at / defective, of 2054): these prices
+-- 1917 / 99 / 38, the first version 1566 / 56 / 432, "legacy" 1448 / 83 / 523.
+-- Three further moves of a price were measured the same way and dropped:
+--   * A cheap waste dump (2^0: a surplus is worth removing only where that
+--     takes fewer than 64 machines per unit of it; unavoidable dump at the
+--     raw price). 1644 / 149 / 261, and one of the sixteen hand-built
+--     factories mines its copper ore and lets it out unworked. No price
+--     separates "work the material on" from "scale the factory up to hide a
+--     by-product": both cost machines per unit of surplus, and a slow recipe
+--     makes the first as dear as the second. So an avoidable surplus is
+--     removed at any scale -- of the 1448 plans "legacy" gets right, 33 come
+--     out ten or more times larger here, which the audit reports as "out of
+--     scale", for a person to look at.
+--   * The unavoidable dump at the waste price, i.e. no dump-side classes.
+--     1914 / 122 / 18: fewer defects by the rules, but material that could be
+--     worked on is let out where it is, and a surplus the recipes cannot
+--     avoid is fought with machines (2696 of them instead of 3.3, to let out
+--     1.4/s instead of 1.67/s).
+--   * The unavoidable dump at the raw price. 1876 / 93 / 85: a surplus is
+--     left that a few more machines and more raw input remove.
+local ESSENTIAL_RAW_COST = 2 ^ -10
+local ESSENTIAL_MAKEUP_K = 2 ^ 6
+local ESSENTIAL_DERIVED_K = 2 ^ 16
+local ESSENTIAL_UNAVOIDABLE_MULT = 1 / create_problem.elastic_cost
+-- A material target counts as met on paper only (create_problem.
+-- diagnose_paper_targets) when the recipes account for less than what the
+-- solve claims to deliver by more than this. Half the target-rescue budget
+-- margin, so a rescued target next to a paper-free plan never reads as paper.
+local essential_paper_rel, essential_paper_abs = 5e-4, 1e-6
+-- A settled baseline still misses a target when its relaxation exceeds this:
+-- twice the rescue's trigger, so that a target the rescue restored to within
+-- its budget margin (target_budget_abs, below) reads as met.
+local essential_missed = 2e-6
+-- "make" replaces "use" as the answer to a paper target only when its plan is
+-- cheaper by more than this share (two solves of one plan differ by solver
+-- noise, and a tie must not cost a third solve).
+local essential_variant_margin = 1e-6
 -- The two classification knobs, in the job's own work units (arithmetic
 -- operations, never wall time -- every client must stop at the same place). A
 -- table, exported as M.essential_tuning, only so the headless suite can shrink
@@ -220,35 +283,52 @@ local essential_tuning = {
     budget = essential_set.default_budget,
 }
 
----The cost overrides a finished classification stands for (see the table above).
+---The build shaping a finished classification stands for (see the table above).
 ---@param job EssentialJob A finished job with both sides classified.
 ---@return table<string, number> shortage CreateProblemOptions.shortage_cost_overrides
 ---@return table<string, number> surplus CreateProblemOptions.surplus_cost_overrides
+---@return table<string, true> derived The intermediates whose import hatch the build omits.
 local function essential_overrides(job)
     local import, dump = job.sides.import, job.sides.dump
+    local derived = essential_set.derived(job, "import")
     local shortage, surplus = {}, {}
-    for _, key in ipairs(job.structure.rows) do shortage[key] = ESSENTIAL_DERIVED_K end
-    for _, key in ipairs(import.essential) do shortage[key] = ESSENTIAL_SOURCE_MULT end
-    for _, key in ipairs(import.unknown) do shortage[key] = nil end
-    for _, key in ipairs(dump.essential) do surplus[key] = ESSENTIAL_SOURCE_MULT end
-    return shortage, surplus
+    for _, key in ipairs(job.structure.rows) do
+        shortage[key] = derived[key] and ESSENTIAL_DERIVED_K or ESSENTIAL_MAKEUP_K
+    end
+    for _, key in ipairs(dump.essential) do surplus[key] = ESSENTIAL_UNAVOIDABLE_MULT end
+    return shortage, surplus, derived
 end
 
----Check the classification held on the solution against the problem just built
----(solver_norm == "essential"). The build under this norm keeps every escape
----(the classification only re-prices them), so it has the PLAIN structure and
----doubles as the classifier's input: no scratch build is needed. When the
+-- The plain build: no gate and no cycle-entry seeding, so every produced-and-
+-- consumed material owns both escapes. It is what the classification reads the
+-- line-set structure off (essential_set.structure), and the base every build
+-- of the essential norm is shaped from.
+local function essential_plain_options()
+    return {
+        reachability_gating = false,
+        deficit_seeding = false,
+        catalyst_closure = false,
+        surplus_sink_gating = false,
+    }
+end
+
+---Check the classification held on the solution against the line set as it is
+---now (solver_norm == "essential"), on a PLAIN build of it -- the solved build
+---omits hatches, so it cannot double as the classifier's input. When the
 ---structure differs from the classified one -- a line was added, removed or
 ---re-tuned, or the constraints now reach other lines -- a new classification
----job starts and takes over the "calculating" state (M.essential_step); the
----problem just built is discarded by the rebuild that follows the job.
+---job starts and takes over the "calculating" state (M.essential_step).
 ---Comparing on EVERY rebuild, instead of trusting the fresh-edit detection,
----means a stale classification can never price a changed line set.
+---means a stale classification can never shape a changed line set.
 ---@param solution Solution
----@return boolean pending True when a classification must finish before this build may be solved.
-local function essential_gate(solution)
-    local structure = essential_set.structure(solution.problem)
+---@param plain Problem The plain build of the solution's lines and constraints.
+---@return boolean pending True when a classification must finish before a build may be solved.
+local function essential_gate(solution, plain)
+    local structure = essential_set.structure(plain)
     local es = solution.essential
+    -- A finished classification without its hatch list was written by the
+    -- first version of this norm: classify again rather than read it.
+    if es and not es.job and not es.derived then es = nil end
     if es and essential_set.same_structure(es.structure, structure) then
         if not es.job then return false end
         -- An edit that left the line set's structure alone (a target amount,
@@ -262,6 +342,77 @@ local function essential_gate(solution)
     solution.solver_state = "calculating"
     solution.solver_iteration = nil
     return true
+end
+
+---What the targets ask for, as a flat comparable list (material, limit type,
+---amount per target): the essential norm's per-solve decisions
+---(EssentialState.open / paper) were taken for exactly these targets, and a
+---rebuild that finds other ones starts over. Numbers stay numbers -- nothing
+---here depends on how a platform prints a float.
+---@param constraints Constraint[]
+---@return (string|number)[]
+local function essential_targets(constraints)
+    local list = {}
+    for _, constraint in ipairs(constraints) do
+        list[#list + 1] = tn.typed_name_to_variable_name(constraint)
+        list[#list + 1] = constraint.limit_type
+        list[#list + 1] = constraint.limit_amount_per_second
+    end
+    return list
+end
+
+---@param a (string|number)[]?
+---@param b (string|number)[]
+---@return boolean
+local function same_targets(a, b)
+    if not a or #a ~= #b then return false end
+    for i = 1, #a do
+        if a[i] ~= b[i] then return false end
+    end
+    return true
+end
+
+---Shape a build of the essential norm (solver_norm == "essential") by the
+---classification held on the solution and by where its solve cycle stands: the
+---prices of the table at the top, no hatch on a derived import unless the
+---cycle reopened them, and the escape a paper-target variant goes without
+---(M.essential_plan_step). A rebuild that does not continue the cycle -- a
+---fresh edit, or one that finds other targets than the cycle's decisions were
+---taken for -- starts it over from the closed baseline.
+---@param solution Solution
+---@param options table The plain CreateProblemOptions (plus the target rescue's own shaping), completed in place.
+---@param continues boolean The rebuild was armed by the cycle itself (the target rescue or M.essential_plan_step), not by an edit.
+local function essential_shape(solution, options, continues)
+    local es = assert(solution.essential)
+    local targets = essential_targets(solution.constraints)
+    if not (continues and same_targets(es.targets, targets)) then
+        if continues then
+            -- A target edit landed between a stage arming its re-solve and
+            -- this rebuild: the rescue state its restart flag preserved was
+            -- measured for other targets.
+            solution.target_rescue = nil
+            options.target_only_objective = nil
+            options.target_budget = nil
+        end
+        es.open, es.paper = nil, nil
+    end
+    es.targets = targets
+
+    options.class_cost = { initial_source = ESSENTIAL_RAW_COST }
+    options.shortage_cost_overrides = es.shortage
+    options.surplus_cost_overrides = es.surplus
+    local hatch, sink = {}, {}
+    if not es.open then
+        for key in pairs(es.derived) do hatch[key] = true end
+    end
+    local paper = es.paper
+    if paper and paper.mode == "make" then
+        for key in pairs(paper.keys) do hatch[key] = true end
+    elseif paper and paper.mode == "use" then
+        for key in pairs(paper.keys) do sink[key] = true end
+    end
+    options.hatch_exclude = hatch
+    options.sink_exclude = sink
 end
 
 ---Compute (once per solution, cached on solution.law5a) the strict law5a
@@ -376,6 +527,13 @@ function M.forwerd_solve(force_data, solution)
         -- the rescued budget, and target_rescue_step's "done" sentinel must
         -- survive the stage rebuild or it re-arms stage 1 mid-pipeline (the
         -- linf livelock class).
+        -- es_restart (the essential norm's own re-solves, M.essential_plan_step)
+        -- is deliberately NOT in the list: each of them is a new baseline in
+        -- another configuration and wants its own rescue. It is read here, with
+        -- tr_restart, only to tell that norm's branch below whether this
+        -- rebuild continues its solve cycle.
+        local essential_continues = (solution.tr_restart or solution.es_restart) and true or false
+        solution.es_restart = nil
         if not (solution.tr_restart or solution.op_restart or solution.reclassify_pending
                 or solution.cc_restart or solution.lf_restart or solution.lc_restart
                 or solution.ll_restart or solution.pm_restart) then
@@ -409,6 +567,9 @@ function M.forwerd_solve(force_data, solution)
         -- Whether to shape this build into the sparse-placement Phase-I
         -- feasibility LP (norm == "batch", placement phase "phase1").
         local phase1_shape = false
+        -- Whether this is a build of the essential norm: classified (or
+        -- re-checked) on a plain build first, then shaped by the classification.
+        local essential_build = false
         if norm == "cascade" then
             -- Retained (UI-hidden) staged rescue: un-gated baseline, then the
             -- cascade (M.cascade_step) owns every later build. A fresh "ready"
@@ -662,23 +823,12 @@ function M.forwerd_solve(force_data, solution)
                 solution.placement = nil
                 solution.pm_restart = nil
                 -- Essential set: the PLAIN build (no gate, no cycle-entry
-                -- seeding -- the exact classification replaces them all) with
-                -- the escapes re-priced by the classification held on the
-                -- solution. Every escape stays in the build, so essential_gate
-                -- below can read the structure off this very problem; when no
-                -- classification is known yet the build is un-priced and is
-                -- only ever classified, never solved.
-                options = {
-                    reachability_gating = false,
-                    deficit_seeding = false,
-                    catalyst_closure = false,
-                    surplus_sink_gating = false,
-                }
-                local es = solution.essential
-                if es and not es.job then
-                    options.shortage_cost_overrides = es.shortage
-                    options.surplus_cost_overrides = es.surplus
-                end
+                -- seeding -- the exact classification replaces them all),
+                -- shaped below by the classification held on the solution
+                -- (essential_shape), once essential_gate has checked that it
+                -- still describes this line set.
+                options = essential_plain_options()
+                essential_build = true
             else
                 -- "legacy": the original gated solver -- the hard reachability
                 -- gate plus deficit / catalyst cycle-entry seeding and the
@@ -726,6 +876,21 @@ function M.forwerd_solve(force_data, solution)
             end
         end
 
+        if essential_build then
+            ---@cast options table
+            -- Classify (or re-check) before anything is solved. A pending
+            -- classification takes the "calculating" state; the plain build
+            -- stands in as the problem until the rebuild that follows the job.
+            local plain = create_problem.create_problem(
+                solution.name, solution.constraints, get_normalized(), nil, essential_plain_options())
+            if essential_gate(solution, plain) then
+                solution.problem = plain
+                solution.inactive_recipe_variables = plain.inactive_recipe_variables
+                return
+            end
+            essential_shape(solution, options, essential_continues)
+        end
+
         solution.problem = create_problem.create_problem(
             solution.name,
             solution.constraints,
@@ -733,6 +898,11 @@ function M.forwerd_solve(force_data, solution)
             solution.forced_imports,
             options
         )
+        if essential_build then
+            -- The price ladder of this norm spans 2^-10 .. 2^26: see
+            -- Problem.pinned_gap.
+            solution.problem.pinned_gap = true
+        end
 
         -- A cascade stage build shapes the problem after construction: cost
         -- overrides (stage objective / fix-test prices) plus the budget-lock
@@ -791,13 +961,6 @@ function M.forwerd_solve(force_data, solution)
         -- reaching through solution.problem (which is nil after migrations).
         solution.inactive_recipe_variables = solution.problem.inactive_recipe_variables
 
-        -- Essential set: classify (or re-check) before anything is solved. A
-        -- pending classification takes the "calculating" state and this build
-        -- is dropped by the rebuild that follows it.
-        if norm == "essential" and essential_gate(solution) then
-            return
-        end
-
         -- Fold proportional doubletons out once per "ready" rebuild. The reduced
         -- problem (and its reconstruction map) ride on solution.problem so they
         -- persist across the per-tick "calculating" IPM steps; the IPM never
@@ -845,6 +1008,7 @@ function M.forwerd_solve(force_data, solution)
             and not phase1_shape
         if fold then
             local reduced, reconstruction = substitution.reduce(solution.problem)
+            reduced.pinned_gap = solution.problem.pinned_gap
             solution.problem.reduced = reduced
             solution.problem.reconstruction = reconstruction
         else
@@ -969,9 +1133,18 @@ function M.forwerd_solve(force_data, solution)
                 -- raw_variables kept as the pass-2 warm start.
             end
         end
+    elseif norm == "essential" then
+        -- Essential set: the settled baseline may still miss a target for want
+        -- of a derived import, or meet one on paper only (M.essential_plan_step).
+        -- Driven on ANY terminal state: a variant that does not converge must
+        -- fall back rather than stand.
+        local st = solution.solver_state
+        if st ~= "ready" and st ~= "calculating" then
+            M.essential_plan_step(solution, get_normalized())
+        end
     end
-    -- "l1" / "essential": the baseline (plus the target rescue above) is the
-    -- answer; no downstream loop.
+    -- "l1": the baseline (plus the target rescue above) is the answer; no
+    -- downstream loop.
 end
 
 ---Advance the essential-set classification in flight by one tick's worth of
@@ -993,9 +1166,131 @@ function M.essential_step(solution)
     es.job = nil
     es.sides = job.sides
     es.work = job.work
-    es.shortage, es.surplus = essential_overrides(job)
+    es.shortage, es.surplus, es.derived = essential_overrides(job)
     solution.solver_state = "ready"
     solution.solver_iteration = nil
+end
+
+---One finished solve of the essential norm as the paper-target variants are
+---compared by: how far it is from its targets, and what the rest of its plan
+---costs at the build's own prices (the targets' relaxation left out -- its
+---budget margin alone would outweigh a small plan). Summed in key order, so
+---the two numbers do not depend on the order a table happens to be walked in.
+---@param problem Problem
+---@param x table<string, number>
+---@return EssentialVariantResult
+local function essential_result(problem, x)
+    local primals = problem.primals
+    local keys = {}
+    for key in pairs(primals) do keys[#keys + 1] = key end
+    table.sort(keys)
+    local miss, cost = 0, 0
+    for _, key in ipairs(keys) do
+        local primal = primals[key]
+        if primal.kind == "elastic" or primal.kind == "headroom" then
+            miss = miss + math.abs(x[key] or 0)
+        else
+            cost = cost + primal.cost * (x[key] or 0)
+        end
+    end
+    return { miss = miss, cost = cost }
+end
+
+---True when variant `a` is the better plan: it meets the targets better, or as
+---well (within the rescue's budget margin) on a clearly cheaper plan.
+---@param a EssentialVariantResult
+---@param b EssentialVariantResult
+---@return boolean
+local function essential_better(a, b)
+    local margin = 2 * (target_budget_abs + target_budget_rel * math.max(a.miss, b.miss))
+    if a.miss < b.miss - margin then return true end
+    if b.miss < a.miss - margin then return false end
+    return a.cost < b.cost - essential_variant_margin * math.abs(b.cost)
+end
+
+---Advance the essential norm's solve cycle one step after a terminal solve
+---(solver_norm == "essential"). The target rescue settles first (targets are
+---tier-1); then two things can still be wrong with the settled baseline, and
+---each is answered by another baseline in a different configuration -- a whole
+---new solve with its own rescue, cold-started (the previous optimum leans on
+---the very escape the next build goes without):
+---
+---  A target is still missed. The closed build has no hatch on a derived
+---    import; if that is why, nothing else can tell. So the solve is repeated
+---    ONCE with those hatches back in at their price (EssentialState.open).
+---    This is also the second chance of a target the rescue's stage 1 could
+---    not reach for the size of the plan it needs.
+---
+---  A target is met on paper only (create_problem.diagnose_paper_targets): its
+---    material is brought in and let out again, and nothing makes or uses it.
+---    A target the user sets is one they want the factory to make or to use,
+---    so the two honest readings are solved -- "make" (no import of the
+---    target material: the recipes make the amount) and "use" (no dump of it:
+---    whatever is brought in is used up) -- and the better one stands: closer
+---    to the targets first, then the cheaper plan. "import AND dump" is the
+---    only thing the two leave out, so the better of them is the best plan
+---    without it. "use" is solved last because it usually wins and then
+---    stands as solved; when "make" wins it is solved once more ("settle").
+---    A variant that does not converge loses; when neither does, the plain
+---    plan is restored.
+---
+---Mutates solution.essential and, when another solve is needed, re-arms
+---solver_state = "ready" with es_restart set, so the rebuild keeps the cycle
+---(and, as es_restart is not on the rescue's preserve list, drops the settled
+---rescue for a fresh one).
+---@param solution Solution
+---@param lines NormalizedProductionLine[]
+---@return boolean restarted
+function M.essential_plan_step(solution, lines)
+    local es, problem = solution.essential, solution.problem
+    if not es or es.job or not problem then return false end
+    local paper = es.paper
+    if paper and paper.phase == "done" then return false end
+    local x = solution.solver_state == "finished" and solution.raw_variables and solution.raw_variables.x or nil
+
+    local function restart()
+        solution.es_restart = true
+        solution.solver_state = "ready"
+        solution.solver_iteration = nil
+        solution.raw_variables = nil
+    end
+
+    if not paper then
+        -- The baseline (target-rescued) just terminated. One that did not
+        -- converge is nothing to build on: it stands as it is.
+        if not x then return false end
+        if not es.open and next(es.derived) ~= nil
+            and observe_price.target_relax(problem.primals, x) > essential_missed then
+            es.open = true
+            restart()
+            return true
+        end
+        local keys = create_problem.diagnose_paper_targets(
+            x, problem.primals, solution.constraints, lines, essential_paper_rel, essential_paper_abs)
+        if next(keys) == nil then return false end
+        es.paper = { phase = "make", mode = "make", keys = keys }
+        restart()
+        return true
+    elseif paper.phase == "make" then
+        paper.make = x and essential_result(problem, x) or nil
+        paper.phase, paper.mode = "use", "use"
+        restart()
+        return true
+    elseif paper.phase == "use" then
+        paper.use = x and essential_result(problem, x) or nil
+        local make, use = paper.make, paper.use
+        if use and not (make and essential_better(make, use)) then
+            paper.phase = "done"
+            return false
+        end
+        -- "make" won, or neither variant converged (mode nil: the plain plan).
+        paper.phase, paper.mode = "settle", make and "make" or nil
+        restart()
+        return true
+    end
+    -- "settle" just terminated: whatever state it reached stands.
+    paper.phase = "done"
+    return false
 end
 
 ---Advance the L2 two-stage violation lock one step after a terminal solve
