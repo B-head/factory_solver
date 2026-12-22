@@ -1416,6 +1416,100 @@ function M.diagnose_avoidable_cheats(x, primals, production_lines, epsilon)
     return avoidable
 end
 
+---Diagnose the PAPER targets in a converged solve: material targets the plan
+---covers by bringing the target material in and letting it out again, with no
+---recipe making or using it.
+---
+---The |limit| row of a material target counts what the recipes make PLUS every
+---import of that material (see the limit terms in M.create_problem), so that a
+---target on a raw input reads as an input budget and a loop's own makeup counts
+---towards what the loop puts out. The same row is therefore also satisfied by
+---an import that goes straight back out through the material's |surplus_sink|
+----- cheaper than a real plan wherever the material sits at a loop-makeup
+---position whose loop costs more to run than the import. Such a plan runs
+---nothing for the target: the books say "met" and the factory makes nothing.
+---
+---What the recipes account for is  made + max(0, imported - dumped): the amount
+---they make, or -- when more is used than made -- the amount they use (the part
+---of an import that is not dumped is used: the material's balance row says so,
+---temperature bridges included). A target is a paper target when that is less
+---than what the solve claims to deliver (the asked amount less the target's own
+---relaxation) by more than the tolerance.
+---
+---`x` is the packed primal map from a finished solve and `primals` the matching
+---Problem.primals; the import / dump / relaxation variables are found by their
+---class and material, never by name.
+---@param x table<string, number>
+---@param primals table<string, Primal>
+---@param constraints Constraint[]
+---@param production_lines NormalizedProductionLine[] The user lines (a temperature bridge only relabels a fluid, it makes nothing).
+---@param rel number Tolerance relative to the delivered amount.
+---@param abs number Absolute tolerance, per second.
+---@return table<string, true> materials Material variable keys the paper targets cover (every temperature variant of a bare-fluid target); empty when there is none.
+function M.diagnose_paper_targets(x, primals, constraints, production_lines, rel, abs)
+    -- Solver units per material key: what is brought in, what is let out, and
+    -- how far each target was relaxed.
+    local imported, dumped, relaxed = {}, {}, {} ---@type table<string, number>, table<string, number>, table<string, number>
+    for key, primal in pairs(primals) do
+        local material = primal.material
+        local value = material and math.abs(x[key] or 0) or 0
+        if value > 0 then
+            ---@cast material string
+            local kind = primal.kind
+            if kind == "shortage_source" or kind == "initial_source" then
+                imported[material] = (imported[material] or 0) + value
+            elseif kind == "surplus_sink" then
+                dumped[material] = (dumped[material] or 0) + value
+            elseif kind == "elastic" or kind == "headroom" then
+                relaxed[material] = (relaxed[material] or 0) + value
+            end
+        end
+    end
+
+    local paper = {} ---@type table<string, true>
+    for _, constraint in ipairs(constraints) do
+        local kind = constraint.type
+        if kind == "item" or kind == "fluid" or kind == "virtual_material" then
+            local target = tn.typed_name_to_variable_name(constraint)
+            -- A bare fluid target covers every temperature variant (the bare
+            -- |limit| row of M.create_problem).
+            local bare = kind == "fluid" and constraint.minimum_temperature == nil
+            local function covers(value)
+                if bare then return value.type == "fluid" and value.name == constraint.name end
+                return tn.typed_name_to_variable_name(value) == target
+            end
+
+            local made = 0
+            local keys = {} ---@type table<string, number>
+            for _, line in ipairs(production_lines) do
+                local rate = math.max(0, x[tn.typed_name_to_variable_name(line.recipe_typed_name)] or 0)
+                for _, value in each_product(line) do
+                    if covers(value) then
+                        keys[tn.typed_name_to_variable_name(value)] = amount_weight_of(value)
+                        made = made + rate * value.amount_per_second
+                    end
+                end
+                for _, value in each_ingredient(line) do
+                    if covers(value) then
+                        keys[tn.typed_name_to_variable_name(value)] = amount_weight_of(value)
+                    end
+                end
+            end
+            local net_import = 0
+            for key, weight in pairs(keys) do
+                net_import = net_import + weight * ((imported[key] or 0) - (dumped[key] or 0))
+            end
+
+            local delivered = constraint.limit_amount_per_second - amount_weight_of(constraint) * (relaxed[target] or 0)
+            local accounted = made + math.max(0, net_import)
+            if accounted < delivered - (rel * math.abs(delivered) + abs) then
+                for key in pairs(keys) do paper[key] = true end
+            end
+        end
+    end
+    return paper
+end
+
 ---Shape the L2 ("balanced") norm onto a freshly-built ungated baseline problem
 ---(solver_norm == "l2"; see manage/pre_solve.lua). This is exactly the research
 ---QP cost structure (tests/research/probe_amount_dump.lua build_qp): the two
