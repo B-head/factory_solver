@@ -7,6 +7,13 @@
 -- something only a reader notices, and both are worth a look.
 --
 -- Every threshold below is quoted in RUBRIC.md; change them together.
+--
+-- The reviewer has the printed sheet, so every comparison here is made on the
+-- number as the sheet shows it (tests/audit/shown.lua): a book cut by 19.98%
+-- prints as "-20.0%" and is a cut of 20% to both readers.
+
+local A = require "tests/audit/audit_lib"
+local S = require "tests/audit/shown"
 
 local M = {}
 
@@ -39,6 +46,11 @@ M.EXTREME_SCALE = 300
 -- saves makeup by letting out more than this many units of avoidable surplus per
 -- unit saved is a question of balance, not the proof of a defect.
 M.SURPLUS_BALANCE = 10
+-- Work that turns one surplus into another (the trim plan shows it) is beyond
+-- question while it takes more off the avoidable surplus than the raw input it
+-- draws: up to this many units of raw input per unit of avoidable surplus it
+-- removes.
+M.RAW_BALANCE = 1
 
 local RANK = { OK = 0, REVIEW = 1, NG = 2 }
 -- The priced reference plans of a facts record, in the order they are consulted.
@@ -51,10 +63,9 @@ local function usable(record)
     return record ~= nil and record.state == "finished" and record.targets_ok
 end
 
--- Every comparison at a threshold is inclusive and carries this much slack: a
--- plan that sits exactly on one (a reference plan importing exactly half as
--- much) must read the same way whatever the last digits of the solve are, and
--- the way the rounded numbers on the sheet read.
+-- Every comparison at a threshold is inclusive and carries this much slack, far
+-- below what the sheet prints: half of a printed total, or a hundred times a
+-- share, must not miss the number it equals by the last bit of a double.
 local EDGE = 1e-6
 
 ---@param a number
@@ -72,13 +83,43 @@ local function at_least(a, b)
 end
 
 ---Is one machine count out of scale next to another: at least `factor` times as
----many machines, and at least `factor` machines more?
+---many machines, and at least `factor` machines more? Read as the sheet shows
+---the pair ("xK the machines and D more"; only "D more" where the smaller plan
+---runs nothing, and then D alone decides).
 ---@param big number
 ---@param small number
 ---@param factor number M.OUT_OF_SCALE or M.EXTREME_SCALE.
 ---@return boolean
 local function larger(big, small, factor)
-    return at_least(big, factor * small) and at_least(big, small + factor)
+    if not (big > small) then return false end
+    if not at_least(S.shown(big - small), factor) then return false end
+    if small <= 0 then return true end
+    local times = S.factor(big, small)
+    return times ~= nil and at_least(times, factor)
+end
+
+---Does the sheet show an amount as gone, or cut by at least `share` ("gone", or
+---a percentage at or beyond it)?
+---@param from number
+---@param to number
+---@param share number
+---@return boolean
+local function cut_by(from, to, share)
+    local percent = S.percent(from, to)
+    return percent ~= nil and at_most(percent, -100 * share)
+end
+
+---Is a reference plan's total at most `share` of the audited plan's, as the
+---sheet shows it ("xK the audited total"; no factor is printed for a total of
+---zero)?
+---@param part number The reference plan's total.
+---@param whole number The audited plan's, above zero.
+---@param share number
+---@return boolean
+local function within(part, whole, share)
+    if part <= 0 then return true end
+    local times = S.factor(part, whole)
+    return times ~= nil and at_most(times, share)
 end
 
 ---Imports of materials no plan is ever forced to import (the facts record
@@ -153,11 +194,18 @@ function M.triage(facts)
     -- (the pinned ore of the approved baseline, which a regression let out
     -- instead) are the factory that was asked for, and worth far more machines
     -- than lowering loop makeup or a by-product's surplus.
+    --
+    -- A surplus at an unavoidable-surplus position is not a book in this sense
+    -- (the problem definition puts no penalty on it: something has to leave
+    -- there, and how much is a matter of the route). Letting less of it out
+    -- takes more machines wherever a shipped solver has not done it already, so
+    -- such a line proves nothing -- unless the material is a target material.
     local improved = false
     if tighten then
         local material, makes = tighten.targets_better, tighten.targets_better
         for _, entry in ipairs(tighten.lowered) do
-            if at_most(entry.to, (1 - M.MATERIAL_CUT) * entry.from) then
+            local free = entry.status == "export" and entry.class == "unavoidable" and not entry.target
+            if not free and cut_by(entry.from, entry.to, M.MATERIAL_CUT) then
                 material = true
                 if entry.status == "import" and entry.class ~= "makeup" then makes = true end
                 if entry.status == "export" and entry.target then makes = true end
@@ -177,7 +225,7 @@ function M.triage(facts)
                 improved = true
                 add("NG", "improvable_with_raw", "a book can be improved by drawing more raw input and nothing else (%d lowered)", #tighten.lowered)
             end
-        elseif tighten.verdict == "machines" and at_most(tighten.machines, (1 - M.WASTE_CUT) * facts.machines) then
+        elseif tighten.verdict == "machines" and cut_by(facts.machines, tighten.machines, M.WASTE_CUT) then
             add("NG", "wasted_machines", "the same books run on %.4g machines instead of %.4g", tighten.machines, facts.machines)
         end
     end
@@ -218,12 +266,13 @@ function M.triage(facts)
         local leaner, dear, huge
         for _, name in ipairs(REFERENCES) do
             local record = facts[name]
-            if clean(record) and at_most(record.import_units, (1 - M.EXCESS_CUT) * facts.import_units) then
+            if clean(record) and within(record.import_units, facts.import_units, 1 - M.EXCESS_CUT) then
                 local saved = facts.import_units - record.import_units
-                local added = record.surplus_units - facts.surplus_units
+                local added = A.total_difference(record.surplus_units, facts.surplus_units)
                 if larger(record.machines, facts.machines, M.OUT_OF_SCALE) then
                     huge = huge or name
-                elseif not at_most(added, M.SURPLUS_BALANCE * saved) then
+                -- The sheet prints the ratio where the reference adds surplus.
+                elseif added > 0 and S.signed(added) ~= "0" and not at_most(S.shown(added / saved), M.SURPLUS_BALANCE) then
                     dear = dear or name
                 else
                     leaner = leaner or name
@@ -248,9 +297,13 @@ function M.triage(facts)
     if not improved and not excess and facts.targets_ok and #outsourced == 0 and facts.surplus_units > 0 then
         for _, name in ipairs(REFERENCES) do
             local record = facts[name]
-            if clean(record) and not record.same
-                and at_most(record.surplus_units, (1 - M.EXCESS_CUT) * facts.surplus_units)
-                and at_most(record.import_units, facts.import_units)
+            -- "No more imports" as the sheet prints the difference: zero within
+            -- the noise of two solves, and never a real amount (a reference that
+            -- buys makeup to use the surplus up is the trade the rubric forbids).
+            local more = clean(record) and A.total_difference(record.import_units, facts.import_units)
+            if more and not record.same
+                and within(record.surplus_units, facts.surplus_units, 1 - M.EXCESS_CUT)
+                and (more <= 0 or S.signed(more) == "0")
                 and not larger(record.machines, facts.machines, M.EXTREME_SCALE) then
                 add("REVIEW", "surplus_trade",
                     "the %s plan meets the targets with %.4g units/s of avoidable surplus instead of %.4g and no more imports (%.4g, audited %.4g units/s), on %.4g machines instead of %.4g",
@@ -260,10 +313,50 @@ function M.triage(facts)
         end
     end
 
+    -- Work the targets do not need. The trim plan is the audited plan with
+    -- machines switched off; when it draws less raw input and does without a
+    -- surplus of the audited plan, those machines drew raw input to turn
+    -- something that leaves the factory anyway into something else that leaves
+    -- it: one surplus replaced by another, which the maintainer's ruling on
+    -- such replacements leaves open (a question, never a defect -- which
+    -- leftover a player would rather have is not on the sheet, even where the
+    -- written problem definition prefers the smaller plan). Two things settle
+    -- it in favour of the work, and then there is nothing to ask: it takes
+    -- more off the avoidable surplus than the raw input it draws; or it lowers
+    -- the avoidable surplus and what it makes is a product (a pure output the
+    -- trim plan gives up) rather than another leftover. Work that draws no raw
+    -- input (recycling a surplus away, as the approved scrap factories do) is
+    -- never read here.
+    local trim = facts.trim
+    if trim and trim.verdict == "fewer" and facts.targets_ok and not improved
+        and cut_by(facts.machines, trim.machines, M.WASTE_CUT) and trim.raw_units > 0 then
+        local cut = false
+        for _, entry in ipairs(trim.removed) do
+            if cut_by(entry.from, entry.to, M.MATERIAL_CUT) then cut = true end
+        end
+        -- The two ratios of the sheet's avoidable-surplus line.
+        local lowers = trim.surplus_added > 0
+        local cheap = lowers and at_most(S.shown(trim.raw_units / trim.surplus_added), M.RAW_BALANCE)
+        local product = lowers and trim.removed_units > 0
+            and at_least(S.shown(trim.output_units / trim.removed_units), M.MATERIAL_CUT)
+        if cut and not cheap and not product then
+            if lowers then
+                add("REVIEW", "rework_trade",
+                    "the audited plan takes %.4g units/s off the avoidable surplus by drawing %.4g units/s of raw input, on %.4g machines instead of %.4g, and what it makes of it leaves as another surplus",
+                    trim.surplus_added, trim.raw_units, facts.machines, trim.machines)
+            else
+                add("REVIEW", "rework_trade",
+                    "the trim plan meets the targets on %.4g machines instead of %.4g and %.4g units/s less raw input, with no more avoidable surplus (%.4g, audited %.4g units/s); the audited plan only turns one surplus into another",
+                    trim.machines, facts.machines, trim.raw_units, trim.surplus_units, facts.surplus_units)
+            end
+        end
+    end
+
     -- Scale of the audited plan itself against the reference plans. A plan that
     -- imports a makeable material is no yardstick for one that runs its loop (a
     -- quality loop legitimately takes a hundred times the machines of importing
     -- its product), so that comparison only counts when it is extreme.
+    local scaled = false
     for _, name in ipairs(REFERENCES) do
         local record = facts[name]
         if usable(record) and not record.same then
@@ -271,13 +364,27 @@ function M.triage(facts)
             if is_clean and larger(facts.machines, record.machines, M.OUT_OF_SCALE) then
                 add("REVIEW", "out_of_scale", "the %s plan meets the targets on %.4g machines instead of %.4g, importing only at loop-makeup positions",
                     name, record.machines, facts.machines)
+                scaled = true
                 break
             elseif not is_clean and larger(facts.machines, record.machines, M.EXTREME_SCALE) then
                 add("REVIEW", "scale_vs_import", "the %s plan meets the targets on %.4g machines instead of %.4g by importing a makeable material",
                     name, record.machines, facts.machines)
+                scaled = true
                 break
             end
         end
+    end
+    -- The trim plan is the smallest factory that meets the targets with the
+    -- audited plan's recipes: it lets out, unworked, what the other machines
+    -- use up or work on. Using a by-product up is what placed recipes are for
+    -- (the approved baselines run up to 36 times the machines of their trim
+    -- plans), so, as with a plan that gets small by importing, only the far
+    -- larger factor makes a question of it.
+    if not scaled and trim and trim.verdict == "fewer" and facts.targets_ok
+        and larger(facts.machines, trim.machines, M.EXTREME_SCALE) then
+        add("REVIEW", "scale_vs_surplus",
+            "the trim plan meets the targets on %.4g machines instead of %.4g by letting out what the other machines work up (avoidable surplus %.4g instead of %.4g units/s)",
+            trim.machines, facts.machines, trim.surplus_units, facts.surplus_units)
     end
 
     local verdict = "OK"

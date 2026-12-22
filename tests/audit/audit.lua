@@ -31,12 +31,12 @@ function M.file_stem(id) return (id:gsub("[/\\]", "__"):gsub("[^%w%._%-]", "_"))
 ---The reference plans that do not depend on the audited plan.
 ---@param prob AuditProblem
 ---@param structure AuditStructure
----@param names string[] "strict" / "sparing" / "lax" ("tighten" is skipped: it is per audited plan).
+---@param names string[] "strict" / "sparing" / "lax" ("tighten" and "trim" are skipped: they are per audited plan).
 ---@return table<string, AuditReference>
 function M.references(prob, structure, names)
     local references = {}
     for _, name in ipairs(names) do
-        if name ~= "tighten" then
+        if name ~= "tighten" and name ~= "trim" then
             local plan = A.plan(prob, structure, name)
             references[name] = { plan = plan, ledger = A.ledger(prob, plan.x) }
         end
@@ -46,24 +46,29 @@ end
 
 ---The books of one plan and the references shown next to it.
 ---@param prob AuditProblem
+---@param structure AuditStructure
 ---@param plan AuditPlan
 ---@param references table<string, AuditReference>
----@param want_tighten boolean
+---@param own table<string, boolean> The plans built from the audited plan's own books to add: "tighten", "trim".
 ---@return AuditLedger ledger
 ---@return table<string, AuditReference> shown
-function M.books(prob, plan, references, want_tighten)
+function M.books(prob, structure, plan, references, own)
     local reference = references[plan.name]
     local ledger = (reference and reference.plan == plan) and reference.ledger or A.ledger(prob, plan.x)
     local shown = {}
     for key, value in pairs(references) do shown[key] = value end
-    if want_tighten then
-        -- The tighten plan is built from the audited plan's own books.
+    if own.tighten then
         local tightened = A.plan_tighten(prob, ledger)
         local tightened_ledger = A.ledger(prob, tightened.x)
         shown.tighten = {
             plan = tightened, ledger = tightened_ledger,
             improvement = A.improvement(ledger, tightened_ledger, tightened),
         }
+    end
+    if own.trim then
+        local trim = A.plan_trim(prob, ledger)
+        local trim_ledger = A.ledger(prob, trim.x)
+        shown.trim = { plan = trim, ledger = trim_ledger, trimmed = A.trimmed(ledger, trim_ledger, trim, structure) }
     end
     return ledger, shown
 end
