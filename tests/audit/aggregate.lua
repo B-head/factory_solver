@@ -12,6 +12,8 @@
 --               "summary_ja": "..." }. Repeat the flag to compare runs.
 --   --expected  known answers (calibration): tab-separated
 --               sheet, verdict, finding types (comma-separated, may be empty), origin, note.
+--               The types are compared as a set where the verdict agrees; an
+--               answer that is not OK and names no type asks for none.
 --   --sample    the <prefix>.tsv of make_sample.lua, when the reviewer read a drawn
 --               sample: adds, per layer, what the sheets read say about the rest.
 --   --report    write the report there as well as to stdout.
@@ -227,6 +229,16 @@ local function triage_types(stem)
     for _, finding in ipairs(sheets[stem].triage.findings) do types[#types + 1] = finding.type end
     return types
 end
+---A list of finding types as one comparable string, whatever their order.
+---@param types string[]
+---@return string
+local function type_key(types)
+    local copy = {}
+    for index, value in ipairs(types) do copy[index] = value end
+    table.sort(copy)
+    return table.concat(copy, ",")
+end
+
 local function describe(verdict, types)
     if not verdict then return "-" end
     return verdict .. (#types > 0 and (" [" .. table.concat(types, ", ") .. "]") or "")
@@ -302,12 +314,6 @@ if sample then
             end
         end
     end
-    local function sorted(list)
-        local copy = {}
-        for index, value in ipairs(list) do copy[index] = value end
-        table.sort(copy)
-        return table.concat(copy, ",")
-    end
     for _, run in ipairs(runs) do
         add("")
         add("SAMPLE (%s) read by %s: what the sheets read say about the layer they were drawn from", sample_path, run.label)
@@ -329,7 +335,7 @@ if sample then
                             read = read + 1
                             if reading.verdict ~= triage_verdict(stem) then
                                 differs = differs + 1
-                            elseif sorted(reading.types) ~= sorted(triage_types(stem)) then
+                            elseif type_key(reading.types) ~= type_key(triage_types(stem)) then
                                 row.findings = row.findings + 1
                             end
                         end
@@ -423,6 +429,28 @@ if expected then
             end
         end
         if listed == 0 then add("    no miss") end
+        -- The expected verdict for another reason is half a miss: the finding
+        -- types too, where the verdict agrees. A known answer that is not OK
+        -- and names no type asks for none (its finding type changes from run
+        -- to run, say).
+        local agreed, other, unasked = 0, {}, 0
+        for _, stem in ipairs(order) do
+            local want, got = expected[stem], reader.get(stem)
+            if want and got and want.verdict == got then
+                if want.verdict ~= "OK" and #want.types == 0 then
+                    unasked = unasked + 1
+                else
+                    agreed = agreed + 1
+                    if type_key(want.types) ~= type_key(reader.types(stem)) then other[#other + 1] = stem end
+                end
+            end
+        end
+        add("    finding types: %d of the %d with the expected verdict name the expected types%s", agreed - #other, agreed,
+            unasked > 0 and string.format(" (%d more ask for no type)", unasked) or "")
+        for _, stem in ipairs(other) do
+            add("    TYPES %s: expected %s, %s says %s", stem, describe(expected[stem].verdict, expected[stem].types),
+                reader.label, describe(reader.get(stem), reader.types(stem)))
+        end
     end
 end
 
