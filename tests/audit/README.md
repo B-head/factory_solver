@@ -340,6 +340,16 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   sits at a loop-makeup position they can "meet" the target by importing it and
   running nothing, like the audited plan. The verdict does not depend on them
   there (rule R2 needs no reference), but the sheet then shows no better plan.
+- **No reference plan tolerates a surplus to save machines.** STRICT and SPARING
+  both price an avoidable surplus far above a machine, so where the audited plan
+  runs hundreds of times the machines to get rid of a small surplus, the sheet
+  shows no smaller plan and the verdict is `OK`. Checked across the two norms of
+  the record: of the 2054 problems, two have an `OK` plan next to which the other
+  norm's plan (targets met, imports at loop-makeup positions only) is at least
+  ten times and ten machines smaller - pyanodon `seed_109 cycle_recipe vin_sin
+  trecipe_con h24` (`essential` 2077 machines, `legacy` 8.5 with 1.3 units/s of
+  avoidable surplus, itself `REVIEW surplus_trade`) and `seed_96` of the same
+  group (11.9 against 1.1).
 - **The reference plans are LP solves by the same interior-point code** as the
   shipped norms. `TIGHTEN` is a dominance proof only as far as that solve is
   trusted; a `books` improvement it reports is checked against the recomputed
