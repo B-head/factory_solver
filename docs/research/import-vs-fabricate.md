@@ -82,8 +82,10 @@ times. Applying each material's own threshold at once improved only 198 of 831
 problems (24%). In 626 (75%) the import moved to a different material, and 7 lost
 target.
 
-**Raising a whole loop** works better than raising one member, but both leave many
-loops unchanged.
+**Raising every member of a loop together** is no better than raising one. At four
+times the price, over 468 loops with imports, total external flow improved in 52
+loops and worsened in 136; raising a single member gave 45 and 131. An earlier note
+reported an advantage for whole loops, but it counted any change as a success.
 
 **Making dumps cheaper is not a remedy.** At half price the import count falls and
 nothing collapses, but in the affected problems the total amount dumped grew by a
@@ -163,8 +165,9 @@ counted as failures were materials the chosen recipes cannot make at all. Counti
 every use of `shortage_source` as a failure is therefore wrong. Classify by
 producibility first.
 
-Where fabrication was possible, price alone could induce it in 73 of 75 sampled
-cases. So imports are not caused by a missing mechanism. The unknown is the price.
+In 75 cases a loop could have made a surplus of the material but was left idle and
+the material was imported. Raising the price of that one import ended the import in
+all 75 and started production in 73. So imports are not caused by a missing mechanism. The unknown is the price.
 
 ## When a strict order is too strict
 
@@ -187,8 +190,10 @@ point.
 ## Improvement audit
 
 An audit (2026-06-11, `probe_dominance.lua`) asked whether another solution
-improves on the shipped one in every respect. **Measured** (re-aggregated): of 943
-problems with a candidate, 597 were proven to be improvable. Two cautions apply:
+improves on the shipped one without making anything else worse. 735 problems had
+no violation to improve. **Measured** (re-aggregated) on the other 943: 310 had a
+real improvement, 597 were proven to have none, and 36 were undecided. Two cautions
+apply:
 
 - It was graded under version 1 of the definition.
 - Of 1,219 apparent reductions of a dump, 1,157 only moved the dump to another
