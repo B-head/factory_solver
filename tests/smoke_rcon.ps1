@@ -45,7 +45,7 @@ param(
     [int] $RconStartupSeconds = 90,
     [string[]] $Fixtures = @("iron_plate", "missing_prototype", "boiler_steam", "reactor_burnt_fuel",
         "spent_fluid", "catalyst_reclassify", "cascade_vp", "cascade_vc", "target_rescue",
-        "l2_compress",
+        "l2_compress", "essential_norm",
         "migration_legacy_shape", "codec_solution_roundtrip", "codec_frozen_import",
         "codec_fp_roundtrip", "codec_helmod_roundtrip", "codec_helmod_import_order",
         "codec_yafc_roundtrip", "yafc_real_sample", "codec_yafc_virtual", "codec_yafc_spoilage",
@@ -463,6 +463,18 @@ try {
             if ($l2Compress -notlike "OK*") { $verdict = "FAIL" }
         }
 
+        # The essential_norm fixture additionally proves the essential-set norm
+        # classified the line set and priced the plan by it (classification
+        # settled on the solution, both cycle materials derived, no import of
+        # either, the loop running) -- "legacy" also reaches "finished" on the
+        # same lines, importing a cycle material instead.
+        $essential = $null
+        if ($verdict -eq "PASS" -and $fixture -eq "essential_norm") {
+            $essential = Invoke-RconCommand -Stream $stream `
+                -Command "/silent-command rcon.print(remote.call('$iface','check_essential_norm'))"
+            if ($essential -notlike "OK*") { $verdict = "FAIL" }
+        }
+
         # Informational: surface which cascade tiers fired for the cascade fixtures
         # (does not affect the verdict). Lets a run show e.g. whether the polish
         # tier fired atop an upper-tier rescue without re-deriving it.
@@ -479,6 +491,7 @@ try {
         if ($cascadeVc) { $detail += "; cascade_vc=$cascadeVc" }
         if ($rescue) { $detail += "; rescue=$rescue" }
         if ($l2Compress) { $detail += "; l2_compress=$l2Compress" }
+        if ($essential) { $detail += "; essential=$essential" }
         if ($cascadeSummary) { $detail += "; [$cascadeSummary]" }
         Write-Host "SMOKE $verdict`: [$fixture] $detail"
         if ($verdict -ne "PASS") { $allPass = $false }

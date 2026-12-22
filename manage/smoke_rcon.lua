@@ -1313,6 +1313,54 @@ fixtures.target_rescue = {
     end,
 }
 
+---Essential-set norm end-to-end through the incremental solver
+---(manage/pre_solve.lua essential_gate / M.essential_step +
+---solver/essential_set.lua). The line set is catalyst_reclassify's -- the
+---copper-plate <-> iron-gear-wheel loop whose entry burns 2000 iron-plate
+---(a: copper + 2000 iron -> gear, b: gear -> 2 copper) plus the conversion c
+---to the terminal copper-cable -- because it separates this norm from every
+---flat-priced one. The loop gains a copper-plate per turn, so no potential
+---prices either cycle material: the classification finds both DERIVED, and the
+---norm prices an import of either above the target itself. The plan therefore
+---runs the loop on imported iron (a legitimate raw), where "legacy" imports
+---iron-gear-wheel and leaves recipe a idle (the 2000-iron chain costs more than
+---the flat shortage tier). Same shape as the headless
+---tests/cases/lp_essential_state_machine.lua "a derived import loses to
+---fabrication" case, on real prototypes and the real on_tick pump: build ->
+---classification job -> priced rebuild -> solve. Asserted by
+---check_essential_norm after the pump settles. Base game only (data_test.lua).
+fixtures.essential_norm = {
+    requires = {},
+    ---@param solution Solution
+    build = function(solution)
+        solution.solver_norm = "essential"
+        assert(prototypes.recipe["fs-test-catalyst-a"] and prototypes.recipe["fs-test-catalyst-b"]
+            and prototypes.recipe["fs-test-catalyst-c"],
+            "fs-test-catalyst-a/-b/-c recipes missing -- data_test.lua not loaded?")
+
+        for _, recipe in ipairs({ "fs-test-catalyst-a", "fs-test-catalyst-b", "fs-test-catalyst-c" }) do
+            ---@type ProductionLine
+            local line = {
+                recipe_typed_name = tn.create_typed_name("recipe", recipe),
+                machine_typed_name = tn.create_typed_name("machine", "fs-test-catalyst-machine"),
+                module_typed_names = {},
+                affected_by_beacons = {},
+            }
+            table.insert(solution.production_lines, line)
+        end
+
+        ---@type Constraint
+        local constraint = {
+            type = "item",
+            name = "copper-cable",
+            quality = "normal",
+            limit_type = "equal",
+            limit_amount_per_second = 1,
+        }
+        table.insert(solution.constraints, constraint)
+    end,
+}
+
 ---RCON entry point: clear any prior solution, build the named fixture, and hand
 ---it to the pump. Returns a status string the launcher reads via rcon.print --
 ---"OK: <solution name>", "SKIP: <detail>" (a required mod isn't loaded), or
@@ -1744,6 +1792,82 @@ function M.check_l2_compress()
     end
 
     return "OK: folded=" .. folded
+end
+
+---RCON entry point: assert the essential-set norm classified the line set and
+---that the plan follows the classification. The launcher calls this after the
+---essential_norm fixture converges -- a bare "finished" can't tell this norm
+---from any other: "legacy" finishes the same fixture too, importing a cycle
+---material. Asserts (a) "finished"; (b) the classification ran and settled (the
+---state is on the solution, no job is left in flight, the result is attached);
+---(c) both cycle materials came out DERIVED on the import side (their import
+---multiplier is above the flat tier's 1); (d) no import of an intermediate and
+---no relaxed target (|shortage_source| / |elastic| all ~0 -- the iron the loop
+---burns leaves as |initial_source| makeup, which is legitimate and not counted);
+---and (e) all three placed recipes run, the costly entry recipe a included.
+---Returns "OK: ..." or "ERROR: <detail>".
+---@return string
+function M.check_essential_norm()
+    local force_data = storage.forces[FORCE_INDEX]
+    local solutions = force_data and force_data.solutions
+    local _, solution = next(solutions or {})
+    if not solution then
+        return "ERROR: no solution"
+    end
+    if solution.solver_state ~= "finished" then
+        return "ERROR: solver_state is " .. tostring(solution.solver_state) .. ", not finished"
+    end
+
+    local es = solution.essential
+    if not es then
+        return "ERROR: no classification on the solution -- the essential pipeline never started"
+    end
+    if es.job then
+        return "ERROR: a classification job is still in flight on a finished solve"
+    end
+    local sides, shortage = es.sides, es.shortage
+    if not (sides and sides.import and sides.dump and shortage and es.surplus) then
+        return "ERROR: the finished classification carries no result"
+    end
+
+    -- Neither cycle material is a legitimate import position.
+    for _, item in ipairs({ "copper-plate", "iron-gear-wheel" }) do
+        local key = tn.typed_name_to_variable_name(tn.create_typed_name("item", item))
+        local multiplier = shortage[key]
+        if not (multiplier and multiplier > 1) then
+            return "ERROR: " .. key .. " is not priced as a derived import (multiplier " ..
+                tostring(multiplier) .. ")"
+        end
+    end
+
+    -- The plan: nothing in the cycle is imported and the target is met.
+    local x = solution.raw_variables and solution.raw_variables.x or {}
+    local primals = solution.problem and solution.problem.primals or {}
+    local cheat = 0
+    for k, v in pairs(x) do
+        local p = primals[k]
+        if math.abs(v) > 1e-6 and p and (p.kind == "shortage_source" or p.kind == "elastic") then
+            cheat = cheat + math.abs(v)
+        end
+    end
+    if cheat > 1e-3 then
+        return "ERROR: residual cheat " .. string.format("%.4f", cheat) ..
+            " -- a derived cycle material was imported, or the target was relaxed"
+    end
+
+    -- ... because the loop is fabricating it: every placed recipe runs.
+    local rates = {}
+    for _, recipe in ipairs({ "fs-test-catalyst-a", "fs-test-catalyst-b", "fs-test-catalyst-c" }) do
+        local rate = x[tn.typed_name_to_variable_name(tn.create_typed_name("recipe", recipe))] or 0
+        if rate <= 1e-3 then
+            return "ERROR: " .. recipe .. " idle (" .. string.format("%.4f", rate) ..
+                ") -- the loop was not run"
+        end
+        rates[#rates + 1] = string.format("%.3f", rate)
+    end
+
+    return "OK: rows=" .. #es.structure.rows .. " work=" .. tostring(es.work) ..
+        " machines=" .. table.concat(rates, "/")
 end
 
 ---RCON entry point: assert the force/prototype-global cache invariants that the
@@ -3830,6 +3954,7 @@ function M.register()
         check_qp_warmstart = M.check_qp_warmstart,
         check_target_rescue = M.check_target_rescue,
         check_l2_compress = M.check_l2_compress,
+        check_essential_norm = M.check_essential_norm,
         check_force_caches = M.check_force_caches,
         check_relation_split = M.check_relation_split,
         check_fuel_reconciliation = M.check_fuel_reconciliation,
