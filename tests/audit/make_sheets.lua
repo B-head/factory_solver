@@ -18,6 +18,11 @@
 --              basenames collide between corpora); default: the directory name.
 --   --shard    process only every n-th problem, offset i (1-based), so several
 --              processes can share one --dir.
+--   --save-plans  also write every audited plan as numbers into this directory:
+--              <id>__<plan>.lua, the file "--plan file:<path>" reads back. A plan
+--              kept that way can be audited again after the solver that made it
+--              has changed (tests/audit/plans holds the ones the calibration set
+--              and the casebook of the rubric rest on).
 --
 -- Output: <out>/<id>__<plan>.md and a line appended to <out>/facts.jsonl (or
 -- facts.<i>of<n>.jsonl under --shard). Run from the repo root.
@@ -32,12 +37,13 @@ fs_log.set_sink(function() end)
 
 local function usage(message)
     if message then io.stderr:write(message, "\n") end
-    io.stderr:write("usage: lua tests/audit/make_sheets.lua --out <dir> [--plan <names>] [--refs <names>] (--dump <file> | --dir <dir> | --bundle <file> [--name <Solution>])... [--corpus <label>] [--shard i/n]\n")
+    io.stderr:write("usage: lua tests/audit/make_sheets.lua --out <dir> [--plan <names>] [--refs <names>] (--dump <file> | --dir <dir> | --bundle <file> [--name <Solution>])... [--corpus <label>] [--shard i/n] [--save-plans <dir>]\n")
     os.exit(2)
 end
 
 local out_dir, plan_names, ref_names = nil, { "legacy" }, { "tighten", "trim", "strict", "sparing", "lax" }
 local corpus, shard_i, shard_n = nil, 1, 1
+local plans_dir = nil
 ---@type (fun(): AuditProblem)[]
 local loaders = {}
 
@@ -61,6 +67,7 @@ do
             local v = value()
             ref_names = v == "-" and {} or split(v)
         elseif flag == "--corpus" then corpus = value()
+        elseif flag == "--save-plans" then plans_dir = value()
         elseif flag == "--shard" then
             local a, b = value():match("^(%d+)/(%d+)$")
             if not a then usage("--shard wants i/n") end
@@ -102,6 +109,30 @@ if #loaders == 0 then usage("nothing to audit") end
 local facts_path = out_dir .. (shard_n > 1 and string.format("/facts.%dof%d.jsonl", shard_i, shard_n) or "/facts.jsonl")
 local facts_file = assert(io.open(facts_path, "w"), "cannot write " .. facts_path .. " (does the --out directory exist?)")
 
+---Write a plan as numbers: the machine count of every placed recipe that has
+---one, under the key the solver names it by. Residue included, so that the
+---file gives the books of the plan to the last digit.
+---@param path string
+---@param prob AuditProblem
+---@param plan AuditPlan
+local function save_plan(path, prob, plan)
+    local rows, seen = {}, {}
+    for _, line in ipairs(prob.lines) do
+        local key = A.recipe_key(line)
+        local machines = plan.x[key] or 0
+        if machines ~= 0 and not seen[key] then
+            seen[key] = true
+            rows[#rows + 1] = string.format("    [%q] = %.17g,", key, machines)
+        end
+    end
+    table.sort(rows)
+    local file = assert(io.open(path, "w"), "cannot write " .. path .. " (does the --save-plans directory exist?)")
+    file:write(string.format("-- %s: the plan \"%s\" (solver state: %s), machines per placed recipe.\n", prob.id, plan.name, plan.state))
+    file:write("-- Written by tests/audit/make_sheets.lua --save-plans; audit it with --plan file:<this file>.\n")
+    file:write("return {\n", table.concat(rows, "\n"), #rows > 0 and "\n" or "", "}\n")
+    file:close()
+end
+
 local done, failed = 0, 0
 for index, load in ipairs(loaders) do
     if (index - 1) % shard_n == shard_i - 1 then
@@ -114,6 +145,7 @@ for index, load in ipairs(loaders) do
                 local ledger, shown = audit.books(prob, structure, plan, references, own)
                 local stem = audit.file_stem(prob.id) .. "__" .. audit.file_stem(plan.name)
                 audit.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown)
+                if plans_dir then save_plan(plans_dir .. "/" .. stem .. ".lua", prob, plan) end
             end
         end)
         if ok then
