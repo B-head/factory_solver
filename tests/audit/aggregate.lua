@@ -8,8 +8,10 @@
 --   --sheets    a directory written by make_sheets.lua (its facts*.jsonl are read).
 --   --verdicts  one reviewer run: a JSON-lines file, or a directory whose *.jsonl
 --               are read together. Each line is { "sheet": "<file stem>",
---               "verdict": "OK"|"NG"|"REVIEW", "findings": [ { "type", "evidence" } ],
---               "summary_ja": "..." }. Repeat the flag to compare runs.
+--               "read": { ... }, "verdict": "OK"|"NG"|"REVIEW",
+--               "findings": [ { "type", "evidence" } ], "summary_ja": "..." }
+--               (tests/audit/JUDGE.md). The `read` block is checked against
+--               the facts. Repeat the flag to compare runs.
 --   --expected  known answers (calibration): tab-separated
 --               sheet, verdict, finding types (comma-separated, may be empty), origin, note.
 --               The types are compared as a set where the verdict agrees; an
@@ -115,6 +117,7 @@ for _, run in ipairs(runs) do
                 run.verdicts[stem] = {
                     verdict = verdict, types = types,
                     summary = type(record.summary_ja) == "string" and record.summary_ja or "",
+                    read = type(record.read) == "table" and record.read ~= json_read.null and record.read or nil,
                 }
             end
         end
@@ -244,6 +247,74 @@ local function describe(verdict, types)
     return verdict .. (#types > 0 and (" [" .. table.concat(types, ", ") .. "]") or "")
 end
 
+-- The fields of a verdict line's `read` block, in the order of tests/audit/JUDGE.md.
+local READ_FIELDS = {
+    "state", "targets", "untouched_target", "tighten", "trim", "avoidable_imports", "import_total", "clean_references", "machines",
+}
+
+---A value of a `read` block, for a report line.
+---@param value any
+---@return string
+local function read_text(value)
+    if type(value) ~= "table" or value == json_read.null then return tostring(value) end
+    local names = {}
+    for index, name in ipairs(value) do names[index] = tostring(name) end
+    return "[" .. table.concat(names, ", ") .. "]"
+end
+
+---Is a field of the reviewer's `read` block what the sheet says? A quantity is
+---held against the number the sheet prints, within the half percent a reader's
+---own rounding takes (the sheet prints "1.001e+06"; "1000000" is that number,
+---read).
+---@param field string One of READ_FIELDS.
+---@param got any The reviewer's value.
+---@param want any The value of triage.read_of.
+---@return boolean
+local function read_matches(field, got, want)
+    if field == "import_total" or field == "machines" then
+        local value = tonumber(got)
+        return value ~= nil and math.abs(value - want) <= A.SAME_REL * math.max(math.abs(value), math.abs(want))
+    elseif field == "avoidable_imports" then
+        return tonumber(got) == want
+    elseif field == "clean_references" then
+        if type(got) ~= "table" or got == json_read.null then return false end
+        local names = {}
+        for index, name in ipairs(got) do names[index] = tostring(name):lower() end
+        return type_key(names) == type_key(want)
+    end
+    return got == want
+end
+
+---Hold every `read` block of a reviewer run against the facts. Sets `misread`
+---(the names of the fields that differ) on each reading that has a block.
+---@param run table
+---@return { with: integer, right: integer, fields: table<string, integer>, lines: string[] }
+local function check_reads(run)
+    local result = { with = 0, right = 0, fields = {}, lines = {} }
+    for _, stem in ipairs(order) do
+        local reading = run.verdicts[stem]
+        if reading and reading.read then
+            result.with = result.with + 1
+            local want, wrong = triage.read_of(sheets[stem].facts), {}
+            reading.misread = {}
+            for _, field in ipairs(READ_FIELDS) do
+                if not read_matches(field, reading.read[field], want[field]) then
+                    result.fields[field] = (result.fields[field] or 0) + 1
+                    reading.misread[#reading.misread + 1] = field
+                    wrong[#wrong + 1] = string.format("%s %s (the sheet: %s)", field, read_text(reading.read[field]), read_text(want[field]))
+                end
+            end
+            if #wrong == 0 then
+                result.right = result.right + 1
+            else
+                result.lines[#result.lines + 1] = string.format("    READ %s (%s, triage %s): %s", stem, reading.verdict,
+                    triage_verdict(stem), table.concat(wrong, " | "))
+            end
+        end
+    end
+    return result
+end
+
 add("AUDIT SUMMARY")
 add("sheets: %d", #order)
 add("")
@@ -284,6 +355,26 @@ for _, run in ipairs(runs) do
         #order - counts.total, run.rejected, #run.unknown, run.duplicates)
     type_table("findings of " .. run.label .. ":", function(stem) return run.verdicts[stem] and run.verdicts[stem].types end)
     matrix("triage vs " .. run.label, "triage", triage_verdict, run.label, run_verdict)
+    -- What the reviewer read off the sheet. A verdict that agrees on a misread
+    -- sheet agrees by luck, so the reading is counted apart from the verdict.
+    local reads = check_reads(run)
+    add("what %s read off the sheets (the `read` block against the facts): every field right on %d of %d sheets%s",
+        run.label, reads.right, reads.with,
+        counts.total > reads.with and string.format(" (%d verdict line(s) carry no block)", counts.total - reads.with) or "")
+    if reads.right < reads.with then
+        local parts = {}
+        for _, field in ipairs(READ_FIELDS) do
+            if reads.fields[field] then parts[#parts + 1] = string.format("%s %d", field, reads.fields[field]) end
+        end
+        add("    fields that differ: %s", table.concat(parts, ", "))
+        for index, line in ipairs(reads.lines) do
+            if index > MAX_LISTED then
+                add("    (+%d more; see the --tsv output)", #reads.lines - MAX_LISTED)
+                break
+            end
+            add("%s", line)
+        end
+    end
 end
 for a = 1, #runs do
     for b = a + 1, #runs do
@@ -518,6 +609,7 @@ if tsv_path then
         header[#header + 1] = run.label
         header[#header + 1] = run.label .. "_findings"
         header[#header + 1] = run.label .. "_summary"
+        header[#header + 1] = run.label .. "_misread"
     end
     if expected then header[#header + 1] = "expected" end
     file:write(table.concat(header, "\t"), "\n")
@@ -533,6 +625,9 @@ if tsv_path then
             row[#row + 1] = reading and reading.verdict or ""
             row[#row + 1] = reading and table.concat(reading.types, ",") or ""
             row[#row + 1] = reading and (reading.summary:gsub("[\t\r\n]", " ")) or ""
+            -- The fields of the `read` block that are not what the sheet says
+            -- ("-": the line carries no block).
+            row[#row + 1] = reading and (reading.misread and table.concat(reading.misread, ",") or "-") or ""
         end
         if expected then row[#row + 1] = expected[stem] and expected[stem].verdict or "" end
         file:write(table.concat(row, "\t"), "\n")

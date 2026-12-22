@@ -406,4 +406,48 @@ function M.triage(facts)
     return { verdict = verdict, findings = findings, weighed = weighed }
 end
 
+---What the sheet of a facts record says in the fields of a verdict line's `read`
+---block (tests/audit/JUDGE.md): the things the rules hang on, which the reviewer
+---writes down before deciding. tests/audit/aggregate.lua compares the reviewer's
+---block with this. A verdict that agrees with the triage on a sheet the reviewer
+---misread agrees by luck, and the count of verdicts alone would not show it.
+---@param facts table A facts record (tests/audit/sheet.lua M.facts).
+---@return { state: string, targets: "all_met"|"missed", untouched_target: boolean, tighten: string, trim: string, avoidable_imports: integer, import_total: number, clean_references: string[], machines: number }
+function M.read_of(facts)
+    local untouched = false
+    for _, missed in ipairs(facts.missed_targets or {}) do
+        if missed.untouched then untouched = true end
+    end
+    -- The TIGHTEN and TRIM blocks as tests/audit/sheet.lua prints them.
+    local tighten, trim = facts.tighten, facts.trim
+    local tighten_read = "unavailable"
+    if tighten and tighten.verdict == "books" then tighten_read = "improved"
+    elseif tighten and tighten.verdict == "books_raw" then tighten_read = "improved_with_raw"
+    elseif tighten and tighten.verdict == "machines" then tighten_read = "fewer_machines"
+    elseif tighten and tighten.verdict ~= "unavailable" and not (tighten.verdict == "trade" and tighten.closed == false) then
+        tighten_read = "no_improvement"
+    end
+    local trim_read = "unavailable"
+    if trim and trim.verdict == "same" then trim_read = "nothing_to_switch_off"
+    elseif trim and trim.verdict == "fewer" then trim_read = "fewer_machines" end
+    -- Clean as the rubric puts it to the reader: printed as a different plan,
+    -- too (clean() alone does not ask for that).
+    local clean_references = {}
+    for _, name in ipairs(REFERENCES) do
+        local record = facts[name]
+        if record and not record.same and clean(record) then clean_references[#clean_references + 1] = name end
+    end
+    return {
+        state = tostring(facts.state),
+        targets = facts.targets_ok and "all_met" or "missed",
+        untouched_target = untouched,
+        tighten = tighten_read,
+        trim = trim_read,
+        avoidable_imports = #avoidable_imports(facts),
+        import_total = S.shown(facts.import_units),
+        clean_references = clean_references,
+        machines = S.shown(facts.machines),
+    }
+end
+
 return M
