@@ -564,7 +564,7 @@ that revision.
 **Calibration (141 cases).** The triage's verdict matches the key on 141 of 141,
 with the key's finding types on all 140 cases that ask for some.
 
-**The reviewer on the present rubric** (Sonnet, 2026-12-23; 51 sessions, 6.36
+**The reviewer on the present rubric** (Sonnet, 2026-12-23; 85 sessions, 10.58
 million tokens in all, about 125k and half a minute per session, none failed or
 had to be repeated).
 
@@ -576,20 +576,45 @@ had to be repeated).
   of the 552 `ok_differs` and 97 (11.6%) of the 839 `ok_same` would be read
   differently by the reviewer, at 95%; the 16 hand-built factories and the 55
   sheets the revision changed were read in full.
+- The `essential` sample, 236 sheets in 34 sessions (`OK` 161 / `REVIEW` 74 /
+  `NG` 1): 236 agree with the triage, with the same finding types on every
+  sheet. The bounds of that draw: at most 32 (5.2%) of the 616 `changed` sheets
+  (the problems the triage reads differently under the two norms), 1 of the 68
+  flagged, 36 (5.3%) of the 685 `ok_differs` and 58 (8.7%) of the 669 `ok_same`,
+  at 95%; the 16 hand-built factories were read in full.
 - What it read off the sheets: every one of the nine fields of the `read` block
-  is what the sheet says, on all 372 sheets.
+  is what the sheet says, on all 608 sheets.
 - No finding `other` on any sheet. That is the channel through which the two
   gaps of the earlier runs came in (below), so its silence says something: on
-  372 sheets the reviewer saw nothing the rules do not name. The three sheets
-  of the last gap are in the sample again and read `REVIEW rework_trade` for
-  both readers.
+  608 sheets the reviewer saw nothing the rules do not name. The three sheets
+  of the last gap are in the `legacy` sample again and read `REVIEW
+  rework_trade` for both readers.
 
 What this run measures is that Sonnet reads a sheet correctly and applies the
 rules as they are written. It does not measure the rules: 113 of the 141
 calibration answers are the rubric's own (only the 16 approved plans and the 12
 recorded defects come from outside it), and a sheet on which both readers follow
 a rule that is wrong for the game reads as an agreement. What hangs on the two
-treatments nobody has approved is under "What the thresholds are".
+treatments nobody has approved is under "What the thresholds are". Two sheets of
+the `essential` sample show what such an agreement can hold:
+
+- pyanodon `seed_150 cycle_recipe ttrapdown h48`, `OK` for both: 537316 machines
+  for one machine of the target recipe. The STRICT plan takes 92052 and lets
+  15.6 units/s of two intermediates out, the trim plan 6392.5; x5.84 and x84.1
+  are under the two scale tests (10 next to a clean reference, 300 next to the
+  trim plan). The reviewer's summary names the size and says the rules do not
+  flag it.
+- pyanodon `seed_103 cycle_recipe tnetneg h24`, `REVIEW out_of_scale` for both:
+  the plan makes the target material in a closed loop on 427 machines, and the
+  STRICT plan it is measured against makes none - it brings 1/s of the target
+  material in at its loop-makeup position and uses it up on 30 machines. The
+  rubric counts that import as makeup like any other (the ruling makes `NG` only
+  of a plan that neither makes nor uses the target). A finding names a reference
+  that brings the target material itself in on 9 of the 175 `essential` sheets
+  that are `REVIEW` (6 `out_of_scale`, 3 `scale_vs_import`; 8 carry no other
+  finding) and on 25 `legacy` sheets (9 `outsourced`, 4 `makeup_excess`, 2
+  `out_of_scale`, 1 `scale_vs_import`, and 9 `target_missed`, where the
+  untouched target decides without it).
 
 **The reviewer on the rubric of bd42c05** (Sonnet, 2026-12-22; 38 sessions, 4.47
 million tokens in all, about 117k per session). The calibration set of that time,
@@ -658,7 +683,7 @@ a rule looked at the trim plan and let it pass number 226 (170 by an excuse of
 R8, 88 by the scale test, 32 of them both); all are in `ok_differs` or `always`,
 and 27 are in the sample.
 
-**`essential` (reworked, 5872bfc), all 2054 problems, triage only.** `OK` 1878 /
+**`essential` (reworked, 5872bfc), all 2054 problems.** `OK` 1878 /
 `REVIEW` 175 / `NG` 1 (hand-built 16 / 0 / 0, Space Age 345 / 15 / 0, pyanodon
 1517 / 160 / 1). Findings (6 sheets carry two): `rework_trade` 71, `out_of_scale`
 65, `scale_vs_import` 32, `scale_vs_surplus` 9, `surplus_trade` 2, `import_trade`
@@ -674,9 +699,13 @@ an avoidable surplus at any number of machines - by its definition, and by the
 maintainer's decision of 2026-12-23 it gives such a plan as it is. That is what
 the audit shows as `REVIEW`: of the 1407 problems whose `legacy` plan is `OK`, the
 `essential` plan runs at least 3 times the machines on 52, at least 10 times on
-33 and at least 100 times on 11. A sample with `--previous <the legacy tsv>` draws
-236 sheets (34 batches), 60 of them from the 616 problems the triage reads
-differently under the two norms.
+33 and at least 100 times on 11.
+
+**The sample for `essential`** (`make_sample.lua` defaults, seed 1, `--always
+bundle16`, `--previous` the `legacy` tsv): 236 of the 2054 sheets - 16 `always`,
+60 of the 616 `changed` (the problems the triage reads differently under the two
+norms), 60 of 68 `flagged`, 60 of 685 `ok_differs`, 40 of 669 `ok_same`. 34
+batches, read by Sonnet (above).
 
 "Removes" means "works into something else that leaves". Of the 1107 `essential`
 plans whose trim plan is smaller, 1095 keep in an avoidable surplus that the trim
@@ -724,10 +753,10 @@ The run stopped there, and the maintainer chose a sample over reading everything
 **Cost.** With the present rubric (50 kB) a reviewer session takes about 125k
 tokens and half a minute per batch (85k to 131k, 10 to 41 seconds; sixteen
 sessions in parallel worked, twenty did with the rubric before). The 51 sessions
-of 2026-12-23 spent 6.36 million tokens on 7.06 MB of rubric, task description
-and batches, 0.90 tokens per byte given: 2.35 million for the calibration set
-(19 sessions) and 4.02 million for the `legacy` sample (32). At that rate the
-`essential` sample (34 sessions, 4.64 MB) would take about 4.2 million; it has
-not been read. The run on the rubric of bd42c05 (36 kB) took about 117k tokens a
-session, 0.98 per byte. All 2054 sheets of one plan generate in about 8 minutes
-on four LuaJIT processes.
+on the calibration set and the `legacy` sample spent 6.36 million tokens on 7.06
+MB of rubric, task description and batches, 0.90 tokens per byte given: 2.35
+million for the calibration set (19 sessions) and 4.02 million for the `legacy`
+sample (32). The `essential` sample (34 sessions, 4.64 MB) took 4.21 million,
+0.91 per byte, where that rate had foretold about 4.2 million. The run on the
+rubric of bd42c05 (36 kB) took about 117k tokens a session, 0.98 per byte. All
+2054 sheets of one plan generate in about 8 minutes on four LuaJIT processes.
