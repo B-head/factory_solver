@@ -176,8 +176,8 @@ its answer is known:
 | Origin | Cases | Why the answer is known |
 | --- | --- | --- |
 | `approved` | 16 | The 16 hand-built factories under the default norm: the baseline the maintainer approved by eye (`BUNDLE16_V060` in `manage/smoke_rcon.lua`). All `OK`. |
-| `known_defect` | 12 | Documented defects: the quality-loop "cheat" (importing the product instead of running the loop), Fulgora top down consuming its pinned science pack, the Begining miner-only regression. All `NG`. |
-| `deviation` | 8 | Norms whose plans leave the approved baseline on the hand-built factories. All `NG`. |
+| `known_defect` | 12 | Documented defects: the quality-loop "cheat" (buying the upgraded intermediates instead of running the loop; 5 plans), the Fulgora top down collapse (importing makeable intermediates; 5 plans), and two regressions of approved plans (Fulgora top down letting its science pack out instead of researching it, Begining running only the miner). All `NG`. |
+| `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
 | `sabotage` | 17 | An approved plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve). All `NG`. |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
 | `corpus` | 56 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for R6b. 16 `OK`, 21 `NG`, 19 `REVIEW`. |
@@ -302,11 +302,11 @@ prices loop makeup like a raw input and an avoidable surplus 1024 times that, so
 it buys makeup to remove small surpluses, and where the target material itself
 sits at a makeup position it buys the target (18 plans on zero machines).
 
-**Other norms on the hand-built factories** (`lax`, `l1`, `linf`, `batch`,
-`smart`; 80 sheets): `OK` 62 / `NG` 18. The 18 are the plans that leave the
-approved baseline: the quality-loop cheat (5), Fulgora top down and bottom up
-importing makeable intermediates (5 each), and the space platform importing an
-intermediate (2) or letting ice out (1).
+**Other plans on the hand-built factories** (the shipped norms `l1`, `linf`,
+`batch`, `smart` and the LAX formulation; 80 sheets): `OK` 62 / `NG` 18. The 18
+are the plans that leave the approved baseline: the quality-loop cheat (5),
+Fulgora top down and bottom up importing makeable intermediates (5 each), and
+the space platform importing an intermediate (2) or letting ice out (1).
 
 **Cost of a reviewer session.** About 115k tokens and half a minute per batch of
 ten sheets; twenty sessions in parallel worked.
