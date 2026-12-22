@@ -446,6 +446,23 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   `REVIEW`, 20% makes 9 and 18 `OK`; the cut of a surplus moves no sheet at 5%
   and one of each at 50%. The scale test against the trim plan at 100 instead
   of 300 makes 5 and 3 more sheets `REVIEW`, at 1000 it makes 2 and 4 `OK`.
+- Many verdicts hang on two of these choices as such, and neither has an
+  approved plan on its far side. Without the product excuse 144 `legacy` and
+  236 `essential` sheets turn from `OK` to `REVIEW` (without the cheap one 8
+  and 23, without both 170 and 289). The excuse keeps R8 to what the ruling on
+  replacements names, one surplus for another: work that ends in a product is
+  what the ruling on raw input asks for, and only its scale can make a
+  question of it. With `OUT_OF_SCALE` in the trim half of R7, the number every
+  comparison of two clean plans uses, 88 and 109 sheets turn to `REVIEW`, the
+  approved Begining and Nuclear among them, which is why the number has to sit
+  above 36; at 40 it is 15 and 17 sheets. An `OK` that the far test decides:
+  the default norm's plan for Space Age `seed_6 cycle_recipe vex_sex
+  trecipe_con h48` pins one machine of `metallurgic-science-pack` and runs 627
+  (x111 its trim plan of 5.6) so that 4.8/s of stone, 0.6/s of batteries and
+  its own 0.6/s of science packs do not leave: it recycles the packs and draws
+  51.8 `capture-robot-rocket` a second to work the rest into thrusters and
+  bioflux. The `essential` plan of the same problem has 4462 machines and
+  reads `REVIEW scale_vs_surplus`.
 
 ## Limits
 
@@ -475,8 +492,9 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   so they never show the smaller plan that lets one out. TRIM does, but only by
   switching the audited plan's own machines off: a smaller plan that needs
   another route is not on the sheet. And its scale rule uses the far larger test,
-  so a plan that runs up to 300 times the machines of its trim plan, without
-  drawing raw input for it, reads `OK` (the approved Begining runs 36 times). The
+  so a plan that runs up to 300 times the machines of its trim plan reads `OK`
+  unless another rule takes it up (the approved Begining runs 36 times; 88
+  `legacy` and 109 `essential` plans that read `OK` run 10 times and more). The
   example this limit was first written for, the `essential` plan of pyanodon
   `seed_109 cycle_recipe vin_sin trecipe_con h24` (2077 machines then, 578 in
   the reworked norm, where the default norm's plan has 8.5), now reads `REVIEW
@@ -620,6 +638,23 @@ the audit shows as `REVIEW`: of the 1407 problems whose `legacy` plan is `OK`, t
 33 and at least 100 times on 11. A sample with `--previous <the legacy tsv>` draws
 236 sheets (34 batches), 60 of them from the 616 problems the triage reads
 differently under the two norms.
+
+"Removes" means "works into something else that leaves". Of the 1107 `essential`
+plans whose trim plan is smaller, 1095 keep in an avoidable surplus that the trim
+plan lets out, and 978 of those draw raw input to turn it into pure outputs
+(538), into other surpluses (80) or into both (360). The default norm does the
+same on 960 of 1091 plans; what differs is how far it goes (10 times the trim
+plan and 10 machines more: 170 `essential` plans against 150; 300 times and 300
+more: 25 against 9). The thread that owns the norm traces it to the norm's
+prices (an avoidable surplus 1024 a unit, a surplus at an unavoidable position
+1, a machine 1/64): moving a unit from the first kind to the second pays for
+some 65000 machines. Its example is on the sheet as it says: the plan of
+pyanodon `seed_88 both_recipe vin_sin trecipe_con h12` runs 199 machines, 173
+of them breeding fish, to use up 1.667/s of biomass, and lets 2.762/s of fish
+and 20/s of hydrogen chloride out at unavoidable positions instead, where the
+trim plan has 1.375 machines (`REVIEW out_of_scale`). With both kinds of
+surplus at one price that plan went back to 1.4 machines (the thread's
+measurement, not repeated here).
 
 The first version of the norm (a758d17) read `OK` 1566 / `REVIEW` 56 / `NG` 432
 with the rules of bd42c05: it priced loop makeup like a raw input and bought it
