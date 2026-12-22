@@ -15,7 +15,7 @@ therefore **Unverified** as of today. The factory_solver column describes commit
 | | Game and platform | Method | Unit of solving |
 | --- | --- | --- | --- |
 | factory_solver | Factorio mod, Lua | Own interior-point LP | One solution |
-| [yafc-ce](https://github.com/shpaass/yafc-ce) | Desktop, C# | OR-Tools GLOP (simplex) | One page |
+| [yafc-ce](https://github.com/Yafc-CE/yafc-ce) | Desktop, C# | OR-Tools GLOP (simplex) | One page |
 | [Kirk McDonald](https://github.com/KirkMcDonald/kirkmcdonald.github.io) | Web, JavaScript | Own simplex on exact fractions | Whole plan |
 | [marci07iq](https://github.com/marci07iq/factory-calculator) | Web, TypeScript (Satisfactory) | JavaScript simplex library | One tab |
 | [FactorioLab](https://github.com/factoriolab/factoriolab) | Web, TypeScript, several games | GLPK simplex | One page |

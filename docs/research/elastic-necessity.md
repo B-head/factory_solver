@@ -108,9 +108,9 @@ set, test single swaps to build blocks, then look for counterexamples. **Measure
 full enumeration. (`10ed5b6`)
 
 **Linear algebra alone is not enough.** The null space of the recipe matrix gives
-a valid lower bound on the count, but it was usually too low by two in the eight
-cases compared. What it misses comes from the requirement that machine counts
-cannot be negative.
+a valid lower bound on the count. **Measured** (2026-07-12, eight SCCs, not
+re-aggregated): the bound was usually too low by two. What it misses comes from
+the requirement that machine counts cannot be negative.
 
 ## Which questions need an LP
 
@@ -132,7 +132,7 @@ without an LP. `solver/lpneed.lua` does it in three tiers. **Verified**.
 
 - **"Necessary" is easy to prove; "unnecessary" is not.** A contradiction is
   local, whereas feasibility needs a point inside a many-dimensional cone. Only 1%
-  to 3% of the "unnecessary" answers were static.
+  to 3% of the "unnecessary" answers were static (not re-aggregated).
 - The share depends strongly on how many elastics are already open. An unmerged
   experiment (2026-07-17) saw it move between 13% and 94%. Treat the pooled
   numbers above as averages over very different situations.
@@ -142,11 +142,12 @@ without an LP. `solver/lpneed.lua` does it in three tiers. **Verified**.
   the unrounded residual on 2026-12-22 gave 0.0014 to 0.064 in every case,
   below the reporting threshold but above zero. No wrong verdict is known.
 
-**Necessity comes from sign, not from the equations.** Ignoring the rule that
-quantities are non-negative, elimination never detected infeasibility in 16 of 16
-tested cases. Reachability has the same blind spot, because it ignores ratios:
-the version that respects "all ingredients must be present" gave the same result
-as the plain one on all 1,677 problems. Ratios are what decide.
+**Necessity comes from sign, not from the equations.** **Measured** (2026-07, not
+re-aggregated): ignoring the rule that quantities are non-negative, elimination
+never detected infeasibility in 16 of 16 tested cases. Reachability has the same
+blind spot, because it ignores ratios: the version that respects "all ingredients
+must be present" gave the same result as the plain one on all 1,677 problems.
+Ratios are what decide.
 
 ## The oracle
 
@@ -155,7 +156,7 @@ minimize their sum, and look at which stay positive. It always has a solution, s
 the interior-point method converges, and a positive sum shows infeasibility up to
 tolerance. It also points at the rows that fail.
 
-Traps found along the way:
+Traps found along the way (figures **Measured** in 2026-07, not re-aggregated):
 
 - A small LP containing only the rows that look relevant is wrong in 5 of 16
   cases. Temperature-window rows are one-sided limits and still bind.
