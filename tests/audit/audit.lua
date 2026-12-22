@@ -1,0 +1,89 @@
+---@diagnostic disable: undefined-global
+-- One audited plan, end to end: its books, the reference plans next to it, the
+-- sheet and the facts line. Shared by make_sheets.lua and make_calibration.lua.
+
+local json = require "manage/json"
+local A = require "tests/audit/audit_lib"
+local sheet = require "tests/audit/sheet"
+
+local M = {}
+
+---manage/json writes an untagged table as an object, also when it is a list:
+---tag every list in a facts record (a table with no string key) as an array.
+---@param value any
+---@return any
+local function tag_lists(value)
+    if type(value) ~= "table" then return value end
+    local is_list = true
+    for key, item in pairs(value) do
+        if type(key) ~= "number" then is_list = false end
+        value[key] = tag_lists(item)
+    end
+    -- An empty table is a list here: the facts record has no empty objects.
+    return is_list and json.array(value) or value
+end
+
+---A file name for an id ("space-age/seed_1" -> "space-age__seed_1").
+---@param id string
+---@return string
+function M.file_stem(id) return (id:gsub("[/\\]", "__"):gsub("[^%w%._%-]", "_")) end
+
+---The reference plans that do not depend on the audited plan.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param names string[] "strict" / "sparing" / "lax" ("tighten" is skipped: it is per audited plan).
+---@return table<string, AuditReference>
+function M.references(prob, structure, names)
+    local references = {}
+    for _, name in ipairs(names) do
+        if name ~= "tighten" then
+            local plan = A.plan(prob, structure, name)
+            references[name] = { plan = plan, ledger = A.ledger(prob, plan.x) }
+        end
+    end
+    return references
+end
+
+---The books of one plan and the references shown next to it.
+---@param prob AuditProblem
+---@param plan AuditPlan
+---@param references table<string, AuditReference>
+---@param want_tighten boolean
+---@return AuditLedger ledger
+---@return table<string, AuditReference> shown
+function M.books(prob, plan, references, want_tighten)
+    local reference = references[plan.name]
+    local ledger = (reference and reference.plan == plan) and reference.ledger or A.ledger(prob, plan.x)
+    local shown = {}
+    for key, value in pairs(references) do shown[key] = value end
+    if want_tighten then
+        -- The tighten plan is built from the audited plan's own books.
+        local tightened = A.plan_tighten(prob, ledger)
+        local tightened_ledger = A.ledger(prob, tightened.x)
+        shown.tighten = {
+            plan = tightened, ledger = tightened_ledger,
+            improvement = A.improvement(ledger, tightened_ledger, tightened),
+        }
+    end
+    return ledger, shown
+end
+
+---Write `<out_dir>/<stem>.md` and append the facts line.
+---@param out_dir string
+---@param stem string
+---@param facts_file file*
+---@param prob AuditProblem As shown in the sheet (a calibration sheet withholds the id).
+---@param structure AuditStructure
+---@param plan AuditPlan
+---@param ledger AuditLedger
+---@param shown table<string, AuditReference>
+function M.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown)
+    local file = assert(io.open(out_dir .. "/" .. stem .. ".md", "w"), "cannot write into " .. out_dir .. " (does it exist?)")
+    file:write(sheet.render(prob, structure, plan, ledger, shown))
+    file:close()
+    local facts = sheet.facts(prob, structure, plan, ledger, shown)
+    facts.sheet = stem .. ".md"
+    facts_file:write(json.encode(tag_lists(facts)), "\n")
+end
+
+return M

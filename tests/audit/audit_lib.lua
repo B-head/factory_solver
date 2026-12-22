@@ -1,0 +1,1114 @@
+---@diagnostic disable: undefined-global
+-- Plan audit: read ANY solved plan back as the books a player would read, and
+-- render them as an audit sheet a reviewer (a person or a model) can judge.
+--
+-- The headless suite checks that the LP is solved; the smoke test checks that
+-- the mod's layers agree. Neither answers the question the maintainer used to
+-- answer by eye: "is this plan one I would actually build?" This module is the
+-- reading half of that review. It deliberately knows nothing about how a plan
+-- was obtained:
+--
+--   * the LEDGER is recomputed from the recipe rates alone (machines per recipe
+--     times the per-second amounts of the normalized lines), exactly like
+--     manage/report.lua does for the GUI totals. No escape variable, cost tier or
+--     solver-side classification is read, so a sheet means the same thing for a
+--     shipped norm, a research formulation, the reference solver, or numbers typed
+--     in from another calculator;
+--   * the STRUCTURE facts (can the placed recipes make this material at all, is
+--     it on a loop that cannot sustain itself) come from the exact classification
+--     in tests/research/essential_set, which depends only on the recipes;
+--   * four REFERENCE plans stand next to the audited one. "tighten" is a proof
+--     about the audited plan itself: what can be removed from its books while
+--     nothing in them grows. "strict", "sparing" and "lax" bracket the open
+--     question, import-or-make: "strict" never imports what the recipes can make
+--     and never discards what they can use, "sparing" does the same but buys as
+--     little loop makeup as it can, "lax" breaks the books wherever that is
+--     cheapest. They are evidence for the reviewer, not the answer.
+--
+-- Nothing here is shipped, and nothing shipped requires it.
+
+require "tests/headless_env"
+
+local create_problem = require "solver/create_problem"
+local lp = require "solver/linear_programming"
+local harness = require "tests/harness"
+local pre_solve = require "manage/pre_solve"
+local problem_dump = require "tests/problem_dump"
+local tn = require "manage/typed_name"
+local es = require "tests/research/essential_set"
+
+local M = {}
+
+-- A recipe below this share of the plan's busiest recipe carries no real flow
+-- (the interior-point method leaves ~1e-9 on a recipe that is zero at the optimum).
+M.IDLE_REL, M.IDLE_ABS = 1e-6, 1e-9
+-- A material is balanced when its net is within this share of its own throughput.
+M.BALANCE_REL = 1e-5
+-- A material is not part of the plan when its whole throughput is below this
+-- share of the largest throughput of its kind (item / fluid / heat).
+M.RESIDUE_REL = 1e-7
+-- An imbalance is a trace when it is below this share of the material's own
+-- flow, or below TRACE_SCALE of the plan's largest flow: real in the numbers (a
+-- formulation that smears, or an interior-point solve that leaves a zero recipe
+-- at 1e-8, produces them), but nothing a builder would act on. Listed apart and
+-- never a finding. The smallest imbalance in the hand-built factories (a seed
+-- surplus, a makeup chunk) is 4e-4 of its plan's largest flow.
+M.TRACE_SHARE = 1e-2
+M.TRACE_SCALE = 1e-6
+-- Two more kinds of residue are traces. An imbalance within this many times the
+-- solver's own feasibility tolerance (its relative primal residual, times
+-- 1 + |targets|) is not something the solve decided. And a material that only
+-- idle recipes touch has no flow but what those recipes' residue leaves.
+M.TRACE_FEASIBILITY = 10
+-- The same residue seen from the request: the interior-point method leaves a
+-- recipe that is zero at the optimum at about tolerance / its reduced cost, a
+-- millionth of a machine or so, and the flows of such a recipe are imbalances
+-- nobody decided. A flow below this share of what was asked (the largest
+-- target, in slot units) is residue, and so is a recipe under IDLE_MACHINES
+-- whose every flow is. Measured against the request, not the plan: a plan can
+-- move a million units of water for a target of one item, and an import of half
+-- an item must stay visible there.
+M.TRACE_ASKED = 1e-5
+M.IDLE_MACHINES = 1e-4
+-- Two plans are the same plan when machines and every imbalance agree this closely.
+M.SAME_REL = 5e-3
+-- A target counts as met within this relative miss (the shipped rescue budget is 1e-3).
+M.TARGET_REL, M.TARGET_ABS = 2e-3, 2e-6
+
+M.SOLVE_TOL, M.SOLVE_ITER = 1e-7, 800
+-- Target rescue, as shipped (manage/pre_solve.lua M.target_rescue_step).
+local RESCUE_TRIGGER, RESCUE_REL, RESCUE_ABS = 1e-6, 1e-3, 1e-6
+-- Strict plan: a makeup import and an unavoidable discard cost what a raw input costs.
+local SOURCE_TIER = 1
+-- Tighten plan: head-room on the caps, so the audited plan sits strictly inside
+-- the box (a cap that is tight on both sides leaves the interior-point method no interior).
+M.CAP_SLACK = 1e-3
+-- Tighten plan: an imbalance the audited plan does not have costs this many times the shipped tier.
+M.NEW_IMBALANCE_FACTOR = 2 ^ 8
+
+-- ---- names --------------------------------------------------------------------
+
+local function vname(typed) return tn.typed_name_to_variable_name(typed) end
+
+---Readable material name, built from the typed fields (never by parsing the key).
+---@param typed TypedName|NormalizedAmount
+---@return string
+function M.material_label(typed)
+    if typed.type == "fluid" then
+        if typed.minimum_temperature == nil then return typed.name .. " (fluid)" end
+        if typed.minimum_temperature == typed.maximum_temperature then
+            return string.format("%s@%g", typed.name, typed.minimum_temperature)
+        end
+        return string.format("%s@%g..%g", typed.name, typed.minimum_temperature, typed.maximum_temperature)
+    end
+    if typed.quality and typed.quality ~= "normal" then
+        return string.format("%s [%s]", typed.name, typed.quality)
+    end
+    return typed.name
+end
+
+---Readable recipe name.
+---@param typed TypedName
+---@return string
+function M.recipe_label(typed)
+    if typed.quality and typed.quality ~= "normal" then
+        return string.format("%s [%s]", typed.name, typed.quality)
+    end
+    return typed.name
+end
+
+---Everything a line takes in per second at one machine (ingredients and fuel).
+---@param line NormalizedProductionLine
+---@return NormalizedAmount[]
+local function each_in(line)
+    local list = {}
+    for _, a in ipairs(line.ingredients or {}) do list[#list + 1] = a end
+    if line.fuel_ingredient then list[#list + 1] = line.fuel_ingredient end
+    return list
+end
+
+---Everything a line puts out per second at one machine (products, burnt fuel, spent fluid).
+---@param line NormalizedProductionLine
+---@return NormalizedAmount[]
+local function each_out(line)
+    local list = {}
+    for _, a in ipairs(line.products or {}) do list[#list + 1] = a end
+    if line.fuel_burnt_result then list[#list + 1] = line.fuel_burnt_result end
+    if line.fuel_spent_fluid then list[#list + 1] = line.fuel_spent_fluid end
+    return list
+end
+
+M.each_in, M.each_out = each_in, each_out
+
+---The key a plan names a placed recipe by (as the solver does).
+---@param line NormalizedProductionLine
+---@return string
+function M.recipe_key(line) return vname(line.recipe_typed_name) end
+
+-- ---- problems -----------------------------------------------------------------
+
+---@class AuditProblem
+---@field id string Unique id: "<corpus>/<file stem>" or "bundle16/<name>".
+---@field title string
+---@field constraints Constraint[]
+---@field lines NormalizedProductionLine[] The placed recipes.
+---@field bridges NormalizedProductionLine[] Temperature bridges the solver adds.
+---@field all_lines NormalizedProductionLine[]
+---@field meta table?
+---@field slot_weight table<string, number>? Physical units per slot unit, per material key (filled on first use).
+
+---@param id string
+---@param title string
+---@param constraints Constraint[]
+---@param lines NormalizedProductionLine[]
+---@param meta table?
+---@return AuditProblem
+function M.new_problem(id, title, constraints, lines, meta)
+    local bridges = create_problem.create_temperature_bridges(lines)
+    local all = {}
+    for _, line in ipairs(lines) do all[#all + 1] = line end
+    for _, line in ipairs(bridges) do all[#all + 1] = line end
+    return { id = id, title = title, constraints = constraints, lines = lines, bridges = bridges, all_lines = all, meta = meta }
+end
+
+---Load an explorer dump ({ meta, constraints, normalized_lines }).
+---@param path string
+---@param corpus string? Corpus label used in the id (basenames collide between corpora).
+---@return AuditProblem
+function M.load_dump(path, corpus)
+    local prob, kind, detail = problem_dump.load_problem(path)
+    if not prob then error(string.format("cannot load %s: %s %s", path, tostring(kind), tostring(detail)), 0) end
+    local stem = (path:match("[^/\\]+$") or path):gsub("%.lua$", "")
+    corpus = corpus or (path:match("([^/\\]+)[/\\][^/\\]+$")) or "dump"
+    local label = prob.meta and prob.meta.target_label or "?"
+    return M.new_problem(corpus .. "/" .. stem, string.format("%s (%s, target %s)", stem, corpus, tostring(label)),
+        prob.constraints, prob.normalized_lines, prob.meta)
+end
+
+---Load one Solution out of a bundle16-style file ({ [name] = { constraints, lines } }).
+---@param path string
+---@param name string
+---@return AuditProblem
+function M.load_bundle(path, name)
+    local bundle = assert(loadfile(path))()
+    local entry = assert(bundle[name], "no such Solution in the bundle: " .. tostring(name))
+    return M.new_problem("bundle16/" .. name, name .. " (hand-built factory)", entry.constraints, entry.lines, nil)
+end
+
+---Names of the Solutions in a bundle file, sorted.
+---@param path string
+---@return string[]
+function M.bundle_names(path)
+    local names = {}
+    for name in pairs(assert(loadfile(path))()) do names[#names + 1] = name end
+    table.sort(names)
+    return names
+end
+
+local IS_WINDOWS = package.config:sub(1, 1) == "\\"
+
+---The files of a directory whose name matches a Lua pattern, as sorted paths.
+---@param dir string
+---@param pattern string e.g. "%.lua$"
+---@return string[]
+function M.list_files(dir, pattern)
+    local command = IS_WINDOWS and ('dir /b "' .. dir .. '"') or ('ls -1 "' .. dir .. '"')
+    local pipe = assert(io.popen(command))
+    local paths = {}
+    for name in pipe:lines() do
+        name = name:gsub("%s+$", "")
+        if name:match(pattern) then paths[#paths + 1] = dir .. "/" .. name end
+    end
+    pipe:close()
+    table.sort(paths)
+    return paths
+end
+
+-- ---- structure ----------------------------------------------------------------
+
+---@class AuditStructure
+---@field intermediate table<string, true>
+---@field from_raws table<string, true> Intermediates the recipes can make from raw inputs alone.
+---@field makeup table<string, true> Intermediates on a loop that cannot sustain itself (legitimate import positions).
+---@field makeup_groups string[][] Each group needs one import somewhere inside it when the plan uses it.
+---@field absorbable table<string, true> Intermediates the recipes can use up without leaving anything else over.
+---@field discard table<string, true> Intermediates some plan must discard (legitimate discard positions).
+---@field discard_groups string[][]
+---@field complete boolean False when the exact search ran out of budget (sets are then conservative).
+---@field no_import table<string, true> Imports a strict plan forbids.
+---@field free_discard table<string, true> Discards a strict plan does not penalize.
+
+---The exact, recipe-only classification of every intermediate (both sides).
+---@param prob AuditProblem
+---@return AuditStructure
+function M.structure(prob)
+    local rin = es.classify(prob.constraints, prob.lines, { sign = 1 })
+    local rout = es.classify(prob.constraints, prob.lines, { sign = -1 })
+    local s = {
+        intermediate = {}, from_raws = {}, makeup = rin.essential, makeup_groups = rin.atoms,
+        absorbable = {}, discard = rout.essential, discard_groups = rout.atoms,
+        complete = rin.complete and rout.complete,
+        no_import = es.gated(rin),
+        free_discard = rout.complete and rout.essential or rout.nonproducible,
+        queries = rin.queries + rout.queries, uncertified = rin.uncertified + rout.uncertified,
+    }
+    for _, key in ipairs(rin.rows) do
+        s.intermediate[key] = true
+        if not rin.nonproducible[key] then s.from_raws[key] = true end
+        if not rout.nonproducible[key] then s.absorbable[key] = true end
+    end
+    return s
+end
+
+-- ---- plans --------------------------------------------------------------------
+
+---@class AuditPlan
+---@field name string
+---@field state string Terminal solver state, or "given" for numbers read from a file.
+---@field x table<string, number> Machines per recipe key (bridges: flow per second).
+---@field rescued boolean?
+---@field error string?
+
+local function target_miss(problem, x)
+    local sum = 0
+    for key, p in pairs(problem.primals) do
+        if p.kind == "elastic" or p.kind == "headroom" then sum = sum + math.abs(x[key] or 0) end
+    end
+    return sum
+end
+
+local function solve(problem)
+    local state, vars = harness.solve_to_completion(lp, problem, { tolerance = M.SOLVE_TOL, iterate_limit = M.SOLVE_ITER })
+    return state, vars and vars.x
+end
+
+---One solve at the plan's own costs, then the shipped two-step target rescue when
+---that solve gave up part of a target.
+---@param prob AuditProblem
+---@param make_options fun(): table
+---@return string state
+---@return table<string, number>? x
+---@return boolean rescued
+local function solve_with_rescue(prob, make_options)
+    local function build(extra)
+        local options = make_options()
+        for key, value in pairs(extra or {}) do options[key] = value end
+        return create_problem.create_problem("audit", prob.constraints, prob.lines, nil, options)
+    end
+    local problem = build()
+    local state, x = solve(problem)
+    if not x then return state, nil, false end
+    local t0 = target_miss(problem, x)
+    if state == "finished" and t0 > RESCUE_TRIGGER then
+        local stage1 = build({ target_only_objective = true })
+        local state1, x1 = solve(stage1)
+        if state1 == "finished" and x1 then
+            local t_min = target_miss(stage1, x1)
+            if t_min < t0 - RESCUE_TRIGGER then
+                local rescued = build({ target_budget = t_min * (1 + RESCUE_REL) + RESCUE_ABS })
+                local state2, x2 = solve(rescued)
+                if x2 then return state2, x2, true end
+            end
+        end
+    end
+    return state, x, false
+end
+
+---Reference plan "strict": make everything the recipes can make, use everything
+---they can use. An import exists only at a loop-makeup position and costs what a
+---raw input costs; a surplus the recipes cannot avoid costs the same; every other
+---surplus costs the shipped elastic tier; machines keep the recipe epsilon.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@return AuditPlan
+function M.plan_strict(prob, structure)
+    local ok, state, x, rescued = pcall(solve_with_rescue, prob, function()
+        return {
+            deficit_seeding = false, catalyst_closure = false, reachability_gating = false,
+            hatch_exclude = structure.no_import,
+            shortage_cost_fn = function() return SOURCE_TIER end,
+            surplus_cost_fn = function(name)
+                return structure.free_discard[name] and SOURCE_TIER or create_problem.elastic_cost
+            end,
+        }
+    end)
+    if not ok then return { name = "strict", state = "errored", x = {}, error = tostring(state) } end
+    return { name = "strict", state = state, x = x or {}, rescued = rescued }
+end
+
+---Reference plan "lax": the plain build. Every intermediate may be imported or
+---discarded at one flat price, so the books break wherever that is cheapest.
+---@param prob AuditProblem
+---@return AuditPlan
+---Reference plan "sparing": the strict plan with the makeup priced the way the
+---problem definition ranks it -- an import, also a legitimate one, weighs far
+---more than a surplus the recipes could have used up, and that far more than
+---machines. It buys as little loop makeup as it can and lets out what that
+---leaves over, where the strict plan buys makeup to use a surplus up.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@return AuditPlan
+function M.plan_sparing(prob, structure)
+    local ok, state, x, rescued = pcall(solve_with_rescue, prob, function()
+        return {
+            deficit_seeding = false, catalyst_closure = false, reachability_gating = false,
+            hatch_exclude = structure.no_import,
+            shortage_cost_fn = function() return create_problem.elastic_cost * M.MAKEUP_OVER_SURPLUS end,
+            surplus_cost_fn = function(name)
+                return structure.free_discard[name] and SOURCE_TIER or create_problem.elastic_cost
+            end,
+        }
+    end)
+    if not ok then return { name = "sparing", state = "errored", x = {}, error = tostring(state) } end
+    return { name = "sparing", state = state, x = x or {}, rescued = rescued }
+end
+
+function M.plan_lax(prob)
+    local ok, state, x, rescued = pcall(solve_with_rescue, prob, function()
+        return { deficit_seeding = false, catalyst_closure = false, reachability_gating = false }
+    end)
+    if not ok then return { name = "lax", state = "errored", x = {}, error = tostring(state) } end
+    return { name = "lax", state = state, x = x or {}, rescued = rescued }
+end
+
+---Add the rows both box plans share: a cap on every listed escape at the
+---audited amount, and the target lock (the shipped rescue's budget row), so a
+---single weighted solve cannot trade a target away for a saving in the books.
+---@param problem Problem
+---@param audited AuditLedger
+---@param cap table<string, table<string, number>> Escape kind -> material key -> audited amount per second.
+local function box(problem, audited, cap)
+    local miss = {}
+    for _, target in ipairs(audited.targets) do
+        local short = math.max(0, target.required - (target.made + target.imported))
+        miss[target.constraint_key] = (miss[target.constraint_key] or 0) + short
+    end
+    local budget, relaxers, escapes = 0, {}, {}
+    for key, primal in pairs(problem.primals) do
+        local caps = cap[primal.kind]
+        if caps and caps[primal.material] then escapes[#escapes + 1] = key end
+        if primal.kind == "elastic" or primal.kind == "headroom" then
+            relaxers[#relaxers + 1] = key
+            -- Denominated in slot units, like the escapes: its one row coefficient is the weight.
+            local weight = 1
+            for _, coefficient in pairs(problem.subject_terms[key]) do weight = math.abs(coefficient) end
+            budget = budget + (miss[primal.material] or 0) / weight
+        end
+    end
+    table.sort(relaxers)
+    table.sort(escapes)
+    local lock = "|audit_target_lock|"
+    problem:add_upper_limit_constraint(lock, budget * (1 + RESCUE_REL) + RESCUE_ABS)
+    for _, key in ipairs(relaxers) do problem:add_subject_term(key, lock, 1) end
+    for _, key in ipairs(escapes) do
+        local primal = problem.primals[key]
+        -- The escape is denominated in slot units: physical flow = weight * variable.
+        local weight = math.abs(problem.subject_terms[key][primal.material])
+        local row = "|audit_cap|" .. key
+        problem:add_upper_limit_constraint(row, cap[primal.kind][primal.material] * (1 + M.CAP_SLACK))
+        problem:add_subject_term(key, row, weight)
+    end
+end
+
+---The audited plan's imbalanced intermediates, as caps for a box plan.
+---@param audited AuditLedger
+---@return table<string, table<string, number>>
+local function audited_caps(audited)
+    local cap = { shortage_source = {}, surplus_sink = {} }
+    for key, m in pairs(audited.materials) do
+        if m.role == "intermediate" then
+            if m.status == "import" then cap.shortage_source[key] = -m.net end
+            if m.status == "export" then cap.surplus_sink[key] = m.net end
+        end
+    end
+    return cap
+end
+
+---Reference plan "tighten": the audited plan's own books are the box. Only the
+---intermediates it imports may be imported and only those it lets out may
+---leave, each no more than it does; inside that box the total imbalance is
+---minimized at the shipped prices, then raw inputs and machines. A result that
+---differs is better in some book and worse in none -- proof that the audited
+---plan leaves something on the table, at any exchange rate between imports,
+---surpluses and machines.
+---
+---An imbalance the audited plan does not have stays possible, at a price no
+---gain elsewhere pays for: deleting those escapes instead would pin recipes to
+---exactly zero and leave the interior-point method no interior.
+---@param prob AuditProblem
+---@param audited AuditLedger
+---@return AuditPlan
+function M.plan_tighten(prob, audited)
+    local cap = audited_caps(audited)
+    local ok, state, x = pcall(function()
+        local problem = create_problem.create_problem("audit", prob.constraints, prob.lines, nil, {
+            deficit_seeding = false, catalyst_closure = false, reachability_gating = false,
+            shortage_cost_fn = function(name)
+                return create_problem.elastic_cost * (cap.shortage_source[name] and 1 or M.NEW_IMBALANCE_FACTOR)
+            end,
+            surplus_cost_fn = function(name)
+                return create_problem.elastic_cost * (cap.surplus_sink[name] and 1 or M.NEW_IMBALANCE_FACTOR)
+            end,
+        })
+        box(problem, audited, cap)
+        return solve(problem)
+    end)
+    if not ok then return { name = "tighten", state = "errored", x = {}, error = tostring(state) } end
+    return { name = "tighten", state = state, x = x or {} }
+end
+
+---A shipped norm, driven through the real pre_solve pump.
+---@param prob AuditProblem
+---@param norm string "legacy" | "l1" | "l2" | "l2_baseline" | "linf" | "batch" | "smart" | ...
+---@return AuditPlan
+function M.plan_shipped(prob, norm)
+    local solution = {
+        name = "audit", constraints = prob.constraints, production_lines = {},
+        solver_state = "ready", solver_norm = norm,
+    }
+    local saved = pre_solve.to_normalized_production_lines
+    pre_solve.to_normalized_production_lines = function() return prob.lines end
+    local steps = 0
+    local ok, err = pcall(function()
+        while solution.solver_state == "ready" or solution.solver_state == "calculating" do
+            pre_solve.forwerd_solve({ research_bonuses = nil }, solution)
+            steps = steps + 1
+            if steps > 60000 then error("livelock") end
+        end
+    end)
+    pre_solve.to_normalized_production_lines = saved
+    if not ok then return { name = norm, state = "errored", x = {}, error = tostring(err) } end
+    local vars = solution.raw_variables
+    return { name = norm, state = tostring(solution.solver_state), x = (vars and vars.x) or {} }
+end
+
+---A plan given as numbers: a Lua file returning { ["<recipe key>"] = machines, ... }
+---(keys as manage/typed_name builds them, e.g. "recipe/iron-plate/normal").
+---@param path string
+---@return AuditPlan
+function M.plan_from_file(path)
+    local x = assert(loadfile(path))()
+    return { name = "file:" .. (path:match("[^/\\]+$") or path), state = "given", x = x }
+end
+
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param name string
+---@return AuditPlan
+function M.plan(prob, structure, name)
+    if name == "strict" then return M.plan_strict(prob, structure) end
+    if name == "sparing" then return M.plan_sparing(prob, structure) end
+    if name == "lax" then return M.plan_lax(prob) end
+    local file = name:match("^file:(.+)$")
+    if file then return M.plan_from_file(file) end
+    return M.plan_shipped(prob, name)
+end
+
+-- ---- ledger -------------------------------------------------------------------
+
+---@class AuditRecipeRow
+---@field index integer
+---@field key string
+---@field label string
+---@field machines number
+---@field idle boolean
+---@field bridge boolean
+---@field line NormalizedProductionLine
+
+---@class AuditMaterial
+---@field key string
+---@field label string
+---@field typed table
+---@field made number Per second, by every running recipe.
+---@field used number
+---@field net number made - used.
+---@field makers { row: AuditRecipeRow, per: number }[] Every placed recipe that makes it.
+---@field users { row: AuditRecipeRow, per: number }[]
+---@field role "input"|"output"|"intermediate"
+---@field status "balanced"|"import"|"export"|"unused"
+---@field share number |net| as a share of the material's own flow.
+---@field scale number |net| as a share of the plan's largest flow (both in the solver's slot units, so kinds compare).
+---@field trace boolean An import / export that is numerical residue: below M.TRACE_SHARE of its own flow, below M.TRACE_SCALE of the plan's, below M.TRACE_ASKED of what was asked, within the solver's feasibility tolerance, or on a material only idle recipes touch.
+
+---@class AuditTarget
+---@field label string
+---@field kind "recipe"|"material"
+---@field role "recipe"|"input"|"output"|"intermediate"|"absent" Where the target sits in the recipe set.
+---@field limit_type string
+---@field required number
+---@field made number Recipe: machines. Material: per second made by placed recipes.
+---@field used number Material targets: per second used by placed recipes.
+---@field imported number Material targets: per second of the target material brought in.
+---@field status "met"|"short"|"over"|"unfilled"|"unknown"
+---@field constraint_key string The constrained recipe / material key, as the solver names it.
+---@field key string? Recipe targets: the recipe key.
+---@field keys table<string, true>? Material targets: the material keys it covers.
+
+---@class AuditLedger
+---@field rows AuditRecipeRow[] Placed recipes, in the order placed.
+---@field bridge_rows AuditRecipeRow[]
+---@field materials table<string, AuditMaterial>
+---@field order string[] Material keys, sorted by label.
+---@field machines number
+---@field running integer
+---@field max_machines number
+---@field targets AuditTarget[]
+---@field slot_weight table<string, number> Physical units per slot unit, per material key.
+
+local ESCAPE_KINDS = { initial_source = true, final_sink = true, shortage_source = true, surplus_sink = true }
+
+---How many physical units per second one "slot unit" of each material is (the
+---solver counts a fluid in tens and heat in 100 kJ, so that one unit weighs the
+---same across kinds). Read off the solver's own build -- the coefficient of a
+---material's escape variable on its own row -- rather than restated here.
+---@param prob AuditProblem
+---@return table<string, number>
+local function slot_weights(prob)
+    local weights = {}
+    local problem = create_problem.create_problem("audit", prob.constraints, prob.lines, nil, {
+        deficit_seeding = false, catalyst_closure = false, reachability_gating = false,
+    })
+    for key, primal in pairs(problem.primals) do
+        if ESCAPE_KINDS[primal.kind] and primal.material then
+            local coefficient = (problem.subject_terms[key] or {})[primal.material]
+            if coefficient and coefficient ~= 0 then weights[primal.material] = math.abs(coefficient) end
+        end
+    end
+    return weights
+end
+
+---The flow of every temperature bridge that lets the consumers of each fluid
+---take as much as possible of what the recipes make of it: a maximum flow from
+---the keys the recipes leave over to the keys they are short of, along the
+---bridges (each one a legal relabelling, of unlimited capacity).
+---@param bridges AuditRecipeRow[]
+---@param net table<string, number> Per material key: made - used by the recipes.
+---@return table<string, number> flows Per bridge key, in the bridge's own rate unit.
+local function bridge_flows(bridges, net)
+    local SOURCE, SINK = 1, 2
+    local node_of, nodes = {}, 2
+    local function node(key)
+        if not node_of[key] then
+            nodes = nodes + 1
+            node_of[key] = nodes
+        end
+        return node_of[key]
+    end
+    -- Edges come in pairs: an odd index is a forward edge, the next one its reverse.
+    local edges, adjacent = {}, {}
+    local function connect(from, to, capacity, row, per)
+        for _, edge in ipairs({ { from = from, to = to, capacity = capacity, flow = 0, row = row, per = per },
+            { from = to, to = from, capacity = 0, flow = 0 } }) do
+            edges[#edges + 1] = edge
+            adjacent[edge.from] = adjacent[edge.from] or {}
+            table.insert(adjacent[edge.from], #edges)
+        end
+    end
+
+    local sorted = {}
+    for _, row in ipairs(bridges) do sorted[#sorted + 1] = row end
+    table.sort(sorted, function(a, b) return a.key < b.key end)
+    local touched, total = {}, 0
+    for _, row in ipairs(sorted) do
+        local from, to = each_in(row.line)[1], each_out(row.line)[1]
+        if from and to then
+            local from_key, to_key = vname(from), vname(to)
+            connect(node(from_key), node(to_key), math.huge, row, from.amount_per_second or 1)
+            touched[from_key], touched[to_key] = true, true
+        end
+    end
+    local keys = {}
+    for key in pairs(touched) do keys[#keys + 1] = key end
+    table.sort(keys)
+    for _, key in ipairs(keys) do
+        local value = net[key] or 0
+        if value > 0 then
+            connect(SOURCE, node(key), value)
+            total = total + value
+        elseif value < 0 then
+            connect(node(key), SINK, -value)
+        end
+    end
+
+    -- Edmonds-Karp: shortest augmenting paths, so it ends whatever the amounts.
+    local tiny = 1e-12 * total
+    while total > 0 do
+        local via, queue, head = { [SOURCE] = 0 }, { SOURCE }, 1
+        while head <= #queue and not via[SINK] do
+            local at = queue[head]
+            head = head + 1
+            for _, index in ipairs(adjacent[at] or {}) do
+                local edge = edges[index]
+                if not via[edge.to] and edge.capacity - edge.flow > tiny then
+                    via[edge.to] = index
+                    queue[#queue + 1] = edge.to
+                end
+            end
+        end
+        if not via[SINK] then break end
+        local amount, at = math.huge, SINK
+        while at ~= SOURCE do
+            local edge = edges[via[at]]
+            amount = math.min(amount, edge.capacity - edge.flow)
+            at = edge.from
+        end
+        at = SINK
+        while at ~= SOURCE do
+            local index = via[at]
+            local edge, partner = edges[index], edges[index % 2 == 1 and index + 1 or index - 1]
+            edge.flow = edge.flow + amount
+            partner.flow = partner.flow - amount
+            at = edge.from
+        end
+    end
+
+    local flows = {}
+    for _, edge in ipairs(edges) do
+        if edge.row then flows[edge.row.key] = edge.flow / edge.per end
+    end
+    return flows
+end
+
+---The books of a plan, from the recipe rates alone.
+---@param prob AuditProblem
+---@param x table<string, number>
+---@return AuditLedger
+function M.ledger(prob, x)
+    local ledger = { rows = {}, bridge_rows = {}, materials = {}, order = {}, machines = 0, running = 0, max_machines = 0, targets = {} }
+    local by_key = {}
+    local max_x = 0
+    for _, line in ipairs(prob.lines) do
+        local v = x[vname(line.recipe_typed_name)] or 0
+        if v > max_x then max_x = v end
+    end
+    -- "Idle" is a label for the reader. The arithmetic below always uses the
+    -- solved rate itself, so a small-but-real recipe in a huge plan is never
+    -- rounded away into a phantom import.
+    local idle_below = math.max(M.IDLE_ABS, max_x * M.IDLE_REL)
+    prob.slot_weight = prob.slot_weight or slot_weights(prob)
+    local weights = prob.slot_weight
+    ledger.slot_weight = weights
+    -- What was asked, in slot units: the largest target, a recipe target counted
+    -- as the largest flow of that recipe at the asked machines.
+    local asked = 0
+    do
+        local lines, kind_weight = {}, {}
+        for _, line in ipairs(prob.all_lines) do
+            lines[vname(line.recipe_typed_name)] = line
+            for _, list in ipairs({ each_in(line), each_out(line) }) do
+                for _, flow in ipairs(list) do kind_weight[flow.type] = kind_weight[flow.type] or weights[vname(flow)] end
+            end
+        end
+        for _, c in ipairs(prob.constraints) do
+            local amount = math.abs(c.limit_amount_per_second or 0)
+            if c.type == "recipe" or c.type == "virtual_recipe" then
+                local line = lines[vname(c)]
+                for _, list in ipairs(line and { each_in(line), each_out(line) } or {}) do
+                    for _, flow in ipairs(list) do
+                        asked = math.max(asked, amount * (flow.amount_per_second or 0) / (weights[vname(flow)] or 1))
+                    end
+                end
+            else
+                asked = math.max(asked, amount / (weights[vname(c)] or kind_weight[c.type] or 1))
+            end
+        end
+    end
+    ledger.asked = asked
+    local residue_flow = M.TRACE_ASKED * asked
+    ---@param line NormalizedProductionLine
+    ---@param rate number
+    ---@return boolean residue Every flow of the recipe at this rate is below the residue level.
+    local function residue_recipe(line, rate)
+        if not (rate <= M.IDLE_MACHINES) then return false end
+        for _, list in ipairs({ each_in(line), each_out(line) }) do
+            for _, flow in ipairs(list) do
+                if rate * (flow.amount_per_second or 0) / (weights[vname(flow)] or 1) >= residue_flow then return false end
+            end
+        end
+        return true
+    end
+
+    local function material(amount)
+        local key = vname(amount)
+        local m = ledger.materials[key]
+        if not m then
+            m = {
+                key = key, label = M.material_label(amount), made = 0, used = 0, net = 0, makers = {}, users = {},
+                typed = {
+                    type = amount.type, name = amount.name, quality = amount.quality,
+                    minimum_temperature = amount.minimum_temperature, maximum_temperature = amount.maximum_temperature,
+                },
+            }
+            ledger.materials[key] = m
+            ledger.order[#ledger.order + 1] = key
+        end
+        return m
+    end
+
+    local function post(row)
+        for _, amount in ipairs(each_in(row.line)) do
+            local m = material(amount)
+            m.users[#m.users + 1] = { row = row, per = amount.amount_per_second or 0 }
+            m.used = m.used + row.machines * (amount.amount_per_second or 0)
+        end
+        for _, amount in ipairs(each_out(row.line)) do
+            local m = material(amount)
+            m.makers[#m.makers + 1] = { row = row, per = amount.amount_per_second or 0 }
+            m.made = m.made + row.machines * (amount.amount_per_second or 0)
+        end
+    end
+
+    for index, line in ipairs(prob.all_lines) do
+        local key = vname(line.recipe_typed_name)
+        local bridge = line.is_bridge == true
+        local row = {
+            index = index, key = key, label = M.recipe_label(line.recipe_typed_name), bridge = bridge, line = line,
+            machines = 0, idle = true,
+        }
+        by_key[key] = row
+        if bridge then
+            ledger.bridge_rows[#ledger.bridge_rows + 1] = row
+        else
+            local rate = math.max(0, x[key] or 0)
+            row.machines, row.idle = rate, not (rate > idle_below) or residue_recipe(line, rate)
+            ledger.rows[#ledger.rows + 1] = row
+            ledger.machines = ledger.machines + rate
+            if not row.idle then ledger.running = ledger.running + 1 end
+            if rate > ledger.max_machines then ledger.max_machines = rate end
+            post(row)
+        end
+    end
+
+    -- A temperature bridge only relabels a fluid (steam made at 165 degrees is
+    -- steam for a consumer that takes 15..1000), so its flow is no decision of
+    -- the plan: it is whatever lets the consumers take the most of what the
+    -- recipes make. Computing it here, instead of reading the solver's own
+    -- bridge variables, keeps the books a function of the recipe rates alone --
+    -- the same shortage is not booked under two names of one fluid.
+    local net = {}
+    for key, m in pairs(ledger.materials) do net[key] = m.made - m.used end
+    local flows = bridge_flows(ledger.bridge_rows, net)
+    for _, row in ipairs(ledger.bridge_rows) do
+        row.machines = flows[row.key] or 0
+        row.idle = not (row.machines > M.IDLE_ABS)
+        post(row)
+    end
+
+    -- A material whose whole throughput is solver residue (it only moved because
+    -- a recipe that is zero at the optimum sits at ~1e-9) is not part of the plan.
+    -- Judged against the largest throughput of its own kind: items, fluids and
+    -- heat (joules) live on very different scales.
+    -- What the solver's convergence test lets a row be off by: its relative
+    -- primal residual is measured against 1 + |right-hand side|, and the
+    -- right-hand side is the targets.
+    local rhs = 0
+    for _, c in ipairs(prob.constraints) do rhs = rhs + (c.limit_amount_per_second or 0) ^ 2 end
+    local feasibility = M.TRACE_FEASIBILITY * M.SOLVE_TOL * (1 + math.sqrt(rhs))
+    -- The plan's own scale: its largest flow, in slot units so that kinds compare.
+    local plan_scale = 0
+    for key, m in pairs(ledger.materials) do
+        local through = math.max(m.made, m.used) / (weights[key] or 1)
+        if through > plan_scale then plan_scale = through end
+    end
+    local largest = {}
+    for _, m in pairs(ledger.materials) do
+        local through = math.max(m.made, m.used)
+        if through > (largest[m.typed.type] or 0) then largest[m.typed.type] = through end
+    end
+    for _, m in pairs(ledger.materials) do
+        m.net = m.made - m.used
+        if #m.makers == 0 then m.role = "input" elseif #m.users == 0 then m.role = "output" else m.role = "intermediate" end
+        local through = math.max(m.made, m.used)
+        local residue = M.RESIDUE_REL * (largest[m.typed.type] or 0)
+        if through <= residue then
+            m.status = "unused"
+        elseif math.abs(m.net) <= M.BALANCE_REL * through or math.abs(m.net) <= residue then
+            m.status = "balanced"
+        elseif m.net < 0 then
+            m.status = "import"
+        else
+            m.status = "export"
+        end
+        m.share = (through > 0) and (math.abs(m.net) / through) or 0
+        m.scale = plan_scale > 0 and (math.abs(m.net) / (weights[m.key] or 1) / plan_scale) or 0
+        local only_idle = true
+        for _, list in ipairs({ m.makers, m.users }) do
+            for _, partner in ipairs(list) do
+                if not partner.row.bridge and not partner.row.idle then only_idle = false end
+            end
+        end
+        m.trace = (m.status == "import" or m.status == "export")
+            and (m.share < M.TRACE_SHARE or m.scale < M.TRACE_SCALE or only_idle or math.abs(m.net) <= feasibility
+                or math.abs(m.net) / (weights[m.key] or 1) < residue_flow)
+    end
+    table.sort(ledger.order, function(a, b)
+        local la, lb = ledger.materials[a].label, ledger.materials[b].label
+        if la ~= lb then return la < lb end
+        return a < b
+    end)
+
+    -- Targets, read the way the solver's own limit row counts them: a recipe
+    -- target is that recipe's machines; a material target is everything that
+    -- supplies the material -- the recipes making it plus any of it brought in.
+    -- What that means depends on where the material sits in the recipe set: on
+    -- a raw input it is an input budget ("feed the factory this much"), anywhere
+    -- else it is a production target.
+    for _, c in ipairs(prob.constraints) do
+        local target = {
+            limit_type = c.limit_type, required = c.limit_amount_per_second, made = 0, imported = 0, used = 0,
+            constraint_key = vname(c),
+        }
+        if c.type == "recipe" or c.type == "virtual_recipe" then
+            target.kind = "recipe"
+            target.label = M.recipe_label(c)
+            local row = by_key[vname(c)]
+            target.made = row and row.machines or 0
+            target.key = vname(c)
+            target.role = row and "recipe" or "absent"
+        else
+            target.kind = "material"
+            target.label = M.material_label(c)
+            target.keys = {}
+            local bare_fluid = c.type == "fluid" and c.minimum_temperature == nil
+            local present, makeable, usable = false, false, false
+            for _, m in pairs(ledger.materials) do
+                local hit
+                if bare_fluid then
+                    hit = m.typed.type == "fluid" and m.typed.name == c.name
+                else
+                    hit = m.key == vname(c)
+                end
+                if hit then
+                    present = true
+                    target.keys[m.key] = true
+                    -- A bridge only relabels a fluid; it makes and uses nothing.
+                    for _, maker in ipairs(m.makers) do
+                        if not maker.row.bridge then
+                            makeable = true
+                            target.made = target.made + maker.row.machines * maker.per
+                        end
+                    end
+                    for _, user in ipairs(m.users) do
+                        if not user.row.bridge then
+                            usable = true
+                            target.used = target.used + user.row.machines * user.per
+                        end
+                    end
+                    if m.status == "import" then target.imported = target.imported - m.net end
+                end
+            end
+            target.role = (not present and "absent") or (not makeable and "input") or (not usable and "output") or "intermediate"
+        end
+        local got = target.made + target.imported
+        local slack = M.TARGET_REL * math.abs(target.required) + M.TARGET_ABS
+        if c.limit_type == "equal" then
+            target.status = (got < target.required - slack) and "short" or ((got > target.required + slack) and "over" or "met")
+        elseif c.limit_type == "lower" then
+            target.status = (got < target.required - slack) and "short" or "met"
+        elseif c.limit_type == "upper" then
+            -- An upper cap is a target the solver fills: under it counts as unfilled.
+            target.status = (got > target.required + slack) and "over" or ((got < target.required - slack) and "unfilled" or "met")
+        else
+            target.status = "unknown"
+        end
+        ledger.targets[#ledger.targets + 1] = target
+    end
+    return ledger
+end
+
+---The imbalanced intermediates of a ledger, largest first.
+---@param ledger AuditLedger
+---@param status "import"|"export"
+---@param traces boolean? true: only the traces. false / nil: everything but the traces.
+---@return AuditMaterial[]
+function M.imbalances(ledger, status, traces)
+    local list = {}
+    for _, key in ipairs(ledger.order) do
+        local m = ledger.materials[key]
+        if m.role == "intermediate" and m.status == status and m.trace == (traces == true) then list[#list + 1] = m end
+    end
+    table.sort(list, function(a, b)
+        if math.abs(a.net) ~= math.abs(b.net) then return math.abs(a.net) > math.abs(b.net) end
+        return a.label < b.label
+    end)
+    return list
+end
+
+---The intermediates a ledger imports, added up in the solver's slot units (an
+---item counts 1, ten fluid units count 1): the one scale on which imports of
+---different materials are compared, as the problem definition does. Traces aside.
+---@param ledger AuditLedger
+---@return number
+function M.import_units(ledger)
+    local total = 0
+    for _, m in ipairs(M.imbalances(ledger, "import")) do
+        total = total - m.net / (ledger.slot_weight[m.key] or 1)
+    end
+    return total
+end
+
+---The surplus a ledger lets out although the recipes could have used it up, in
+---slot units. A surplus at an unavoidable-surplus position is not counted: a
+---plan that feeds such a group has to let something leave. Traces aside.
+---@param ledger AuditLedger
+---@param structure AuditStructure
+---@return number
+function M.surplus_units(ledger, structure)
+    local total = 0
+    for _, m in ipairs(M.imbalances(ledger, "export")) do
+        if not structure.discard[m.key] then total = total + m.net / (ledger.slot_weight[m.key] or 1) end
+    end
+    return total
+end
+
+---How far the material targets of a ledger are from met, in slot units (what
+---bringing the missing amount in directly would add to the imports), and whether
+---a recipe target is missed (nothing brought in can stand in for that).
+---@param ledger AuditLedger
+---@return number gap
+---@return boolean recipe_target_missed
+function M.target_gap(ledger)
+    local gap, recipe_missed = 0, false
+    for _, target in ipairs(ledger.targets) do
+        if target.status ~= "met" then
+            if target.kind == "recipe" then
+                recipe_missed = true
+            elseif target.status == "short" or target.status == "unfilled" then
+                local weight = 1
+                for key in pairs(target.keys or {}) do weight = ledger.slot_weight[key] or 1 end
+                gap = gap + (target.required - target.made - target.imported) / weight
+            end
+        end
+    end
+    return gap, recipe_missed
+end
+
+---Boundary flows that need no justification: inputs nothing placed makes, outputs
+---nothing placed uses.
+---@param ledger AuditLedger
+---@param role "input"|"output"
+---@return AuditMaterial[]
+function M.boundary(ledger, role)
+    local list = {}
+    for _, key in ipairs(ledger.order) do
+        local m = ledger.materials[key]
+        if m.role == role and m.status ~= "unused" and m.status ~= "balanced" then list[#list + 1] = m end
+    end
+    table.sort(list, function(a, b)
+        if math.abs(a.net) ~= math.abs(b.net) then return math.abs(a.net) > math.abs(b.net) end
+        return a.label < b.label
+    end)
+    return list
+end
+
+-- A book counts as lowered, and a machine total as smaller, beyond this share.
+M.IMPROVE_REL = 1e-2
+-- The sparing reference prices a unit of loop-makeup import at this many units
+-- of a surplus the recipes could have used up.
+M.MAKEUP_OVER_SURPLUS = 2 ^ 6
+
+---@class AuditImprovement
+---@field verdict "unavailable"|"none"|"books"|"books_raw"|"machines"|"trade"
+---@field targets_better boolean The tightened plan meets a target the audited plan misses.
+---@field lowered { material: AuditMaterial, status: string, from: number, to: number }[]
+---@field raised { material: AuditMaterial, status: string, from: number, to: number }[] New or larger imbalances (a trade, not an improvement).
+---@field traces_gone integer Trace imbalances of the audited plan that the tightened plan does not have.
+---@field machines_from number
+---@field machines_to number
+---@field raw_more { label: string, from: number, to: number }[] Raw inputs the tightened plan draws more of.
+
+---What the tightened plan (M.plan_tighten) proves about the audited one.
+---"books": some import or surplus shrinks, none grows, and no raw input is drawn
+---in a larger amount. "books_raw": the same, but only by drawing more of some raw
+---input. "machines": the same books run on fewer machines without more of any
+---raw input. "trade": something improves only at the price of something else.
+---"none": nothing to gain. Traces are counted apart and never make a verdict.
+---@param audited AuditLedger
+---@param tightened AuditLedger
+---@param plan AuditPlan The tightened plan.
+---@return AuditImprovement
+function M.improvement(audited, tightened, plan)
+    local result = {
+        verdict = "none", targets_better = false, lowered = {}, raised = {}, raw_more = {}, traces_gone = 0,
+        machines_from = audited.machines, machines_to = tightened.machines,
+    }
+    if plan.state ~= "finished" then
+        result.verdict = "unavailable"
+        return result
+    end
+    local targets_worse = false
+    for i, target in ipairs(audited.targets) do
+        local other = tightened.targets[i]
+        if target.status ~= "met" and other and other.status == "met" then result.targets_better = true end
+        if target.status == "met" and other and other.status ~= "met" then targets_worse = true end
+    end
+    for _, status in ipairs({ "import", "export" }) do
+        for _, m in ipairs(M.imbalances(audited, status)) do
+            local other = tightened.materials[m.key]
+            local from = math.abs(m.net)
+            local to = (other and other.status == status) and math.abs(other.net) or 0
+            if from - to > M.IMPROVE_REL * from then
+                result.lowered[#result.lowered + 1] = { material = m, status = status, from = from, to = to }
+            elseif to - from > M.IMPROVE_REL * from then
+                result.raised[#result.raised + 1] = { material = m, status = status, from = from, to = to }
+            end
+        end
+        for _, m in ipairs(M.imbalances(audited, status, true)) do
+            local other = tightened.materials[m.key]
+            if not (other and other.status == status) then result.traces_gone = result.traces_gone + 1 end
+        end
+        for _, m in ipairs(M.imbalances(tightened, status)) do
+            local before = audited.materials[m.key]
+            if not before or before.status ~= status then
+                result.raised[#result.raised + 1] = { material = m, status = status, from = 0, to = math.abs(m.net) }
+            end
+        end
+    end
+    for _, m in ipairs(M.boundary(tightened, "input")) do
+        local before = audited.materials[m.key]
+        local from = (before and before.status == "import") and -before.net or 0
+        if -m.net - from > M.IMPROVE_REL * math.max(from, -m.net) then
+            result.raw_more[#result.raw_more + 1] = { label = m.label, from = from, to = -m.net }
+        end
+    end
+    local better = #result.lowered > 0 or result.targets_better
+    local fewer_machines = tightened.machines < audited.machines * (1 - M.IMPROVE_REL) - 1e-9
+    if #result.raised > 0 or targets_worse then
+        result.verdict = (better or fewer_machines) and "trade" or "none"
+    elseif better then
+        result.verdict = (#result.raw_more == 0) and "books" or "books_raw"
+    elseif fewer_machines then
+        result.verdict = (#result.raw_more == 0) and "machines" or "trade"
+    end
+    return result
+end
+
+local function close(a, b, rel)
+    return math.abs(a - b) <= rel * math.max(math.abs(a), math.abs(b)) + 1e-9
+end
+
+---Whether two ledgers describe the same plan: same target outcome, same machine
+---total, and the same intermediates out of balance by the same amounts (traces aside).
+---@param a AuditLedger
+---@param b AuditLedger
+---@return boolean
+function M.same_plan(a, b)
+    if not close(a.machines, b.machines, M.SAME_REL) then return false end
+    for i, target in ipairs(a.targets) do
+        local other = b.targets[i]
+        if not other or target.status ~= other.status then return false end
+        if not close(target.made + target.imported, other.made + other.imported, M.SAME_REL) then return false end
+    end
+    for _, status in ipairs({ "import", "export" }) do
+        local la, lb = M.imbalances(a, status), M.imbalances(b, status)
+        if #la ~= #lb then return false end
+        local amounts = {}
+        for _, m in ipairs(la) do amounts[m.key] = m.net end
+        for _, m in ipairs(lb) do
+            if not amounts[m.key] or not close(amounts[m.key], m.net, M.SAME_REL) then return false end
+        end
+    end
+    return true
+end
+
+return M
