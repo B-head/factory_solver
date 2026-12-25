@@ -487,6 +487,54 @@ local function apply_law5a(solution, get_normalized, options)
     options.sink_exclude = solution.law5a.sink
 end
 
+-- A surplus the player allows (Solution.surplus_allowed): "this material may be
+-- left over". The dump of such a material costs the old source tier (1 per slot
+-- unit, sixty-four machines), the price the essential norm puts on a dump the
+-- line set cannot avoid: bookkeeping, not a penalty, so a plan is no longer
+-- scaled up to use the material, and it is still used where that takes few
+-- machines or serves a target. Nothing else about the build changes.
+--
+-- The other side of it: the marked dump is also an outlet for the surpluses
+-- that are NOT marked. Where one of those can be turned into the marked
+-- material, the plan does that instead of letting it out, whatever the machines
+-- (the unmarked one still weighs 65,536 a unit), and can end up larger than the
+-- plan without the marker: 11 of the 345 corpus problems with something to
+-- mark. tests/cases/lp_surplus_allowed.lua pins both sides.
+--
+-- Why a marker per material and not a price for the whole solve: measured on
+-- 2,054 problems (docs/research/surplus-vs-machines.md), the plans that grow
+-- tenfold to remove a surplus mostly do it for ONE material, the price at which
+-- that stops differs from problem to problem by orders of magnitude, and a
+-- lower price for every surplus leaves three to eleven other plans with a
+-- surplus that a few machines would have removed. Which material may be left
+-- over is the player's call, so they name it.
+--
+-- A table, exported as M.surplus_allowance, only so a research probe can
+-- measure another price; nothing changes it in the game.
+local surplus_allowance = {
+    cost = 1,
+}
+
+---Price the dumps the player allows (see surplus_allowance). Works on a copy:
+---the overrides a norm passes in (the essential classification's) are stored
+---on the solution and shared by every rebuild.
+---@param solution Solution
+---@param options table The CreateProblemOptions of this build, completed in place.
+local function apply_surplus_allowed(solution, options)
+    local allowed = solution.surplus_allowed
+    if not allowed or #allowed == 0 then return end
+    local base = options.class_cost and options.class_cost.surplus_sink or create_problem.elastic_cost
+    local mult = surplus_allowance.cost / base
+    local overrides = {}
+    for key, own in pairs(options.surplus_cost_overrides or {}) do overrides[key] = own end
+    for _, typed_name in ipairs(allowed) do
+        local key = tn.typed_name_to_variable_name(typed_name)
+        local own = overrides[key]
+        overrides[key] = own and math.min(own, mult) or mult
+    end
+    options.surplus_cost_overrides = overrides
+end
+
 -- Proportional row reduction: fold provably surplus-free producer/consumer
 -- doubletons out of the LP before the IPM solves it, then reconstruct the
 -- eliminated variables. The IPM works on the smaller reduced problem; the full
@@ -498,6 +546,7 @@ local substitution_enabled = true
 local M = {}
 
 M.essential_tuning = essential_tuning
+M.surplus_allowance = surplus_allowance
 
 ---comment
 ---@return ForceLocalData?
@@ -925,6 +974,11 @@ function M.forwerd_solve(force_data, solution)
                 return
             end
             essential_shape(solution, options, essential_continues)
+        end
+
+        if solution.surplus_allowed then
+            options = options or {}
+            apply_surplus_allowed(solution, options)
         end
 
         solution.problem = create_problem.create_problem(

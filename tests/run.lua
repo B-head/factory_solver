@@ -116,6 +116,7 @@ local case_files = {
     "lp_placement_state_machine",
     "lp_essential_state_machine",
     "lp_paper_targets",
+    "lp_surplus_allowed",
     "lp_mode_compress",
     "lp_cascade",
     "chain_reachability",
