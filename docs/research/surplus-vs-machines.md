@@ -22,6 +22,10 @@ finish at every price and are counted).
    recovers most of the saving.
 4. The hand-built factories do not constrain the price from above. Fifteen of
    the sixteen have no trade at all.
+5. A marker per material ("this may be left over", `Solution.surplus_allowed`,
+   solver side only) recovers the saving where the trade exists, and is not a
+   safe thing to set blindly: the marked dump also becomes the outlet for
+   surpluses that are not marked.
 
 ## The ladder
 
@@ -124,12 +128,57 @@ trim plan) passes. A reference that leaves all sixteen approved plans alone
 could use the ordinary test of 10 times and 10 machines. At 1,024 it would show
 16 such plans, at 4,096 four.
 
+## The marker
+
+`Solution.surplus_allowed` (a list of typed names, `manage/pre_solve.lua`
+`apply_surplus_allowed`) prices the dump of each named material at 1 a unit, the
+price of an unavoidable dump (64 machines), in every build of the solution.
+Nothing in the UI sets it. `tests/cases/lp_surplus_allowed.lua` pins it.
+
+Measured with `--allow 2`: the materials marked are the ones of which the plan
+at 256 lets out more avoidable surplus than the shipped plan, which is what one
+extra solve could offer a player. 345 problems have such a material, none of the
+hand-built ones. The plan at 256 is at least ten times and ten machines smaller
+in 88 of them (the "hint" below; 52 of the 88 have one such material, 17 two,
+the rest three to eight).
+
+| All offered materials marked, the 88 | Price 4 | Price 1 (built) | Price 2^-10 |
+| --- | --- | --- | --- |
+| recovers 90% or more of the reduction | 83 | 82 | 82 |
+| 50% to 90% | 3 | 4 | 4 |
+| under 50% | 2 | 2 | 2 |
+| lets out over 1.5 times the surplus of the plan at 256 | 3 | 4 | 8 |
+
+None of the 88 grows, none stays unfinished, none imports more. The price of a
+marked dump hardly matters. The two that recover little have a plan at 256 that
+also buys cheaper makeup, which the marker does not touch (`seed_40` up
+srnuclear: 3,954 machines to 1,411, the plan at 256 has 7; `seed_36` cycle_scc
+cyconly: unchanged). With only the best single material marked: 59 / 19 / 10.
+
+The other 257 problems (smaller trades): 213 recover 90% or more of what there
+is to recover. **Eleven plans grow**, by 1.2 to 16.7 times (`seed_49` cycle
+trecipe_con h48: 107.5 machines to 1,797 with `mukmoux-food-01` marked, the plan
+at 256 has 10.8). In all eleven the unmarked surplus shrinks and the marked one
+grows: the barrel surplus of `seed_49` (0.062 a second, still worth 65,536
+machines a unit) is turned into 9.5 a second of the marked material. A marker is
+an outlet for everything that can be made into the marked material. Price 4
+does not help (ten plans grow, nine of them the same).
+
+Under the `legacy` norm the same markers make the plan at least ten times
+smaller in 33 of the 88, three times in 7, slightly in 12, leave 30 alone and
+make three larger (`seed_148` cycle tnetneg h24: 1.35 machines to 68.5 while the
+import halves). In the remaining three the legacy plan without markers runs
+nothing and misses its target; with them two meet it (`seed_74` cycle tnetneg
+h24 and h48) and one still does not. The legacy plan was already small in most
+of the 88.
+
 ## Open
 
 - Which plan is better in a given problem is not decided by any of this. The
   only answers known are the sixteen approved plans and one judgement by eye.
-- A material the player marks as free to leave was measured at one price (256)
-  and one material at a time.
+- The marker is not audited (no sheet reads `surplus_allowed`), has no UI, and
+  was not run in the game. Whether marking the other surplus as well undoes the
+  growth of the eleven plans was not measured.
 - Two problems do not finish at some rung: pyanodon `seed_124` cycle tnetneg h48
   down to 4,096, and `seed_73` cycle ttrapdown h48 from 4,096 down.
 - The rework plans (`rework_trade`, an avoidable surplus turned into an
