@@ -7,6 +7,7 @@
 --        ( --dir <dir> | --dump <file> | --bundle <file> [--name "<Solution>"] )...
 --        [--corpus <label>] [--shard <i>/<n>] [--ladder <log2,log2,...>]
 --        [--flat] [--makeup-follows] [--places <log2>] [--only <file of problem ids>]
+--        [--allow <log2> [--allow-costs <cost,cost,...>] [--allow-norms <norm,norm,...>]]
 --
 --   --ladder   log2 of the waste-dump price of each rung, in the build's cost
 --              units per slot unit (shipped: 10, i.e. elastic_cost = 2^10; a
@@ -26,6 +27,17 @@
 --              <log2> lets an avoidable surplus out: that position alone at
 --              the rung's price, every other one at the shipped price ("what
 --              does allowing a surplus of just this material do").
+--   --allow    after the ladder, the shipped marker Solution.surplus_allowed
+--              (manage/pre_solve.lua apply_surplus_allowed) at the shipped
+--              prices: the candidates are the materials of which the rung
+--              <log2> plan lets out more avoidable surplus than the shipped
+--              (rung 10) plan -- what one extra solve would offer a player.
+--              One solve with all of them marked per cost of --allow-costs
+--              (the price of a marked dump per slot unit; default "1", the
+--              shipped value), and one per candidate marked alone at the first
+--              cost. --allow-norms repeats the unmarked and the all-marked
+--              solve under other norms (default none), with the same
+--              candidates. Needs rungs 10 and <log2> in the ladder.
 --   --only     a file of problem ids (one per line, "<corpus>/<stem>"): skip
 --              every other problem.
 --
@@ -59,6 +71,7 @@ end
 local out_path, corpus, shard_i, shard_n = nil, nil, 1, 1
 local ladder = { 10, 8, 6, 4, 2, 0, -2, -4, -6 }
 local flat, makeup_follows, places_rung, only = false, false, nil, nil
+local allow_rung, allow_costs, allow_norms = nil, { 1 }, {}
 ---@type (fun(): AuditProblem)[]
 local loaders = {}
 
@@ -85,6 +98,13 @@ do
             flat = true
         elseif a == "--makeup-follows" then
             makeup_follows = true
+        elseif a == "--allow" then
+            allow_rung = assert(tonumber(value()), "--allow wants a log2")
+        elseif a == "--allow-costs" then
+            allow_costs = {}
+            for item in value():gmatch("[^,]+") do allow_costs[#allow_costs + 1] = assert(tonumber(item), "bad cost " .. item) end
+        elseif a == "--allow-norms" then
+            for item in value():gmatch("[^,]+") do allow_norms[#allow_norms + 1] = item end
         elseif a == "--places" then
             places_rung = assert(tonumber(value()), "--places wants a log2")
         elseif a == "--only" then
@@ -159,15 +179,17 @@ create_problem.create_problem = function(name, constraints, lines, x, options)
     return shipped_create(name, constraints, lines, x, options)
 end
 
----One run of the shipped pump on the "essential" norm.
+---One run of the shipped pump.
 ---@param prob AuditProblem
 ---@param classification table? solution.essential of an earlier run of the same problem.
+---@param norm string? Default "essential".
+---@param allowed TypedName[]? Solution.surplus_allowed.
 ---@return AuditPlan plan
 ---@return table? classification
-local function solve(prob, classification)
+local function solve(prob, classification, norm, allowed)
     local solution = {
         name = "frontier", constraints = prob.constraints, production_lines = {},
-        solver_state = "ready", solver_norm = "essential",
+        solver_state = "ready", solver_norm = norm or "essential", surplus_allowed = allowed,
     }
     if classification then
         solution.essential = {
@@ -254,6 +276,7 @@ end
 ---the materials a plan lets out when it does not work the target's output on.
 ---@param prob AuditProblem
 ---@return table record
+---@return table<string, table> typed_of Material key -> its typed name, for every material of the ledger.
 local function placement(prob)
     local ledger = A.ledger(prob, {})
     local outputs = {} -- recipe key -> material keys it makes
@@ -291,7 +314,9 @@ local function placement(prob)
         end
     end
     table.sort(queue)
-    return { tag = "problem", id = prob.id, corpus = prob.corpus, group = prob.group, targets = json.array(targets), fed = json.array(queue), recipes = #ledger.rows }
+    local typed = {}
+    for key, m in pairs(ledger.materials) do typed[key] = m.typed end
+    return { tag = "problem", id = prob.id, corpus = prob.corpus, group = prob.group, targets = json.array(targets), fed = json.array(queue), recipes = #ledger.rows }, typed
 end
 
 -- ---- main ----------------------------------------------------------------------
@@ -305,14 +330,19 @@ for index, load in ipairs(loaders) do
             if not ok then
                 out:write(json.encode({ id = prob.id, error = "structure: " .. tostring(structure) }), "\n")
             else
-                out:write(json.encode(placement(prob)), "\n")
+                local head, typed_of = placement(prob)
+                out:write(json.encode(head), "\n")
                 local classification = nil
-                local function run(tag, rung, price, place)
+                local function run(tag, rung, price, place, norm, allowed)
                     surplus_price = price
-                    makeup_factor = makeup_follows and (2 ^ rung / create_problem.elastic_cost) or nil
+                    makeup_factor = (price and makeup_follows) and (2 ^ rung / create_problem.elastic_cost) or nil
                     local started = os.clock()
                     local plan
-                    plan, classification = solve(prob, classification)
+                    if norm and norm ~= "essential" then
+                        plan = solve(prob, nil, norm, allowed)
+                    else
+                        plan, classification = solve(prob, classification, nil, allowed)
+                    end
                     surplus_price, makeup_factor = nil, nil
                     local record = read(prob, structure, plan)
                     record.id, record.corpus, record.group = prob.id, prob.corpus, prob.group
@@ -331,6 +361,39 @@ for index, load in ipairs(loaders) do
                         if shipped then return math.min(shipped, mult) end
                         return mult
                     end)
+                end
+                if allow_rung and at_rung[allow_rung] and at_rung[10] then
+                    -- What one extra solve offers: the materials the cheaper
+                    -- plan lets out more of than the shipped plan does.
+                    local shipped_units, candidates = {}, {}
+                    for _, export in ipairs(at_rung[10].exports) do shipped_units[export.key] = export.units end
+                    for _, export in ipairs(at_rung[allow_rung].exports) do
+                        if not export.unavoidable and typed_of[export.key]
+                            and export.units > (shipped_units[export.key] or 0) * 1.01 + 1e-9 then
+                            candidates[#candidates + 1] = export.key
+                        end
+                    end
+                    table.sort(candidates)
+                    if #candidates > 0 then
+                        local all = {}
+                        for i, key in ipairs(candidates) do all[i] = typed_of[key] end
+                        local shipped_cost = pre_solve.surplus_allowance.cost
+                        for _, cost in ipairs(allow_costs) do
+                            pre_solve.surplus_allowance.cost = cost
+                            run("allow-all", cost, nil, table.concat(candidates, " "), nil, all)
+                        end
+                        pre_solve.surplus_allowance.cost = allow_costs[1]
+                        if #candidates > 1 then
+                            for _, key in ipairs(candidates) do
+                                run("allow-one", allow_costs[1], nil, key, nil, { typed_of[key] })
+                            end
+                        end
+                        for _, norm in ipairs(allow_norms) do
+                            run("base:" .. norm, allow_costs[1], nil, nil, norm, nil)
+                            run("allow-all:" .. norm, allow_costs[1], nil, table.concat(candidates, " "), norm, all)
+                        end
+                        pre_solve.surplus_allowance.cost = shipped_cost
+                    end
                 end
                 if places_rung and at_rung[places_rung] then
                     local mult = 2 ^ places_rung / create_problem.elastic_cost
