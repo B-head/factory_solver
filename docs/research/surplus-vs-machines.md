@@ -1,0 +1,137 @@
+# Surplus against machines
+
+How many machines the `essential` norm spends on removing an avoidable surplus,
+measured by solving every corpus problem at a ladder of prices for that surplus.
+See [import-vs-fabricate.md](import-vs-fabricate.md) for the earlier price
+experiments and [README.md](README.md#evidence-tags) for the evidence tags.
+
+Everything here is **Measured** on 2026-12-26 at `00aa658` with
+`tests/research/probe_surplus_frontier.lua` (LuaJIT, 1,678 pyanodon and 360 Space
+Age explorer dumps plus the 16 hand-built factories; 2,052 of the 2,054 problems
+finish at every price and are counted).
+
+## Current understanding
+
+1. Single problems have a cliff: a small surplus let out removes most of the
+   machines. The cliff sits at a different price in every problem, so no price
+   separates the two kinds of plan for the whole corpus.
+2. A lower price for the whole solve changes three to eleven plans slightly for
+   every plan it shrinks tenfold, and those slight changes are surpluses that
+   more raw input would have removed.
+3. The trade usually hangs on one material. Letting that material alone out
+   recovers most of the saving.
+4. The hand-built factories do not constrain the price from above. Fifteen of
+   the sixteen have no trade at all.
+
+## The ladder
+
+The price of a waste dump is `2^r` per slot unit (shipped: `r = 10`). A machine
+costs `2^-6`, so rung `r` lets a unit of avoidable surplus out rather than spend
+more than `2^(r+6)` machines on removing it. An unavoidable-surplus position
+keeps its shipped price or the rung's, whichever is lower. Every solve runs
+through the shipped pump (`manage/pre_solve.forwerd_solve`); only the price that
+reaches `create_problem` is replaced.
+
+Loop makeup has to move with the rung (`--makeup-follows`, a unit of makeup
+stays worth 64 units of surplus). With the makeup price left alone, a cheaper
+surplus also means "let far more out to buy less makeup": 18 to 30 plans grow
+(pyanodon `seed_18` cycle tnetneg h48: 7 machines become 407 and 732 units/s of
+surplus appear, to save 0.39 units/s of makeup). With makeup following, none do.
+
+| Machines a unit of surplus is worth | Unchanged | Changed, under 3x | 3x smaller or more | 10x and 10 machines smaller | Hand-built plans changed |
+| --- | --- | --- | --- | --- | --- |
+| 65,536 (shipped) | 2,052 | 0 | 0 | 0 | 0 |
+| 16,384 | 2,003 | 38 | 7 | 4 | 0 |
+| 4,096 | 1,934 | 85 | 14 | 18 | 0 |
+| 1,024 | 1,829 | 145 | 25 | 53 | 0 |
+| 256 | 1,651 | 244 | 69 | 88 | 0 |
+| 64 | 1,478 | 348 | 99 | 127 | 1 |
+
+"3x smaller or more" excludes the next column. At 4,096 one further plan grows
+by more than 1.1 times.
+
+The hand-built plan that changes at 64 is *Begining*: the 36 machines that work
+0.5/s of copper ore through to research become 0.2 machines that mine the ore
+and let it out (71.6 machines per unit). 36 is the approved plan, so the price
+cannot go below 72 machines per unit. Nothing bounds it from above.
+
+## Cliffs
+
+Of the 88 plans that shrink tenfold at 256 machines per unit (median factor 36,
+twelve above 1,000):
+
+- 65 make at least 90% of the reduction (in logarithm) in a single rung.
+- The largest step is at 16,384 for 4 of them, at 4,096 for 14, at 1,024 for 35
+  and at 256 for 35.
+- A unit of surplus let out saves between 195 and several thousand machines
+  (median 1,505, upper quartile 6,896).
+- The surplus let out is small: median 0.8 units/s, three quarters under 1.8.
+
+The factor by which the 401 changed plans shrink has no gap either: 105 under
+1.1, 106 up to 2, 33 up to 3, 69 up to 10, 40 up to 30, 23 up to 100, 7 up to
+300, 6 up to 1,000 and 12 above.
+
+Whether the material let out is made from the target's own output or is a
+by-product beside it does not separate the cases (makeup price fixed, plans at
+least three times smaller at 256: 77 downstream only, 57 by-product only, 23
+both).
+
+Examples, shipped plan against the cheaper one:
+
+- pyanodon `seed_53` cycle tnetneg h48 (one machine of `battery-mk01`): 9,363
+  machines with no surplus against 8.4 machines that let out 3.8/s of creosote.
+  The large plan makes about 620 times the target recipe's battery output with
+  another recipe, to use up what the creosote is turned into.
+- pyanodon `seed_117` cycle ttrapdown h48 (`crco-alloy` 1/s): 876,340 machines
+  against 276.5 that let out 2,500/s of cold clean air.
+- pyanodon `seed_26` cycle trecipe_con h24 (one machine of a recipe that makes
+  biomass): 4,405 machines against the one target machine, whose whole product
+  is let out. This is the *Begining* shape, and the large plan is the one that
+  does something.
+- pyanodon `seed_150` cycle tnetneg h48: 537,320 machines, 119,330 at 16,384 and
+  92,412 at 4,096 and below. The maintainer had judged by eye that only a very
+  large plan is plausible here.
+
+## One material
+
+For every plan at least 1.5 times smaller at 256 (219, makeup price fixed), each
+material the cheaper plan lets out was priced at 256 alone, the others at the
+shipped price (`--places 2`).
+
+| Share of the reduction one material recovers | All 219 | The 87 that shrink tenfold |
+| --- | --- | --- |
+| 90% or more | 159 | 60 |
+| 50% to 90% | 34 | 18 |
+| under 50% | 26 | 9 |
+
+In 99 of the 219 the cheaper plan lets out one material only. Where it lets out
+several, usually one matters (`seed_144` cycle tnetneg h24: arthropod blood
+alone takes 4,747 machines to 5.1, guts or brain alone leave 4,747).
+
+## What the audit says
+
+The plans at 256 under the triage of `tests/audit` (rules as at `00aa658`):
+OK 1,779, REVIEW 173, NG 102, against 1,878 / 175 / 1 for the shipped price.
+101 of the NG are `improvable_with_raw` (a surplus more raw input removes; these
+plans are a median 2.5 times smaller than the shipped ones). REVIEW does not
+shrink, it changes kind: `out_of_scale` 65 to 22, `surplus_trade` 2 to 52,
+`improvable_at_scale` 0 to 26. All sixteen hand-built plans stay OK.
+
+Used as a reference plan instead, the plan at 256 shows 35 shipped plans the
+triage calls OK that are 10 to 237 times larger than it. The trim plan sees most
+of them, but its scale test is set to 300 times so that *Begining* (36 times its
+trim plan) passes. A reference that leaves all sixteen approved plans alone
+could use the ordinary test of 10 times and 10 machines. At 1,024 it would show
+16 such plans, at 4,096 four.
+
+## Open
+
+- Which plan is better in a given problem is not decided by any of this. The
+  only answers known are the sixteen approved plans and one judgement by eye.
+- A material the player marks as free to leave was measured at one price (256)
+  and one material at a time.
+- Two problems do not finish at some rung: pyanodon `seed_124` cycle tnetneg h48
+  down to 4,096, and `seed_73` cycle ttrapdown h48 from 4,096 down.
+- The rework plans (`rework_trade`, an avoidable surplus turned into an
+  unavoidable one on more machines) are mostly untouched by this price: 47 of
+  the 67 flagged for nothing else are the same plan at 256.

@@ -25,6 +25,7 @@ and did not help.
 | Soft gate in shipped paths | The extra price does not improve quality | [import](import-vs-fabricate.md#soft-gate) |
 | Observe-price in shipped paths | Cannot see dumps through free ports; matched 14 of 16 shared problems | [import](import-vs-fabricate.md#observe-price) |
 | Raising `target_cost` | Unnecessary once the target is locked by a constraint | [import](import-vs-fabricate.md#target-rescue) |
+| One lower price for an avoidable surplus (`essential`) | Per plan shrunk tenfold, 3 to 11 others change slightly; at 256 machines per unit the audit's NG goes from 1 to 102 | [surplus](surplus-vs-machines.md#the-ladder) |
 | Removing dump variables by reachability | Together with the import gate it removes both alternatives | [necessity](elastic-necessity.md#the-principle) |
 
 ### Placement
