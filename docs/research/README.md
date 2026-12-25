@@ -27,6 +27,8 @@ By topic:
 - [placement.md](placement.md): the two "Sparse" norms, and deficit detection
 - [import-vs-fabricate.md](import-vs-fabricate.md): prices, target rescue, and the
   core open question
+- [surplus-vs-machines.md](surplus-vs-machines.md): what removing an avoidable
+  surplus costs in machines, and where
 - [norms.md](norms.md): L1, L2, L-infinity and channel merging
 - [reference-and-cascade.md](reference-and-cascade.md): the executable definition and
   its approximations
