@@ -39,10 +39,14 @@ local function migrate_typed_names(payload)
     for _, constraint in ipairs(payload.constraints) do
         tn.typed_name_migration(constraint)
     end
+    for _, typed_name in ipairs(payload.surplus_allowed or {}) do
+        tn.typed_name_migration(typed_name)
+    end
 end
 
 ---Encode a list of Solutions into a shareable string.
----Only user-input fields (name, constraints, production_lines) are serialized;
+---Only user-input fields (name, constraints, production_lines, solver_norm,
+---surplus_allowed) are serialized;
 ---solver-derived data (quantity_of_machines_required, problem, raw_variables,
 ---solver_state) is reconstructed on import via the on_tick solve pump. The one
 ---exception is a FROZEN solution (solver_state == "freeze"): its machine
@@ -64,6 +68,9 @@ function M.encode(solutions)
             -- gives the solution the default of a new one (manage/save.lua
             -- M.import_solution, M.default_solver_norm).
             solver_norm = solution.solver_norm,
+            -- Likewise the materials the player allows to be left over. Older
+            -- versions of the mod ignore the field.
+            surplus_allowed = solution.surplus_allowed,
         }
     end
     local envelope = {
@@ -131,6 +138,18 @@ function M.decode(s)
             if n ~= "l1" and n ~= "l2" and n ~= "l2_baseline" and n ~= "linf" and n ~= "legacy" and n ~= "cascade"
                 and n ~= "batch" and n ~= "smart" and n ~= "essential" then
                 return nil, { "factory-solver-import-error-structure" }
+            end
+        end
+        -- Optional "may be left over" markers: a list of typed names.
+        if payload.surplus_allowed ~= nil then
+            if type(payload.surplus_allowed) ~= "table" then
+                return nil, { "factory-solver-import-error-structure" }
+            end
+            for _, typed_name in pairs(payload.surplus_allowed) do
+                if type(typed_name) ~= "table" or type(typed_name.type) ~= "string"
+                    or type(typed_name.name) ~= "string" then
+                    return nil, { "factory-solver-import-error-structure" }
+                end
             end
         end
         migrate_typed_names(payload)

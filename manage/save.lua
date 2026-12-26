@@ -267,6 +267,11 @@ function M.reinit_force_data(force_index)
                 end
             end
 
+            for _, typed_name in ipairs(solution.surplus_allowed or {}) do
+                tn.typed_name_migration(typed_name)
+            end
+            solution.surplus_baseline = nil
+
             -- Phase 4 / 5 (fluid temperature dimension) changed the LP variable
             -- name format for fluids. Any cached Problem holds variable keys in
             -- the old format and would silently mismatch the next solve. Discard
@@ -321,34 +326,44 @@ function M.reinit_force_data(force_index)
     ---@diagnostic enable: inject-field
 end
 
+---@param solution Solution
+local function resetup_solution_metatable(solution)
+    if solution.problem then
+        problem_generator.setup_metatable(solution.problem)
+        -- The reduced problem (proportional row reduction) is a second
+        -- Problem riding on solution.problem; it needs its metatable
+        -- re-attached too so a solve resumed after load can call its
+        -- generate_* / make_* methods.
+        if solution.problem.reduced then
+            problem_generator.setup_metatable(solution.problem.reduced)
+        end
+    end
+    -- The baseline held aside by an in-flight L2 mode compression
+    -- (manage/pre_solve.lua M.l2_compress_step) is a third Problem; it
+    -- needs its metatable back so a restore after load can serve
+    -- filter_result / UI reads.
+    local lc = solution.l2_compress
+    if lc and lc.saved and lc.saved.problem then
+        problem_generator.setup_metatable(lc.saved.problem)
+    end
+    -- The base answer held by an in-flight sparse placement
+    -- (manage/pre_solve.lua M.placement_step) is a Problem too.
+    local pm = solution.placement
+    if pm and pm.saved and pm.saved.problem then
+        problem_generator.setup_metatable(pm.saved.problem)
+    end
+end
+
 ---comment
 ---@param force_data ForceLocalData
 function M.resetup_force_data_metatable(force_data)
     if force_data then
         for _, solution in pairs(force_data.solutions) do
-            if solution.problem then
-                problem_generator.setup_metatable(solution.problem)
-                -- The reduced problem (proportional row reduction) is a second
-                -- Problem riding on solution.problem; it needs its metatable
-                -- re-attached too so a solve resumed after load can call its
-                -- generate_* / make_* methods.
-                if solution.problem.reduced then
-                    problem_generator.setup_metatable(solution.problem.reduced)
-                end
-            end
-            -- The baseline held aside by an in-flight L2 mode compression
-            -- (manage/pre_solve.lua M.l2_compress_step) is a third Problem; it
-            -- needs its metatable back so a restore after load can serve
-            -- filter_result / UI reads.
-            local lc = solution.l2_compress
-            if lc and lc.saved and lc.saved.problem then
-                problem_generator.setup_metatable(lc.saved.problem)
-            end
-            -- The base answer held by an in-flight sparse placement
-            -- (manage/pre_solve.lua M.placement_step) is a Problem too.
-            local pm = solution.placement
-            if pm and pm.saved and pm.saved.problem then
-                problem_generator.setup_metatable(pm.saved.problem)
+            resetup_solution_metatable(solution)
+            -- The plan a marked solution is compared with is solved by the same
+            -- pump and can be in flight across a save too.
+            if solution.surplus_baseline then
+                resetup_solution_metatable(solution.surplus_baseline)
             end
         end
     end
@@ -728,6 +743,7 @@ function M.import_solution(solutions, payload)
         -- not was written by another tool (or before the setting existed),
         -- and is a new solution here like any other.
         solver_norm = payload.solver_norm or M.default_solver_norm,
+        surplus_allowed = payload.surplus_allowed and payload.surplus_allowed[1] and payload.surplus_allowed or nil,
     }
     solutions[new_solution_name] = solution
 
@@ -846,6 +862,45 @@ end
 ---@param norm SolverNorm
 function M.update_solver_norm(solution, norm)
     solution.solver_norm = norm
+    solution.solver_state = "ready"
+end
+
+---Whether the player allows `typed_name` to be left over (Solution.surplus_allowed).
+---@param solution Solution
+---@param typed_name TypedName
+---@return boolean
+function M.is_surplus_allowed(solution, typed_name)
+    return fs_util.find(solution.surplus_allowed or {}, function(value)
+        return tn.equals_typed_name(value, typed_name)
+    end) ~= nil
+end
+
+---Allow a material to be left over, or stop allowing it, and re-arm a solve.
+---The name is the one of the material's row, so a fluid carries the temperature
+---it is made at (what a product slot shows), not a consumer's accepted range.
+---@param solution Solution
+---@param typed_name TypedName
+---@param allowed boolean
+function M.set_surplus_allowed(solution, typed_name, allowed)
+    local list = solution.surplus_allowed or {}
+    local pos = fs_util.find(list, function(value)
+        return tn.equals_typed_name(value, typed_name)
+    end)
+    if (pos ~= nil) == allowed then
+        return
+    end
+
+    if pos then
+        table.remove(list, pos)
+    else
+        -- A fresh copy: the caller's table is usually an element's tags.
+        table.insert(list, tn.create_typed_name(typed_name.type, typed_name.name, typed_name.quality,
+            typed_name.minimum_temperature, typed_name.maximum_temperature))
+    end
+    -- nil, not {}: "nothing allowed" has one form, which the solve and the
+    -- comparison test for.
+    solution.surplus_allowed = list[1] and list or nil
+
     solution.solver_state = "ready"
 end
 

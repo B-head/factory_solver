@@ -548,7 +548,98 @@ local M = {}
 M.essential_tuning = essential_tuning
 M.surplus_allowance = surplus_allowance
 
----comment
+-- The norms whose plan a marked dump price can reach. The others settle the
+-- surpluses before any price is read: l1 / l2_baseline / linf build no dump for
+-- a position outside the law5a family, l2 locks every violation at its least
+-- amount, batch / smart place their escapes by necessity. Under those a marker
+-- changes nothing (tests/cases/lp_surplus_allowed.lua pins which is which).
+local surplus_allowed_norms = { legacy = true, essential = true }
+
+---Whether the solution's norm lets Solution.surplus_allowed have an effect.
+---@param solution Solution
+---@return boolean
+function M.honors_surplus_allowed(solution)
+    return surplus_allowed_norms[solution.solver_norm or "legacy"] == true
+end
+
+---The "without the marker" plan a solution still needs solved, or nil. A
+---solution that allows a surplus is compared with the plan it would have had
+---without (manage/report.lua compare_with_surplus_baseline), so once it has
+---settled, the same constraints and lines are solved once more with
+---surplus_allowed left out. That second Solution (Solution.surplus_baseline) is
+---driven by the same pump, cold: it is the plan the player gets by not marking
+---anything, whatever the marked plan went through before.
+---
+---It is created here and dropped by the next forwerd_solve of the solution
+---itself (any edit re-arms "ready", and a solution that needs solving always
+---goes first), so it never outlives the plan it is compared with and never sees
+---lines edited halfway. Its constraints and lines are the solution's own tables,
+---which the pump only reads. A frozen solution has no baseline (its counts did
+---not come from this solver), and neither has one whose norm ignores the marker.
+---@param solution Solution
+---@return Solution?
+function M.surplus_baseline_need(solution)
+    if not solution.surplus_allowed or solution.solver_state == "freeze"
+        or not M.honors_surplus_allowed(solution) then
+        return nil
+    end
+    local baseline = solution.surplus_baseline
+    if not baseline then
+        ---@type Solution
+        baseline = {
+            name = solution.name,
+            constraints = solution.constraints,
+            production_lines = solution.production_lines,
+            quantity_of_machines_required = {},
+            solver_state = "ready",
+            solver_norm = solution.solver_norm,
+            is_surplus_baseline = true,
+        }
+        -- The classification depends on the lines alone; the solve cycle's own
+        -- decisions (open / paper) belong to the marked plan and stay behind.
+        local es = solution.essential
+        if es and not es.job then
+            baseline.essential = {
+                structure = es.structure, sides = es.sides, work = es.work,
+                shortage = es.shortage, surplus = es.surplus, derived = es.derived,
+            }
+        end
+        solution.surplus_baseline = baseline
+    end
+    if baseline.solver_state == "ready" or baseline.solver_state == "calculating" then
+        return baseline
+    end
+    return nil
+end
+
+-- What a settled baseline is read for: its counts, against the lines they
+-- belong to. Everything else a solve leaves behind is dropped.
+local surplus_baseline_kept = {
+    name = true, constraints = true, production_lines = true,
+    quantity_of_machines_required = true, inactive_recipe_variables = true,
+    solver_state = true, solver_norm = true, is_surplus_baseline = true,
+}
+
+---Strip a baseline that has settled down to what the comparison reads: a
+---finished solve's Problem and packed variables are the bulk of a Solution, and
+---this one is never warm-started from.
+---@param baseline Solution
+---@return boolean settled False while its solve is still running.
+function M.settle_surplus_baseline(baseline)
+    if baseline.solver_state == "ready" or baseline.solver_state == "calculating" then
+        return false
+    end
+    local dropped = {}
+    for key in pairs(baseline) do
+        if not surplus_baseline_kept[key] then dropped[#dropped + 1] = key end
+    end
+    for _, key in ipairs(dropped) do baseline[key] = nil end
+    return true
+end
+
+---The next solution to advance by one tick: any solution that needs solving,
+---and only when there is none, the baseline of a solution that allows a surplus
+---(M.surplus_baseline_need; `is_surplus_baseline` tells the two apart).
 ---@return ForceLocalData?
 ---@return Solution?
 function M.find_the_need_for_solve()
@@ -566,6 +657,17 @@ function M.find_the_need_for_solve()
 
         ::continue::
     end
+    for _, force in pairs(game.forces) do
+        local force_data = storage.forces[force.index]
+        if force_data then
+            for _, solution in pairs(force_data.solutions) do
+                local baseline = M.surplus_baseline_need(solution)
+                if baseline then
+                    return force_data, baseline
+                end
+            end
+        end
+    end
     return nil, nil
 end
 
@@ -574,6 +676,9 @@ end
 ---@param solution Solution
 function M.forwerd_solve(force_data, solution)
     local bonuses = force_data.research_bonuses
+
+    -- The plan is about to change, so the one it was compared with is stale.
+    solution.surplus_baseline = nil
 
     -- Normalized lines are needed by create_problem on a "ready" rebuild and by
     -- the two-pass diagnose below. Compute lazily and share the result so a tick

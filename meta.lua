@@ -241,9 +241,29 @@ __factory_solver__storage = {}
 ---@field placement PlacementState?  In-flight sparse elastic placement (manage/pre_solve.lua M.placement_step / solver/placement.lua), for solver_norm == "batch" / "smart": the all-elastic L2 base solve is held as the physical guard reference, then the L2 re-solves restricted to a sparse escape placement (Phase-I-measured or statically derived from the necessity law), widening on a guard failure. nil before the base solve; a "done" sentinel once settled. Plain tables (while in flight it carries the base Problem; manage/save.lua re-attaches its metatable on load).
 ---@field pm_restart boolean?  Internal flag: set when the placement re-arms solver_state="ready", so the rebuild keeps the in-flight placement state AND the settled target rescue instead of dropping them as it would for a fresh edit (same preserve-list role as lf_restart / lc_restart / ll_restart).
 ---@field law5a {hatch: table<string, true>, sink: table<string, true>}?  Strict law5a family-placement exclusions, cached per solution for solver_norm == "l1" / "l2_baseline" / "linf": every material row of every violation group whose base is NOT in the law5a family (SCC-unit members + multi-output junction outputs, solver/placement.lua M.law5a_placement) loses both its |shortage_source| import hatch and its |surplus_sink| dump escape via CreateProblemOptions.hatch_exclude / sink_exclude. Structural (depends only on the lines / constraints), so it survives every restart within a pipeline and is dropped on a fresh "ready" alongside the other per-norm state.
----@field surplus_allowed TypedName[]?  Materials the player allows to be left over (manage/pre_solve.lua apply_surplus_allowed): the dump of each is priced as bookkeeping instead of as waste, in every build of the solution, so no plan is scaled up to use the material. A fluid is named with the temperature of its row. Nothing in the UI sets it yet. nil = none.
+---@field surplus_allowed TypedName[]?  Materials the player allows to be left over (manage/pre_solve.lua apply_surplus_allowed): the dump of each is priced as bookkeeping instead of as waste, in every build of the solution, so no plan is scaled up to use the material. A fluid is named with the temperature of its row. Set from the UI through save.set_surplus_allowed. nil = none (never an empty list).
 ---@field essential EssentialState?  Essential-set classification of the line set (manage/pre_solve.lua essential_gate / M.essential_step, solver/essential_set.lua), for solver_norm == "essential": which intermediates may legitimately be imported / dumped, as the shaping of the build, plus where the current solve cycle stands (M.essential_plan_step). The classification is keyed by the line-set structure it was computed for, so it survives every re-solve (and a norm switch) until a line changes; while a classification job is in flight it holds the job instead. Plain tables, storage-safe.
+---@field surplus_baseline Solution?  The same constraints and lines solved without `surplus_allowed`, for the results panel to compare with (manage/pre_solve.lua M.surplus_baseline_need, manage/report.lua compare_with_surplus_baseline). Created once the solution itself has settled, dropped by its next solve; while its own solver_state is "ready" / "calculating" the comparison is still being computed. Shares the solution's `constraints` / `production_lines` tables.
+---@field is_surplus_baseline boolean?  Set on a `surplus_baseline` itself, so the tick pump can tell it from a solution the player sees.
 ---@field es_restart boolean?  Internal flag: set when the essential norm's plan step re-arms solver_state="ready", so the rebuild keeps the cycle's decisions (EssentialState.open / paper) instead of dropping them as it would for a fresh edit. Unlike the other restart flags it is NOT on the target rescue's preserve list: each of these re-solves is a new baseline and gets its own rescue.
+
+---@class SurplusComparison  manage/report.lua compare_with_surplus_baseline; every field but `status` is set only on "ready".
+---@field status "unsupported"|"calculating"|"failed"|"ready"  "unsupported": the solution's norm ignores the marker. "failed": one of the two plans did not converge.
+---@field machines_before number?
+---@field machines_after number?
+---@field is_larger boolean?  The marker made the plan larger (docs/research/surplus-vs-machines.md: it is also an outlet for surpluses that are not marked).
+---@field power_before number?
+---@field power_after number?
+---@field products SurplusComparisonFlow[]?
+---@field ingredients SurplusComparisonFlow[]?
+
+---@class SurplusComparisonFlow
+---@field typed_name TypedName
+---@field before number  Per second, never negative.
+---@field after number
+---@field change number  The absolute difference over the larger of the two.
+---@field is_allowed boolean
+---@field order integer
 
 ---@class EssentialState
 ---@field structure EssentialStructure  The line-set structure this state belongs to -- the cache key: every "essential" rebuild compares the structure of a plain build against it and re-classifies on a difference.

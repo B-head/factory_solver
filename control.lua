@@ -287,6 +287,21 @@ script.on_event(defines.events.on_tick, function(event)
     if force_data and solution then
         pre_solve.forwerd_solve(force_data, solution)
 
+        -- The baseline of a solution that allows a surplus is not on screen
+        -- itself: only the comparison in the results panel reads it, once it
+        -- has settled, so its ticks rebuild nothing else.
+        if solution.is_surplus_baseline then
+            if pre_solve.settle_surplus_baseline(solution) then
+                for _, player in pairs(game.players) do
+                    local window = player.gui.screen["factory_solver_main_window"]
+                    if window then
+                        fs_util.dispatch_to_subtree(window, "on_surplus_baseline_settled")
+                    end
+                end
+            end
+            return
+        end
+
         for _, player in pairs(game.players) do
             local window = player.gui.screen["factory_solver_main_window"]
             if window then
