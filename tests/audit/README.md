@@ -801,6 +801,40 @@ that is this audit's reading, and so is every number below.
   does. Seven of the 285 sheets A to C passed fail it (space-age `seed_1
   both_recipe vin_sin trecipe_con h12` is case 34), and 278 pass.
 
+**What it moved** (all 9,796 problems generated again, both norms; the record
+is below):
+
+- `essential`: 500 `REVIEW` become 222. The excuse turns 277 sheets from
+  `REVIEW` to `OK`: 134 where the smaller plans do without none of the audited
+  plan's surpluses, 143 by the half. They carried `out_of_scale` (132),
+  `rework_trade` (74, and three more together with a scale finding),
+  `scale_vs_import` (51) and `scale_vs_surplus` (17). No `NG` appears.
+- `legacy`: 472 `REVIEW` become 331. The excuse turns 139 sheets to `OK` (51
+  `rework_trade`, 43 `scale_vs_import`, 29 `out_of_scale`, 15
+  `scale_vs_surplus`, one with two of them), takes a type off six `REVIEW`
+  sheets that keep another, and off 81 sheets that are `NG` for another reason.
+  The 2,082 `NG` are the same sheets.
+- Six more sheets changed, all on the quality corpora and none by a rule: one
+  `essential` sheet and three `legacy` ones went from `REVIEW` to `OK`, one
+  `legacy` sheet the other way, and one `NG` sheet gained a type ("Run-to-run
+  noise").
+- Condition D holds back seven `essential` and three `legacy` sheets that A to
+  C would pass, and keeps `out_of_scale` on 17 `legacy` sheets that are `NG`
+  because they buy more makeup than the reference (so the reference brings
+  less in, and does without a surplus besides).
+- Condition A decided nothing. No `essential` plan is out of scale next to its
+  keep plan. Ten `legacy` plans are, and none of them has a scale finding the
+  rest of the excuse would have dropped (seven read `OK`, three are `NG` for
+  another reason).
+- The 222 `essential` sheets left: 120 turn one surplus into another and end
+  with 50 to 99% of the smaller plan's total, 51 end with the same or more, 28
+  use up the product where the lean plan lets it leave (C), 7 fail D, and 16
+  have a finding the ruling does not touch (`import_trade` 7, `target_not_met`
+  6, `makeup_vs_surplus`, `surplus_trade`, and one whose keep plan is not
+  available).
+- The 16 hand-built factories read `OK` under both norms as before, and KEEP
+  says `NO SMALLER PLAN` on all 32 sheets.
+
 **Does the marker reach the smaller plan?** The ruling rests on it, so it was
 measured (`tests/research/probe_marker_reach.lua`): on each of the 500
 problems, the materials the smaller plan of the sheet lets out in a larger
@@ -821,7 +855,9 @@ leaves alone save fewer than 64 machines per unit of surplus they would let
 out (pyanodon `seed_26 cycle_recipe vex_sex trecipe_con h48`: 589 machines
 instead of 1 to use up 10/s of biomass, 58.8 a unit), so at that price the
 large plan is still the cheaper one. With the marker nearly free every plan
-moves, and 445 arrive. The plans that grow are the known side of a marker (it
+moves, and 445 arrive. Of the 278 sheets that read `OK` now, the shipped
+marker brings 159 down, 51 part of the way, leaves 55 alone and makes 13
+larger; nearly free, 257, 12, 0 and 9. The plans that grow are the known side of a marker (it
 is an outlet for everything that can be made into the marked material). The
 audit does not read the marker, and nothing in the rules depends on this
 table; it says how far the condition of the ruling holds in the mod as shipped.
@@ -967,6 +1003,12 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   (pyanodon `seed_111 cycle_recipe vex_sex trecipe_con h48`: 464.3 machines
   let out 10 units/s in all where the strict plan, on 17 machines, lets out
   208 of molten salt at an unavoidable-surplus position). They read `REVIEW`.
+- **KEEP excuses, it never accuses.** Like LEAN it is read only to drop a
+  finding. Seven `legacy` plans that read `OK` are out of scale next to their
+  keep plan: they run ten times the machines and more to draw less raw input,
+  inside the same imports and surpluses. TIGHTEN holds the raw inputs and so
+  calls that no improvement, and no rule weighs raw input against machines.
+  No `essential` plan is in that position.
 - **The marker is not audited.** The ruling passes large plans because the
   smaller one is a marker away. Whether it is depends on the price the mod puts
   on a marked surplus: as shipped, marking what the smaller plan lets out
@@ -1043,6 +1085,55 @@ So the `OK` and `REVIEW` counts of the two quality corpora are good to a few
 sheets, and a difference between two audits there has to be held against the
 references' states in the facts files (`state` and `targets_ok` of `strict`,
 `sparing`, `lax`) before it is read as the effect of a change.
+
+## Record (2026-12-27)
+
+Tree: 1c934f8 plus the ruling of 2026-12-27 (the KEEP reference, the second
+excuse of R7 and the third of R8, with condition D). Data as in the record of
+2026-12-26. LuaJIT, four processes, both norms in one pass; about 100 minutes
+with the seventh reference plan. No problem failed.
+
+| Problems | `essential` | `legacy` |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 1,971 / 67 / 0 | 1,442 / 72 / 524 |
+| Second explorer set, 3,623 | 3,546 / 77 / 0 | 2,735 / 114 / 774 |
+| Third explorer set, 4,135 | 4,057 / 78 / 0 | 3,206 / 145 / 784 |
+| All, 9,796 | 9,574 / 222 / 0 | 7,383 / 331 / 2,082 |
+| Hand-built factories, 16 | 16 / 0 / 0 | 16 / 0 / 0 |
+
+`OK` / `REVIEW` / `NG` of the triage. Finding types of the 222 `essential`
+sheets that are `REVIEW`: `rework_trade` 150, `out_of_scale` 48,
+`scale_vs_import` 15, `import_trade` 7, `target_not_met` 6, `scale_vs_surplus`
+4, `surplus_trade` 2, `makeup_vs_surplus` 1.
+
+The KEEP block over the 9,796 `essential` sheets: `NO SMALLER PLAN` 9,663, `A
+SMALLER PLAN INSIDE THE SAME BOOKS` 120, `not computed` 6 (the target is
+missed), `not available` 7; 249 needed the priced solve. Over the `legacy`
+sheets: 8,040, 1,561, 193 and 2, with 293 priced. No `essential` plan is out of
+scale next to its keep plan; ten `legacy` plans are (pyanodon-new `seed_163
+cycle_scc vex_sex ttrapdown h24`: 1.5 million machines where 114,005 keep the
+same books, by drawing more raw input, which TIGHTEN does not allow and no rule
+faults).
+
+Calibration: 155 of 155 cases, and the expected finding types on every case
+that asks for one. Headless suite 331 of 331; the language server reports
+nothing new in `tests/audit` (six warnings in the new
+`tests/research/probe_marker_reach.lua`, of the kinds its sibling probes carry).
+
+**A reviewer on the new sheets.** Before condition D was added, Sonnet read 30
+of the 500 sheets (a seeded draw: 14 the excuse had turned `OK`, 16 still
+`REVIEW`, each of the four kinds A to C leave among them) with this rubric and
+`JUDGE.md`, in 7 sessions and 863,597 tokens: 123 thousand a session, 29
+thousand a sheet, against 17 thousand in the record of 2026-12-23 (the sheets
+carry two more reference blocks, and the rubric is 70 kB). It gave the
+triage's verdict on 29, with the same finding types and all eleven `read`
+fields right, and `OK` on all 14 of the new `OK` sheets. On the thirtieth
+(quality `seed_141`, a `rocket-part [rare]` target no placed recipe makes or
+uses) it said `NG target_missed` where the triage says `REVIEW target_not_met`:
+R2 did not say which of the two a target is that no recipe touches, and does
+now. None of the 30 is one of the seven sheets D holds back, so no model has
+read a sheet where D decides. At that cost the 222 sheets left would take
+about 6.4 million tokens.
 
 ## Record (2026-12-26, after the ruling)
 
