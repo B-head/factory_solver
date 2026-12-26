@@ -305,6 +305,7 @@ __factory_solver__storage = {}
 ---@field phase "stage1"|"resolve"|"restore"|"done"  Which rescue stage the next finished solve belongs to. "resolve" is the budget-locked re-solve at ship costs; "restore" is the plain re-solve when stage 1 found no headroom; "done" is the settled sentinel.
 ---@field t0 number?  The baseline target relaxation that triggered the rescue.
 ---@field budget number?  The locked sum(elastic) cap (stage-1 optimum plus margin), threaded into every later rebuild as create_problem's target_budget. nil when no rescue was needed or no headroom was found.
+---@field retried ("stage1"|"resolve"|"restore")?  The stage that was re-armed for a cold-started second solve after its first one did not converge (manage/pre_solve.lua M.target_rescue_retry). One retry per stage.
 
 ---@class ObservePriceState
 ---@field phase "observe"|"verify"|"finalize"|"done"  Which loop stage the next finished solve belongs to. "finalize" is the single cheap-import-only solve when nothing qualifies to fabricate; "done" is the settled sentinel.

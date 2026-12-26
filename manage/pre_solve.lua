@@ -1069,6 +1069,11 @@ function M.forwerd_solve(force_data, solution)
     if solution.solver_state == "finished" and M.target_rescue_step(solution) then
         return
     end
+    -- A rescue stage that did not converge is solved once more from a cold
+    -- start before anything downstream gets to see the failure.
+    if M.target_rescue_retry(solution) then
+        return
+    end
 
     local norm = solution.solver_norm or "legacy"
     if norm == "cascade" then
@@ -1412,6 +1417,48 @@ function M.target_rescue_step(solution)
     -- stands and the downstream loops may proceed on it this tick.
     rescue.phase = "done"
     return false
+end
+
+---Give a rescue stage that did not converge a second, cold-started solve.
+---
+---The rescue's stages are warm-started (target_rescue_step keeps
+---solution.raw_variables), which saves iterations as long as it works. But
+---each stage follows a build with ANOTHER objective -- stage 1 (targets only)
+---the baseline at ship costs, "resolve" / "restore" (ship costs again) stage 1
+----- so the seed is an optimum of the wrong problem: a boundary point off the
+---new build's central path. Mostly the solver walks back from there. Where the
+---baseline gave the target up and the plan that meets it is very large, it
+---does not: on quality-module recycling chains (targets of one rare item per
+---second, plans of 10^3 .. 10^8 machines) stage 1 ended "singular" or ran to
+---the iteration limit from the warm seed and finished in about 25 iterations
+---from a cold one (8 of 400 such explorer problems under the essential norm,
+---2026-12-26; the same reason M.linf_step and M.essential_plan_step solve
+---their stages cold).
+---
+---A solve that fails hands back no variables (linear_programming.solve), so
+---re-arming the same phase IS the cold start. Once per phase: a stage that
+---fails cold as well stands as it is, as before, and whatever the norm does
+---about a failed solve happens then. A solve that finishes never gets here,
+---so every plan that came out before comes out the same.
+---@param solution Solution
+---@return boolean restarted
+function M.target_rescue_retry(solution)
+    local state = solution.solver_state
+    if state == "ready" or state == "calculating" or state == "finished" then return false end
+    local rescue = solution.target_rescue
+    if not rescue then return false end
+    local phase = rescue.phase
+    if phase == "done" then return false end
+    if rescue.retried == phase then return false end
+    -- sumneko-lua does not narrow a string-literal union on an early return,
+    -- so `phase` still reads as including "done" here.
+    ---@diagnostic disable-next-line: assign-type-mismatch
+    rescue.retried = phase
+    solution.tr_restart = true
+    solution.solver_state = "ready"
+    solution.solver_iteration = nil
+    solution.raw_variables = nil
+    return true
 end
 
 ---Advance the L-infinity ("leveled") two-stage min-max one step after a finished

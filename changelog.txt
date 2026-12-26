@@ -57,6 +57,12 @@ Date: ????
       still applied, so it concluded the target was unreachable and restored
       the collapsed answer. The measurement solve now runs target-only,
       exactly as it does under the other norms.
+    - A solution could end with no plan at all ("singular" or "unfinished")
+      when the lexicographic target rescue had to win back a target the first
+      solve had given up -- seen on quality-module recycling chains that need
+      very many machines per unit of the target. Each rescue solve starts from
+      the previous solve's answer; one that does not converge from there is
+      now solved once more from a fresh start.
 ---------------------------------------------------------------------------------------------------
 Version: 0.8.2
 Date: 2026-07-09
