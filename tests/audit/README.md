@@ -142,7 +142,7 @@ apart, and both are `NG`.
 | `make_batches.lua` | CLI: packs sheets into batch files, one per reviewer session. |
 | `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers, and the reviewer's reading of each sheet vs. the facts; report and TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
-| `calibration_cases.lua` | The 155 calibration cases and why each answer is known. |
+| `calibration_cases.lua` | The 157 calibration cases and why each answer is known. |
 | `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
 | `json_read.lua` | Small JSON reader for facts and verdict lines. |
 | `RUBRIC.md`, `JUDGE.md` | What the reviewer reads. |
@@ -285,7 +285,7 @@ lua tests/audit/aggregate.lua --sheets cal --verdicts sonnet=judge_cal/out --exp
 ```
 
 The sheets are blind (`calibration/c017`: no problem name, no plan name) and
-shuffled. `calibration_cases.lua` holds 155 cases; the `origin` of each says why
+shuffled. `calibration_cases.lua` holds 157 cases; the `origin` of each says why
 its answer is known:
 
 | Origin | Cases | Why the answer is known |
@@ -295,12 +295,13 @@ its answer is known:
 | `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
 | `sabotage` | 18 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve). 17 `NG`; one corpus plan at half scale is `REVIEW` (nothing on its sheet meets the target without importing a makeable material). |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
-| `corpus` | 100 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asks for, and where a reference that brings no more in does without the surplus. 43 `OK`, 32 `NG`, 25 `REVIEW`. |
+| `corpus` | 102 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all". 51 `OK`, 32 `NG`, 19 `REVIEW`. |
 
 The answers of the `corpus`, `deviation`, `sabotage` and `threshold` cases are the
 rubric's own: they say what the rules give when read by hand, and move when a rule
 moves (the rulings of 2026-12-22 changed 13 of them, the rework rule one, the
-ruling of 2026-12-26 three, the ruling of 2026-12-27 twelve). Only
+ruling of 2026-12-26 three, the ruling of 2026-12-27 twelve, the two further
+rulings of that day seven). Only
 `approved` and `known_defect` are answers from outside the rubric.
 
 A case lists every finding type the rules give, not only the one it is known for,
@@ -747,7 +748,8 @@ that is this audit's reading, and so is every number below.
     without none of the audited plan's surpluses (the audited plan only keeps
     in what the other lets out; `weighed: surplus_kept`), or the audited plan
     lets out at most half as much in all, counted over every position
-    (`weighed: surplus_halved`; the half is `EXCESS_CUT`).
+    (`weighed: surplus_halved`; the half is `EXCESS_CUT`). The half went the
+    same day: see "Two more rulings of 2026-12-27".
   - *C. The smaller plan does not hand the product on.* The lean plan lets no
     target material out that the audited plan uses up, and neither does the
     reference the finding names.
@@ -863,6 +865,62 @@ audit does not read the marker, and nothing in the rules depends on this
 table; it says how far the condition of the ruling holds in the mod as shipped.
 
 
+## Two more rulings of 2026-12-27
+
+**The questions.** The first ruling left 222 `essential` sheets `REVIEW`, and
+two kinds of them were put to the maintainer the same day: the 120 plans that
+turn one surplus into another and end with less in all, but not with half; and
+the 28 that use up the product a target asks for where a smaller plan hands it
+on. The answers (in translation): "The 120 do not look like a defect of the
+solver, so they are OK. As for the product of a target: planning a factory that
+uses the target up as a raw material is one of the uses of this tool, so a plan
+that uses the target up is OK at any stage." The other kinds (the same total or
+more; a reference on the same imports that does without a surplus; findings the
+ruling does not touch) were not ruled on.
+
+**What changed.** Only `triage.lua`, the rubric and the calibration key. No
+sheet or facts file changes, so the sheets of the record below are the ones of
+the first run of the day, read again.
+
+- *B has no half.* Where a smaller trim or lean plan does without one of the
+  audited plan's surpluses, the audited plan has to let out less than that plan
+  in all, as the sheet prints the two totals: `x0.99 of that` or less
+  (`weighed: surplus_less`, which replaces `surplus_halved`). `x1.00` is as
+  much, and fails. `EXCESS_CUT` is no longer read here.
+- *A plan that hands the product on is no yardstick.* Condition C of the first
+  round is gone, and turned around: a lean plan that lets a target material out
+  where the audited plan uses it up is not weighed in B (the trim plan, which
+  never does so, decides alone), and a reference that exports a target material
+  the audited plan does not export in that amount is not asked for the old
+  condition D.
+- The old D is condition **C** in the rubric now; nothing else about it changed.
+- Casebook: cases 24 (fuel oil canned, three quarters as much left) and 30 (the
+  briquettes used up on 3,362.7 machines) moved from `REVIEW` to `OK`.
+  Calibration: seven keys moved to `OK` (c052, c080, c122, c125, c143, c146,
+  c154), c114 lost its `rework_trade`, and two threshold cases were added: c156
+  (`x0.99`, `OK`) and c157 (`x1.00`, `REVIEW`); 157 cases.
+
+**What it moved** (the 19,592 sheets of the first run, read again):
+
+- `essential`: 222 `REVIEW` become 82. 116 of the 120 plans that end with less
+  read `OK`; the other four also have a clean reference on their imports that
+  does without one of their surpluses (C), and stay. 24 of the 28 plans that
+  use the product up read `OK`; of the other four, three let out as much as
+  their trim plan or more (pyanodon `seed_143 cycle_scc vex_sex tnetneg h24`,
+  `x1.00`, is c157) and one keeps a `surplus_trade`. No `NG` appears.
+- `legacy`: 331 `REVIEW` become 264. 67 sheets turn `OK`, three `REVIEW` sheets
+  lose their `rework_trade` and keep another finding, and 45 `NG` sheets lose a
+  type. The 2,082 `NG` are the same sheets.
+- The kinds that were not ruled on read as before: the 51 `essential` plans
+  that end with the same total or more, the 7 the old D held back, and the 16
+  with a finding the rulings do not touch are all still `REVIEW`. No sheet went
+  from `OK` to another verdict.
+- The 82 `essential` sheets left: 54 let out as much as a smaller plan or more
+  (51 and 3), 11 fail C (7 and 4), 17 have a finding the rulings do not touch
+  (`import_trade` 7, `target_not_met` 6, `surplus_trade` 2, `makeup_vs_surplus`
+  1, and one whose keep plan is not available).
+
+
 ## What the thresholds are
 
 | Constant | Value | Meaning |
@@ -884,7 +942,7 @@ table; it says how far the condition of the ruling holds in the mod as shipped.
 | `audit_lib.CAP_EPS` | 1e-5 | TIGHTEN, TRIM, LEAN and KEEP: head-room on the cap of an audited import or surplus, as small as the interior-point method takes. |
 | `audit_lib.LEAN_FLOW_COST` | 2^-20 | LEAN: what a unit of raw input, of an import inside its cap or of surplus costs, against 2^-6 for a machine: 16,384 units a second weigh what one machine does, so the plan is the one with the fewest machines. |
 | (R7's first excuse, from the above) | 10, 300 | The audited plan must not be `OUT_OF_SCALE` next to LEAN, and LEAN must be `OUT_OF_SCALE` (a clean reference) or `EXTREME_SCALE` (one that imports a makeable material) next to the reference. |
-| (R7's second excuse and R8's third, from the above) | 10, 0.5 | The audited plan must not be `OUT_OF_SCALE` next to KEEP; where a smaller trim or lean plan does without one of its surpluses, every surplus of the audited plan together must be at most `EXCESS_CUT` of that plan's; a clean reference that brings no more in must do without none of them, with no number (see "The ruling of 2026-12-27"). |
+| (R7's second excuse and R8's third, from the above) | 10 | The audited plan must not be `OUT_OF_SCALE` next to KEEP; where a smaller trim or lean plan does without one of its surpluses, every surplus of the audited plan together must print as less than that plan's (`x0.99 of that` or under: no number of the audit's, the print's two decimals); a clean reference that brings no more in must do without none of them (see "The ruling of 2026-12-27" and "Two more rulings of 2026-12-27"). |
 | `triage` `EDGE` (local) | 1e-6 | Every threshold above is inclusive within this relative tolerance, far below what a sheet prints: half of a printed total must not miss the number it equals by the last bit of a double. |
 
 They were set by reading real sheets, not derived, and none of the numbers is the
@@ -984,25 +1042,33 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   meet the target with 12.75 units/s let out, and TRIM has nothing to switch
   off). Whether "far out of scale next to LEAN" should be a `REVIEW` like
   `scale_vs_surplus` was not asked.
-- **The second excuse stops where the ruling does, and the line is this
-  audit's.** The maintainer ruled on the plan that leaves nothing over. The
-  audit also passes a plan that lets something else out when that is at most
-  half as much in all, and leaves `REVIEW` every plan that turns one surplus
-  into another without getting that far (171 `essential` plans, 51 of them
-  with the same total or a larger one) and every plan that uses up the product
-  where a smaller plan hands it on (28). At "any less" instead of "half", 120
-  more sheets would read `OK`; at "nothing else at all", 150 fewer. The totals
-  are counted in the solver's units over every position, the
-  unavoidable-surplus ones included, so a plan that trades a barrel for ten
-  units of gas counts as leaving the same over.
-- **Condition D knows no "half".** Against a reference that brings no more in,
-  the excuse holds only when that reference lets out everything the audited
-  plan does. The sheet prints no total over every position for a reference
-  plan, so the half that B allows next to the trim and lean plans cannot be
-  read there. Two of the seven sheets D holds back would pass with it
-  (pyanodon `seed_111 cycle_recipe vex_sex trecipe_con h48`: 464.3 machines
-  let out 10 units/s in all where the strict plan, on 17 machines, lets out
-  208 of molten salt at an unavoidable-surplus position). They read `REVIEW`.
+- **The second excuse stops where the rulings do.** The maintainer ruled on
+  the plan that leaves nothing over, on the plan that turns one surplus into
+  another and ends with less, and on the plan that uses the product of a
+  target up. The audit leaves `REVIEW` every plan that turns one surplus into
+  another and ends with as much or more (54 `essential` plans; pyanodon
+  `seed_88 cycle_recipe vex_sex trecipe_con h24` runs 1,956 machines where 1.5
+  do). "Less" is read off the print, so the smallest difference that counts is
+  the one between `x0.99` and `x1.00`. The totals are counted in the solver's
+  units over every position, the unavoidable-surplus ones included, so a plan
+  that trades a barrel for ten units of gas counts as leaving the same over.
+- **Where the lean plan hands the product on, B rests on the trim plan.** The
+  lean plan is the one smaller plan that may run other recipes more, and it is
+  not weighed when it lets a target material out. The trim plan can only
+  switch machines off, so a smaller plan that keeps the product inside by
+  another route is seen by neither. A lean plan that holds the target
+  materials would be the exact yardstick; it would be an eighth reference
+  plan and a new sheet for every problem.
+- **Condition C knows no "less in all".** Against a reference that brings no
+  more in, the excuse holds only when that reference lets out everything the
+  audited plan does. The sheet prints no total over every position for a
+  reference plan, so what B allows next to the trim and lean plans cannot be
+  read there. 11 `essential` sheets are held back by C alone, and some of them
+  let out less in all than the reference that holds them (pyanodon `seed_111
+  cycle_recipe vex_sex trecipe_con h48`: 464.3 machines let out 10 units/s in
+  all where the strict plan, on 17 machines, lets out 208 of molten salt at an
+  unavoidable-surplus position). No ruling was given on this kind, and they
+  read `REVIEW`.
 - **KEEP excuses, it never accuses.** Like LEAN it is read only to drop a
   finding. Seven `legacy` plans that read `OK` are out of scale next to their
   keep plan: they run ten times the machines and more to draw less raw input,
@@ -1085,6 +1151,37 @@ So the `OK` and `REVIEW` counts of the two quality corpora are good to a few
 sheets, and a difference between two audits there has to be held against the
 references' states in the facts files (`state` and `targets_ok` of `strict`,
 `sparing`, `lax`) before it is read as the effect of a change.
+
+## Record (2026-12-27, after the two further rulings)
+
+Tree: 07eae18 plus the two further rulings of 2026-12-27 (B without the half,
+plans that hand the product on not weighed). The sheets and facts are the ones
+of the record below, read again by the new `triage.lua`; nothing was solved
+again.
+
+| Problems | `essential` | `legacy` |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 2,015 / 23 / 0 | 1,461 / 53 / 524 |
+| Second explorer set, 3,623 | 3,592 / 31 / 0 | 2,753 / 96 / 774 |
+| Third explorer set, 4,135 | 4,107 / 28 / 0 | 3,236 / 115 / 784 |
+| All, 9,796 | 9,714 / 82 / 0 | 7,450 / 264 / 2,082 |
+| Hand-built factories, 16 | 16 / 0 / 0 | 16 / 0 / 0 |
+
+`OK` / `REVIEW` / `NG` of the triage. Finding types of the 82 `essential`
+sheets that are `REVIEW`: `rework_trade` 36, `out_of_scale` 31, `import_trade`
+7, `target_not_met` 6, `surplus_trade` 2, `makeup_vs_surplus` 1,
+`scale_vs_import` 1, `scale_vs_surplus` 1. Of the 264 `legacy` sheets:
+`surplus_trade` 78, `makeup_vs_scale` 68, `makeup_vs_surplus` 66,
+`import_vs_scale` 24, `import_trade` 15, `improvable_at_scale` 12,
+`target_not_met` 6, `out_of_scale` 4, `rework_trade` 2, `scale_vs_import` 1.
+
+Against the record below: 140 `essential` and 67 `legacy` sheets go from
+`REVIEW` to `OK`, 4 `REVIEW` sheets and 45 `legacy` `NG` sheets lose a finding
+type, and nothing else moves.
+
+Calibration: 157 of 157 cases, and the expected finding types on every case
+that asks for one. Headless suite 331 of 331; the language server reports
+nothing new. No reviewer has read a sheet under these two rulings.
 
 ## Record (2026-12-27)
 
