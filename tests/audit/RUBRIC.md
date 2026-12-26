@@ -482,7 +482,7 @@ That is section 2's "what not importing costs": no finding from this reference.
 
 *The second excuse: the size is what leaving less over costs.* A reference that
 would give one of these two findings and is not excused above gives none when
-all of A, B and C hold:
+all of A, B, C and D hold:
 
 - **A. The audited plan is at the floor of its own books.** KEEP's headline is
   `NO SMALLER PLAN`; or it is `A SMALLER PLAN INSIDE THE SAME BOOKS` and its
@@ -507,6 +507,17 @@ all of A, B and C hold:
   says `(none)`. And the reference in question exports no intermediate tagged
   `TARGET MATERIAL` that section C of the sheet does not show the audited plan
   exporting in at least that amount.
+- **D. A reference that brings no more in lets out all that the audited plan
+  does.** D only asks something of a reference that is clean and whose `import
+  total` line says `difference 0` or a difference below 0: that reference is
+  itself a smaller plan on the audited plan's imports, and B has not looked at
+  it. Take every `EXPORT` entry of section C of the sheet. Each has to stand in
+  the reference's `exported intermediates` list, with an amount at least as
+  large as the entry's. Then the audited plan only keeps in what the reference
+  lets out, and D holds. An entry that is missing from the list, or stands
+  there with a smaller amount, is a surplus the reference does without: D
+  fails, whatever the two totals say. A reference that is not clean, or whose
+  `import total` line shows a difference above 0, passes D.
 
 With A, a plan that is much smaller than the audited one brings more in or lets
 more out, of some material. With B, the smaller plans on the audited plan's own
@@ -514,8 +525,10 @@ imports are the ones that let more out. That is section 2's "what leaving less
 over costs": no finding from this reference. Where B fails, the audited plan
 has turned one leftover into another without getting the total down to half;
 where C fails, the smaller plan is small because it lets the product leave that
-the audited plan uses up. Neither is what the ruling was given on, and the
-finding stands.
+the audited plan uses up; where D fails, the reference shows a plan that brings
+no more in, runs a tenth of the machines, and gets by without a surplus the
+audited plan lets out. None of the three is what the ruling was given on, and
+the finding stands.
 
 Go on to the next reference; another one may still give a finding.
 
@@ -596,11 +609,11 @@ that merely looks strange.
 
 ## 6. Casebook
 
-Thirty-three plans with their verdicts. Cases 1-4 are hand-built factories whose
+Thirty-four plans with their verdicts. Cases 1-4 are hand-built factories whose
 plans the maintainer pins as regression baselines, and known regressions of them.
 Cases 10 and 11 are other solvers' plans for two more of those factories, and
 case 15 is a baseline spoiled on purpose. The rest are from the random sample
-problems (cases 21, 23, 29, 30, 31, 32 and 33 are another solver's plans). All are decided by the
+problems (cases 21, 23, 29, 30, 31, 32, 33 and 34 are another solver's plans). All are decided by the
 rules above, and the numbers are the ones the sheets print.
 
 **Case 1 - quality loop, approved (OK).** Target: up to 0.5/s of epic circuits.
@@ -729,8 +742,8 @@ machines and 265.3 more". The second excuse holds. A: KEEP says `NO SMALLER
 PLAN`. B: TRIM and LEAN both say "surpluses of the audited plan it does without:
 (none)" (the audited plan lets nothing out; the lean plan lets out 4.501
 units/s of steel plate, copper plate and gear wheels). C: LEAN says "target
-materials it lets out: (none)", and STRICT exports nothing. No finding from
-STRICT; next to LAX the plan is x13.6, not far out of scale; next to TRIM
+materials it lets out: (none)", and STRICT exports nothing. D: STRICT brings
+more in (`difference +0.9`), so D asks nothing of it. No finding from STRICT; next to LAX the plan is x13.6, not far out of scale; next to TRIM
 x147.4, not far out of scale. OK. The 265 extra machines are what it takes to
 leave nothing over on 0.6 shotguns a second; the plan that lets the plate out is
 one marker away. Case 21 is the other side of the pair with STRICT.
@@ -1020,7 +1033,8 @@ machines and 250.1 more": under x10, so 2 fails and the first excuse does not
 hold. The second: A - KEEP says `NO SMALLER PLAN`. B - TRIM and LEAN both say
 "surpluses of the audited plan it does without: (none)" (they let out the soil
 and 5.8 and 6.3 units/s more). C - LEAN says "target materials it lets out:
-(none)", and STRICT exports nothing. No finding. OK. Of the x14.1 between the
+(none)", and STRICT exports nothing. D - STRICT's `import total` line shows a
+difference above 0: it brings more in, and D asks nothing of it. No finding. OK. Of the x14.1 between the
 audited plan and STRICT, x9.27 is what making the comb costs and x1.52 is what
 keeping biomass and zinc in costs.
 
@@ -1039,7 +1053,8 @@ it does without: caged-zungror 0.34/s -> 0/s (gone) [CONSUMABLE]; zungror 0.21/s
 -> 0/s (gone) [CONSUMABLE]", so its last line decides: "every surplus, the
 unavoidable-surplus positions included: 3.6 units/s (the audited plan: 0.75
 units/s, x0.21 of that)", at most x0.50; LEAN lists the same two and says `x0.16
-of that`. C - "target materials it lets out: (none)". No finding from STRICT;
+of that`. C - "target materials it lets out: (none)". D - STRICT brings more
+in (`difference +0.2282`). No finding from STRICT;
 LAX (x10.8) is not clean and not far out of scale; TRIM (x23.1) is not far out
 of scale. R8: 1-3 hold, and the product excuse holds (1.273). OK. Rendering the
 animal leaves 3.6 units/s of guts, meat and bones; the plan feeds them to
@@ -1064,6 +1079,33 @@ with 53/s of hydrogen chloride to let out: more, not less, even though that
 surplus sits where something has to leave. (R8: 1-3 hold, but the product excuse
 does - the work also makes 10.67/s of `trits-pup` - so R8 gives no finding; the
 scale rule does.)
+
+**Case 34 - less left over than the smallest plan, but not than the one that
+lets little out (REVIEW `out_of_scale`).** Target: one machine of `rocket-silo`,
+MET. 74665.4 machines, 27592.6 of them `flying-robot-frame`; no import; one
+export, `copper-plate` 27.78/s `CONSUMABLE`, avoidable surplus total 27.78.
+TIGHTEN: `NO IMPROVEMENT`. KEEP: `NO SMALLER PLAN`. STRICT: targets all met,
+"machines 270.8 (the audited plan: 74665.4; the audited plan is larger, x275.7
+the machines and 74394.5 more)", "imported intermediates: (none)", "exported
+intermediates: iron-gear-wheel 51.68/s [CONSUMABLE]; copper-plate 1.938/s
+[CONSUMABLE]": clean, and the audited plan is out of scale next to it. The first
+excuse fails on 1 (LEAN: "machines: 74665.4 -> 159.9 (-99.8%); the audited plan
+runs x467.0 the machines and 74505.5 more"). The second: A holds. B holds - TRIM
+and LEAN say "surpluses of the audited plan it does without: copper-plate
+27.78/s -> 0/s (gone) [CONSUMABLE]" and "every surplus, the unavoidable-surplus
+positions included: 76.78 units/s (the audited plan: 27.78 units/s, x0.36 of
+that)". C holds ("target materials it lets out: (none)"; STRICT exports no
+target material). D fails - STRICT is clean and its line says "import total: 0
+units/s (the audited plan: 0 units/s; difference 0)", so every export of section
+C has to stand in its list in at least that amount; `copper-plate` stands there
+with 1.938/s, under the 27.78/s of C1. REVIEW. The smallest plan on these
+imports lets 76.78 units/s out and the audited plan 27.78, which is what B
+looks at. But STRICT is on these imports too: 270.8 machines, 53.62 units/s
+out, most of the copper plate used up. Against that plan the audited one runs
+x275.7 the machines to let out about half as much (x0.52). That is not the
+plain case the ruling was given on. (SPARING is the same plan as STRICT; LAX is
+not clean and x96.6 is not far out of scale. R8: 1-3 hold and the product
+excuse holds, so R8 gives no finding; the scale rule does.)
 
 ## 7. Verdict format
 

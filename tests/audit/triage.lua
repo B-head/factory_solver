@@ -383,6 +383,33 @@ function M.triage(facts)
         end
         return false
     end
+    ---Does the second excuse cover a reference plan? A reference that brings
+    ---more in than the audited plan (it imports a makeable material, or its
+    ---import total prints a difference above 0) is small for a reason of its
+    ---own, and what the audited plan leaves over was weighed against the
+    ---smaller plans on its own imports. A reference that brings no more in is
+    ---one of those plans, and it is not the smallest of them but one that
+    ---lets little out; so the audited plan has to leave less over than it as
+    ---well, and against it only the plain form counts: the reference does
+    ---without none of the audited plan's surpluses (each is in its list of
+    ---exported intermediates, in at least the amount the audited plan lets
+    ---out, as the two lists print).
+    ---@param record table A reference plan's books.
+    ---@param is_clean boolean It imports at loop-makeup positions only.
+    ---@return boolean
+    local function covered(record, is_clean)
+        if not is_clean then return true end
+        local more = A.total_difference(record.import_units, facts.import_units)
+        if more > 0 and S.signed(more) ~= "0" then return true end
+        for _, own in ipairs(facts.exports) do
+            local other = 0
+            for _, export in ipairs(record.exports) do
+                if export.material == own.material then other = export.amount end
+            end
+            if S.shown(other) < S.shown(own.amount) then return false end
+        end
+        return true
+    end
     local less_weighed = false
     local function passed_as_less()
         if not less_weighed then weighed[#weighed + 1] = swapped and "surplus_halved" or "surplus_kept" end
@@ -460,11 +487,11 @@ function M.triage(facts)
             if larger(facts.machines, record.machines, factor) then
                 if floor and not larger(facts.machines, floor, M.OUT_OF_SCALE) and larger(floor, record.machines, factor) then
                     excused = true
-                elseif lets_out_less and not ships_target(record) then
+                elseif lets_out_less and not ships_target(record) and covered(record, is_clean) then
                     -- The reference is outside the audited plan's books (it
-                    -- is below the keep plan): it brings more in or lets
-                    -- more out, and the smaller plans on the audited plan's
-                    -- own imports let more out.
+                    -- is below the keep plan): it brings more in, or it lets
+                    -- more out as the smaller plans on the audited plan's
+                    -- own imports do.
                     kept = true
                 elseif is_clean then
                     add("REVIEW", "out_of_scale", "the %s plan meets the targets on %.4g machines instead of %.4g, importing only at loop-makeup positions",

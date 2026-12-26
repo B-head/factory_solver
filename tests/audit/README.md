@@ -142,7 +142,7 @@ apart, and both are `NG`.
 | `make_batches.lua` | CLI: packs sheets into batch files, one per reviewer session. |
 | `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers, and the reviewer's reading of each sheet vs. the facts; report and TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
-| `calibration_cases.lua` | The 154 calibration cases and why each answer is known. |
+| `calibration_cases.lua` | The 155 calibration cases and why each answer is known. |
 | `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
 | `json_read.lua` | Small JSON reader for facts and verdict lines. |
 | `RUBRIC.md`, `JUDGE.md` | What the reviewer reads. |
@@ -285,7 +285,7 @@ lua tests/audit/aggregate.lua --sheets cal --verdicts sonnet=judge_cal/out --exp
 ```
 
 The sheets are blind (`calibration/c017`: no problem name, no plan name) and
-shuffled. `calibration_cases.lua` holds 154 cases; the `origin` of each says why
+shuffled. `calibration_cases.lua` holds 155 cases; the `origin` of each says why
 its answer is known:
 
 | Origin | Cases | Why the answer is known |
@@ -295,7 +295,7 @@ its answer is known:
 | `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
 | `sabotage` | 18 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve). 17 `NG`; one corpus plan at half scale is `REVIEW` (nothing on its sheet meets the target without importing a makeable material). |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
-| `corpus` | 99 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 4 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, and on both sides of the half it asks for. 43 `OK`, 32 `NG`, 24 `REVIEW`. |
+| `corpus` | 100 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asks for, and where a reference that brings no more in does without the surplus. 43 `OK`, 32 `NG`, 25 `REVIEW`. |
 
 The answers of the `corpus`, `deviation`, `sabotage` and `threshold` cases are the
 rubric's own: they say what the rules give when read by hand, and move when a rule
@@ -751,17 +751,22 @@ that is this audit's reading, and so is every number below.
   - *C. The smaller plan does not hand the product on.* The lean plan lets no
     target material out that the audited plan uses up, and neither does the
     reference the finding names.
+  - *D. A reference that brings no more in lets out all that the audited plan
+    does.* Asked only of the reference the finding names, and only when that
+    one imports at loop-makeup positions alone and its import total is not
+    above the audited plan's: each surplus of the audited plan has to be among
+    its exports, in at least that amount (`triage.lua`, `covered`).
 - Section 2 of the rubric says which large plans the ruling covers and which
   two kinds it does not; casebook cases 12, 25, 28 and 31 moved from `REVIEW`
-  to `OK`, cases 24 and 30 say why they stay, and cases 32 and 33 are new.
+  to `OK`, cases 24 and 30 say why they stay, and cases 32, 33 and 34 are new.
 - Calibration: twelve corpus cases moved from `REVIEW` to `OK`, five `NG` cases
-  lost a scale finding they carried besides, and four were added (c151 to
-  c154); 154 cases.
+  lost a scale finding they carried besides, and five were added (c151 to
+  c155); 155 cases.
 - R2 says in words that a target no placed recipe makes or uses is `REVIEW
   target_not_met` and not the `NG` of an untouched target: the first reviewer
   to meet such a sheet read it as `NG` (see the record).
 
-**Why three conditions.** Each was added on plans that showed the need.
+**Why four conditions.** Each was added on plans that showed the need.
 
 - *A* is rarely the deciding one for `essential`: of the 494 `REVIEW` plans that
   meet their targets, KEEP is no smaller on 491, smaller by 3% and by 51% on
@@ -783,6 +788,18 @@ that is this audit's reading, and so is every number below.
   above: 3,362.7 machines use the product up, 2.7 make it and let it leave) and
   a second plan like it. The product a target asks for is not a surplus the
   player may or may not allow.
+- *D* came out of reading the sheets A to C had passed. B weighs the audited
+  plan against the trim and the lean plan, which are the smallest plans on its
+  imports and let out whatever that takes. STRICT and SPARING are plans on the
+  same imports too when they buy no more makeup, and they are priced to let
+  little out. pyanodon-new `seed_157 cycle_scc vex_sex tnetneg h24`: 72.1
+  machines leave 0.1178 units/s over; the lean plan (2.9 machines) leaves
+  1.684, so B held; but the strict plan meets the target on 4.8 machines, with
+  no import, and leaves 0.1281, a tenth more, most of it another material.
+  Fifteen times the machines for that is not the plan the ruling describes. D reads the
+  plain form only: the reference has to let out everything the audited plan
+  does. Seven of the 285 sheets A to C passed fail it (space-age `seed_1
+  both_recipe vin_sin trecipe_con h12` is case 34), and 278 pass.
 
 **Does the marker reach the smaller plan?** The ruling rests on it, so it was
 measured (`tests/research/probe_marker_reach.lua`): on each of the 500
@@ -831,7 +848,7 @@ table; it says how far the condition of the ruling holds in the mod as shipped.
 | `audit_lib.CAP_EPS` | 1e-5 | TIGHTEN, TRIM, LEAN and KEEP: head-room on the cap of an audited import or surplus, as small as the interior-point method takes. |
 | `audit_lib.LEAN_FLOW_COST` | 2^-20 | LEAN: what a unit of raw input, of an import inside its cap or of surplus costs, against 2^-6 for a machine: 16,384 units a second weigh what one machine does, so the plan is the one with the fewest machines. |
 | (R7's first excuse, from the above) | 10, 300 | The audited plan must not be `OUT_OF_SCALE` next to LEAN, and LEAN must be `OUT_OF_SCALE` (a clean reference) or `EXTREME_SCALE` (one that imports a makeable material) next to the reference. |
-| (R7's second excuse and R8's third, from the above) | 10, 0.5 | The audited plan must not be `OUT_OF_SCALE` next to KEEP; where a smaller trim or lean plan does without one of its surpluses, every surplus of the audited plan together must be at most `EXCESS_CUT` of that plan's (see "The ruling of 2026-12-27"). |
+| (R7's second excuse and R8's third, from the above) | 10, 0.5 | The audited plan must not be `OUT_OF_SCALE` next to KEEP; where a smaller trim or lean plan does without one of its surpluses, every surplus of the audited plan together must be at most `EXCESS_CUT` of that plan's; a clean reference that brings no more in must do without none of them, with no number (see "The ruling of 2026-12-27"). |
 | `triage` `EDGE` (local) | 1e-6 | Every threshold above is inclusive within this relative tolerance, far below what a sheet prints: half of a printed total must not miss the number it equals by the last bit of a double. |
 
 They were set by reading real sheets, not derived, and none of the numbers is the
@@ -942,6 +959,14 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   are counted in the solver's units over every position, the
   unavoidable-surplus ones included, so a plan that trades a barrel for ten
   units of gas counts as leaving the same over.
+- **Condition D knows no "half".** Against a reference that brings no more in,
+  the excuse holds only when that reference lets out everything the audited
+  plan does. The sheet prints no total over every position for a reference
+  plan, so the half that B allows next to the trim and lean plans cannot be
+  read there. Two of the seven sheets D holds back would pass with it
+  (pyanodon `seed_111 cycle_recipe vex_sex trecipe_con h48`: 464.3 machines
+  let out 10 units/s in all where the strict plan, on 17 machines, lets out
+  208 of molten salt at an unavoidable-surplus position). They read `REVIEW`.
 - **The marker is not audited.** The ruling passes large plans because the
   smaller one is a marker away. Whether it is depends on the price the mod puts
   on a marked surplus: as shipped, marking what the smaller plan lets out
