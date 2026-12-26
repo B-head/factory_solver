@@ -45,7 +45,7 @@ param(
     [int] $RconStartupSeconds = 90,
     [string[]] $Fixtures = @("iron_plate", "missing_prototype", "boiler_steam", "reactor_burnt_fuel",
         "spent_fluid", "catalyst_reclassify", "cascade_vp", "cascade_vc", "target_rescue",
-        "l2_compress", "essential_norm",
+        "l2_compress", "essential_norm", "surplus_allowed",
         "migration_legacy_shape", "codec_solution_roundtrip", "codec_frozen_import",
         "codec_fp_roundtrip", "codec_helmod_roundtrip", "codec_helmod_import_order",
         "codec_yafc_roundtrip", "yafc_real_sample", "codec_yafc_virtual", "codec_yafc_spoilage",
@@ -494,6 +494,16 @@ try {
             if ($essential -notlike "OK*") { $verdict = "FAIL" }
         }
 
+        # The surplus_allowed fixture additionally proves the "allowed surplus"
+        # marker let the by-product go (hundreds of machines -> a few) and that the
+        # comparison with the plan without it is computed and read right.
+        $surplus = $null
+        if ($verdict -eq "PASS" -and $fixture -eq "surplus_allowed") {
+            $surplus = Invoke-RconCommand -Stream $stream `
+                -Command "/silent-command rcon.print(remote.call('$iface','check_surplus_allowed'))"
+            if ($surplus -notlike "OK*") { $verdict = "FAIL" }
+        }
+
         # Informational: surface which cascade tiers fired for the cascade fixtures
         # (does not affect the verdict). Lets a run show e.g. whether the polish
         # tier fired atop an upper-tier rescue without re-deriving it.
@@ -511,6 +521,7 @@ try {
         if ($rescue) { $detail += "; rescue=$rescue" }
         if ($l2Compress) { $detail += "; l2_compress=$l2Compress" }
         if ($essential) { $detail += "; essential=$essential" }
+        if ($surplus) { $detail += "; surplus=$surplus" }
         if ($cascadeSummary) { $detail += "; [$cascadeSummary]" }
         Write-Host "SMOKE $verdict`: [$fixture] $detail"
         if ($verdict -ne "PASS") { $allPass = $false }

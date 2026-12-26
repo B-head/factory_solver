@@ -1178,6 +1178,51 @@ if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2
     })
 end
 
+-- 8e3c. By-product that costs a thousand machines to use up -- what the "allowed
+--      surplus" marker (Solution.surplus_allowed) is for. Shape:
+--        make:  1 iron-plate   -> 1 iron-gear-wheel + 1 copper-plate   (1 s)
+--        use:   1 copper-plate -> 1 iron-gear-wheel                    (1000 s)
+--      Unmarked, the plan for 1 gear/s runs hundreds of machines of `use` rather
+--      than leave copper-plate over; marked, `make` runs alone and the copper is
+--      left over. Mirrors tests/cases/lp_surplus_allowed.lua; asserted by smoke
+--      check_surplus_allowed (fixture surplus_allowed) and driven through the GUI
+--      by tests/gui/surplus_allowed.lua.
+if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"]
+    and raw.item and raw.item["iron-plate"] and raw.item["copper-plate"]
+    and raw.item["iron-gear-wheel"] then
+    local surplus_machine = table.deepcopy(raw["assembling-machine"]["assembling-machine-2"])
+    surplus_machine.name = "fs-test-surplus-machine"
+    surplus_machine.localised_name = "fs-test-surplus-machine"
+    surplus_machine.minable = nil
+    surplus_machine.next_upgrade = nil
+    surplus_machine.placeable_by = nil
+    surplus_machine.crafting_categories = { "fs-test-surplus-cat" }
+    extend_test({
+        { type = "recipe-category", name = "fs-test-surplus-cat" },
+        surplus_machine,
+        with_categories({
+            type = "recipe",
+            name = "fs-test-surplus-make",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-plate", amount = 1 } },
+            results = {
+                { type = "item", name = "iron-gear-wheel", amount = 1 },
+                { type = "item", name = "copper-plate", amount = 1 },
+            },
+            main_product = "iron-gear-wheel",
+        }, { "fs-test-surplus-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-surplus-use",
+            enabled = true,
+            energy_required = 1000,
+            ingredients = { { type = "item", name = "copper-plate", amount = 1 } },
+            results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+        }, { "fs-test-surplus-cat" }),
+    })
+end
+
 -- 8e4. Producible-import loop -- the cascade's Vp stage (the producible-import
 --      tier; manage/pre_solve.lua M.cascade_step -> solver/cascade.lua). Shape:
 --        make:  2000 stone        -> 1 electronic-circuit   (M, the intermediate)
