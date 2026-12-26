@@ -22,8 +22,8 @@ finish at every price and are counted).
    recovers most of the saving.
 4. The hand-built factories do not constrain the price from above. Fifteen of
    the sixteen have no trade at all.
-5. A marker per material ("this may be left over", `Solution.surplus_allowed`,
-   solver side only) recovers the saving where the trade exists, and is not a
+5. A marker per material ("this may be left over", `Solution.surplus_allowed`)
+   recovers the saving where the trade exists, and is not a
    safe thing to set blindly: the marked dump also becomes the outlet for
    surpluses that are not marked.
 
@@ -133,7 +133,13 @@ could use the ordinary test of 10 times and 10 machines. At 1,024 it would show
 `Solution.surplus_allowed` (a list of typed names, `manage/pre_solve.lua`
 `apply_surplus_allowed`) prices the dump of each named material at 1 a unit, the
 price of an unavoidable dump (64 machines), in every build of the solution.
-Nothing in the UI sets it. `tests/cases/lp_surplus_allowed.lua` pins it.
+`tests/cases/lp_surplus_allowed.lua` pins it. The player sets it in the solution
+settings or on a product; the results panel then shows the plan next to the one
+without the marker, because of the plans that grow (below).
+
+Only `legacy` and `essential` act on it. On the small two-recipe pair of the test
+the other norms (`l1`, `l2`, `l2_baseline`, `linf`, `batch`, `smart`) return the
+same plan with and without the marker, so the UI says that they ignore it.
 
 Measured with `--allow 2`: the materials marked are the ones of which the plan
 at 256 lets out more avoidable surplus than the shipped plan, which is what one
@@ -176,8 +182,7 @@ of the 88.
 
 - Which plan is better in a given problem is not decided by any of this. The
   only answers known are the sixteen approved plans and one judgement by eye.
-- The marker is not audited (no sheet reads `surplus_allowed`), has no UI, and
-  was not run in the game. Whether marking the other surplus as well undoes the
+- The marker is not audited (no sheet reads `surplus_allowed`). Whether marking the other surplus as well undoes the
   growth of the eleven plans was not measured.
 - Two problems do not finish at some rung: pyanodon `seed_124` cycle tnetneg h48
   down to 4,096, and `seed_73` cycle ttrapdown h48 from 4,096 down.
