@@ -39,7 +39,8 @@ By topic:
   on the way
 - [objective-direction.md](objective-direction.md): reading from the dual
   variables whether a plan's machines are held up by the targets or pushed up by
-  the surplus penalty, and how far that settles the plans flagged for scale
+  the surplus penalty, how far that settles the plans flagged for scale, and
+  the ruling and audit rule that came of it
 
 ## Main open questions
 
