@@ -919,6 +919,10 @@ the first run of the day, read again.
   (51 and 3), 11 fail C (7 and 4), 17 have a finding the rulings do not touch
   (`import_trade` 7, `target_not_met` 6, `surplus_trade` 2, `makeup_vs_surplus`
   1, and one whose keep plan is not available).
+- The marker (see the table above; measured in the first run, counted again
+  over the sheets that read `OK` now): of the 418 of the 500, the shipped
+  marker brings 253 down to the smaller plan, 79 part of the way, leaves 61
+  alone and makes 25 larger; nearly free, 377, 23, 0 and 18.
 
 
 ## What the thresholds are
