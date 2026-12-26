@@ -32,6 +32,9 @@ By topic:
   its approximations
 - [other-calculators.md](other-calculators.md): how other tools formulate the
   problem
+- [essential-default.md](essential-default.md): what was checked before
+  `essential` became the norm of a new solution, and the tie-break defect found
+  on the way
 
 ## Main open questions
 

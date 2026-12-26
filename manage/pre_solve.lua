@@ -263,7 +263,7 @@ local ESSENTIAL_UNAVOIDABLE_MULT = 1 / create_problem.elastic_cost
 -- A bridge's default tie-break is up to 2^-10 per slot unit: exactly this
 -- build's raw price, and a sixteenth of a machine, on every unit of a fluid
 -- that is relabelled. Bridges carry whole fluid flows, so on a large one the
--- tie-break outweighed machines and raw input and chose the plan: one corpus
+-- tie-break outweighed machines and raw input and chose the plan: one explorer
 -- factory ran 1854 heat exchangers of one kind where 927 of another do (6%
 -- more machines in all, more raw steam, the same imports and surplus), and
 -- another kept a surplus that the prices say to remove. Narrowed to 2^-20 the
@@ -277,11 +277,12 @@ local ESSENTIAL_UNAVOIDABLE_MULT = 1 / create_problem.elastic_cost
 -- tie-break was what separated them (the solver's clean-up of near-zero flows
 -- only acts where the prices differ by about 2^-12). With the bridges narrowed
 -- and nothing else done, 135 of the 2038 plans split one import over two
--- temperatures, a small share at the second. So the import prices are spread
--- by a relative 2^-22 instead: at the makeup price that is up to 2^-6, one
--- machine, per unit imported. Imports are the small flows of a plan, so the
--- spread stays below what it breaks ties between; with it the plans show as
--- many import rows as before (1187 against 1180).
+-- temperatures. So the import prices are spread by a relative 2^-22 instead:
+-- at the makeup price that is up to 2^-6, one machine, per unit imported.
+-- Imports are the small flows of a plan, so the spread stays below what it
+-- breaks ties between; with it the plans show as many import rows as before
+-- (1187 against 1180). The measurements, and the widths that were not chosen,
+-- are in docs/research/essential-default.md.
 local ESSENTIAL_BRIDGE_JITTER = 2 ^ -20
 local ESSENTIAL_IMPORT_JITTER = 2 ^ -22
 -- A material target counts as met on paper only (create_problem.
