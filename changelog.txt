@@ -63,6 +63,12 @@ Date: ????
       very many machines per unit of the target. Each rescue solve starts from
       the previous solve's answer; one that does not converge from there is
       now solved once more from a fresh start.
+    - A solve that was optimal except for a small leftover imbalance in the
+      material balances could run to the iteration limit and end "unfinished",
+      under any solver norm. The clean-up every finished solve gets (zeroing
+      the unused variables and re-balancing the rest) is now also tried at
+      the limit, and the solve finishes if that brings the balance within the
+      usual tolerance.
 ---------------------------------------------------------------------------------------------------
 Version: 0.8.2
 Date: 2026-07-09
