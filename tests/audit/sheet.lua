@@ -457,14 +457,73 @@ local function trim_block(structure, trimmed, ledger, plan)
     return table.concat(out, "\n")
 end
 
+---The busiest recipes of a plan, as one line.
+---@param ledger AuditLedger
+---@return string
+local function busiest(ledger)
+    local rows = {}
+    for _, row in ipairs(ledger.rows) do if not row.idle then rows[#rows + 1] = row end end
+    table.sort(rows, function(a, b)
+        if a.machines ~= b.machines then return a.machines > b.machines end
+        return a.index < b.index
+    end)
+    local parts = {}
+    for i, row in ipairs(rows) do
+        if i > MAX_REFERENCE_ROWS then parts[#parts + 1] = string.format("+%d more", #rows - MAX_REFERENCE_ROWS); break end
+        parts[#parts + 1] = string.format("%s %s", ref(row), num(row.machines))
+    end
+    return #parts > 0 and table.concat(parts, "; ") or "(nothing runs)"
+end
+
+---@param leaned AuditLeaned
+---@param ledger AuditLedger The lean plan's books.
+---@param plan AuditPlan
+---@return string
+local function lean_block(leaned, ledger, plan)
+    local title = "LEAN (the fewest machines that meet the targets on the audited plan's imports: any placed recipe may run, on any number of machines;"
+        .. " no intermediate is imported in a larger amount; raw inputs and what leaves the factory are free,"
+        .. " a target material too unless the audited plan itself brings that material in)"
+    if leaned.verdict == "skipped" then
+        return title .. ": not computed (the audited plan misses a target)."
+    elseif leaned.verdict == "unavailable" then
+        return string.format("%s: not available (%s).", title,
+            plan.state ~= "finished" and ("solver state: " .. plan.state) or "the solve did not keep to the audited plan's imports")
+    elseif leaned.verdict == "same" then
+        return title .. ": NO SMALLER PLAN. No plan meets the targets on fewer machines without importing more than the audited plan does."
+    end
+    local out = { title .. ": A SMALLER PLAN ON THE SAME IMPORTS." }
+    local from, to = leaned.machines_from, leaned.machines_to
+    out[#out + 1] = string.format("    machines: %s -> %s (%s); the audited plan runs %s", num(from), num(to), change(from, to),
+        to > 0 and string.format("%s the machines and %s more", times(from, to), num(from - to)) or string.format("%s more", num(from - to)))
+    out[#out + 1] = string.format("    avoidable surplus total: %s (the audited plan: %s) | raw input total: %s (the audited plan: %s)",
+        units(leaned.surplus_to), units(leaned.surplus_from), units(leaned.raw_to), units(leaned.raw_from))
+    out[#out + 1] = "    busiest recipes: " .. busiest(ledger)
+    return table.concat(out, "\n")
+end
+
+---How a reference plan's machine count compares with the lean plan's (rule R7
+---of the rubric asks whether the lean plan is itself out of scale next to it).
+---@param lean number The lean plan's machines.
+---@param other number The reference plan's.
+---@return string
+local function lean_note(lean, other)
+    local big, small = math.max(lean, other), math.min(lean, other)
+    -- Two solves of one plan differ in the last digits (A.SAME_REL, as A.same_plan).
+    if num(other) == num(lean) or big - small <= A.SAME_REL * big then return "the same size" end
+    local who = other > lean and "this plan is larger" or "LEAN is larger"
+    if small <= 0 then return string.format("%s, by %s machines", who, num(big - small)) end
+    return string.format("%s, %s the machines and %s more", who, times(big, small), num(big - small))
+end
+
 ---@param structure AuditStructure
 ---@param ledger AuditLedger The reference plan's books.
 ---@param audited AuditLedger
 ---@param plan AuditPlan
 ---@param title string
 ---@param meaning string
+---@param leaned AuditLeaned? What the lean plan showed, when one was computed.
 ---@return string
-local function reference_block(structure, ledger, audited, plan, title, meaning)
+local function reference_block(structure, ledger, audited, plan, title, meaning, leaned)
     local out = {}
     if plan.state ~= "finished" then
         out[#out + 1] = string.format("%s (%s): not available (solver state: %s).", title, meaning, plan.state)
@@ -478,6 +537,9 @@ local function reference_block(structure, ledger, audited, plan, title, meaning)
     out[#out + 1] = string.format("%s (%s): A DIFFERENT PLAN.", title, meaning)
     out[#out + 1] = string.format("    targets: %s | machines %s (%s) | %d of %d recipes running",
         target_summary(ledger), num(ledger.machines), scale_note(audited.machines, ledger.machines), ledger.running, #ledger.rows)
+    if leaned and leaned.verdict == "fewer" then
+        out[#out + 1] = string.format("    next to LEAN (%s machines): %s", num(leaned.machines_to), lean_note(leaned.machines_to, ledger.machines))
+    end
     local gap = A.target_gap(audited)
     local imports, audited_imports = A.import_units(ledger), A.import_units(audited)
     local surplus, audited_surplus = A.surplus_units(ledger, structure), A.surplus_units(audited, structure)
@@ -500,18 +562,7 @@ local function reference_block(structure, ledger, audited, plan, title, meaning)
     out[#out + 1] = "    exported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "export"), "export", requested)
     out[#out + 1] = "    raw inputs drawn: " .. amount_list(A.boundary(ledger, "input"), MAX_REFERENCE_ROWS)
         .. " | pure outputs: " .. amount_list(A.boundary(ledger, "output"), MAX_REFERENCE_ROWS)
-    local rows = {}
-    for _, row in ipairs(ledger.rows) do if not row.idle then rows[#rows + 1] = row end end
-    table.sort(rows, function(a, b)
-        if a.machines ~= b.machines then return a.machines > b.machines end
-        return a.index < b.index
-    end)
-    local parts = {}
-    for i, row in ipairs(rows) do
-        if i > MAX_REFERENCE_ROWS then parts[#parts + 1] = string.format("+%d more", #rows - MAX_REFERENCE_ROWS); break end
-        parts[#parts + 1] = string.format("%s %s", ref(row), num(row.machines))
-    end
-    out[#out + 1] = "    busiest recipes: " .. (#parts > 0 and table.concat(parts, "; ") or "(nothing runs)")
+    out[#out + 1] = "    busiest recipes: " .. busiest(ledger)
     return table.concat(out, "\n")
 end
 
@@ -520,13 +571,14 @@ end
 ---@field ledger AuditLedger
 ---@field improvement AuditImprovement? Only on the "tighten" reference.
 ---@field trimmed AuditTrimmed? Only on the "trim" reference.
+---@field leaned AuditLeaned? Only on the "lean" reference.
 
 ---Render the sheet.
 ---@param prob AuditProblem
 ---@param structure AuditStructure
 ---@param plan AuditPlan The plan under audit.
 ---@param ledger AuditLedger Its books.
----@param references table<string, AuditReference> Keyed "tighten" / "trim" / "strict" / "sparing" / "lax"; any may be absent.
+---@param references table<string, AuditReference> Keyed "tighten" / "trim" / "lean" / "strict" / "sparing" / "lax"; any may be absent.
 ---@return string
 function M.render(prob, structure, plan, ledger, references)
     local out = {}
@@ -668,6 +720,11 @@ function M.render(prob, structure, plan, ledger, references)
         shown = true
         out[#out + 1] = trim_block(structure, trim.trimmed, trim.ledger, trim.plan)
     end
+    local lean = references.lean
+    if lean and lean.leaned then
+        shown = true
+        out[#out + 1] = lean_block(lean.leaned, lean.ledger, lean.plan)
+    end
     for _, name in ipairs({ "strict", "sparing", "lax" }) do
         local reference = references[name]
         if reference and plan.name ~= name then
@@ -676,7 +733,7 @@ function M.render(prob, structure, plan, ledger, references)
                 strict = "never imports what the recipes can make; a loop-makeup import or an unavoidable surplus costs what a raw input costs, any other surplus 1024 times that, a machine 1/64 of it -- so it buys loop makeup rather than let a surplus out",
                 sparing = "never imports what the recipes can make either, but a unit of loop-makeup import costs 64 times a unit of avoidable surplus -- so it buys as little loop makeup as the targets need and lets the surplus out",
                 lax = "may import or let out ANY intermediate at one flat price (1024 raw-input units per unit, a machine 1/64 of a unit), so it breaks the books wherever that is cheapest",
-            })[name])
+            })[name], lean and lean.leaned)
         end
     end
     if not shown then add("(none computed)") end
@@ -809,6 +866,15 @@ function M.facts(prob, structure, plan, ledger, references)
             }
         end
         facts.trim = record
+    end
+    local lean = references.lean
+    local leaned = lean and lean.leaned
+    if lean and leaned then
+        facts.lean = {
+            state = lean.plan.state, closed = lean.plan.closed, verdict = leaned.verdict, machines = leaned.machines_to,
+            solved_machines = lean.ledger.machines,
+            surplus_units = leaned.surplus_to, raw_units = leaned.raw_to, raw_from = leaned.raw_from,
+        }
     end
     return facts
 end

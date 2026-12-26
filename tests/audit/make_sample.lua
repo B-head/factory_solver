@@ -14,9 +14,9 @@
 --               than it did then -- what a change to the solver did.
 --   flagged     the triage says NG or REVIEW.
 --   ok_differs  OK, but a reference plan is another plan, the tighten plan
---               found something, or the trim plan showed work that a rule
---               looked at and let pass: the triage weighed a difference, which
---               is where a wrong OK would sit.
+--               found something, or the trim or lean plan showed something
+--               that a rule looked at and let pass: the triage weighed a
+--               difference, which is where a wrong OK would sit.
 --   ok_same     OK, and nothing of that kind: every priced reference plan is
 --               the audited plan again.
 --
@@ -115,7 +115,7 @@ if #sheet_dirs == 0 or not out_prefix then usage("--sheets and --out are require
 ---@field verdict "OK"|"REVIEW"|"NG" The triage's.
 ---@field types string[] Finding types of the triage, in its order.
 ---@field first_type string? The first finding that carries the verdict.
----@field weighed boolean The trim plan showed something a rule of the triage looked at and let pass.
+---@field weighed boolean The trim or lean plan showed something a rule of the triage looked at and let pass.
 ---@field layer string
 ---@field stratum string
 ---@field change string? With --previous: how the triage's reading moved ("OK to NG", "NG, other findings").
@@ -203,7 +203,7 @@ end
 
 ---Did the triage have a difference to weigh: a priced reference plan that is not
 ---the audited plan (or did not finish), or a tighten plan that found something?
----(What the trim plan showed is for the triage to say: its `weighed`.)
+---(What the trim and lean plans showed is for the triage to say: its `weighed`.)
 ---@param facts table
 ---@return boolean
 local function has_difference(facts)

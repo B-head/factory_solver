@@ -108,12 +108,23 @@ order things matter:
 5. **Fewest machines** among the plans that are equal on 1-4.
 
 **The exception: a plan nobody would build.** A plan can do everything above and
-still be useless as a blueprint: 16,000 machines to avoid buying one material.
-Whether that is a good answer depends on the player. One wants a factory to build
-and would rather import; another finds it valuable to learn what the clean factory
-would take. The sheet cannot decide that. So when two plans for the same problem
-differ by orders of magnitude in machines, **neither faults the other: both are
-REVIEW**. Section 4 says what "orders of magnitude" is in numbers.
+still be useless as a blueprint: thousands of machines to keep one by-product
+from leaving the factory. Whether that is a good answer depends on the player.
+One wants a factory to build and would rather let the by-product out; another
+finds it valuable to learn what the clean factory would take. The sheet cannot
+decide that. So when two plans for the same problem differ by orders of magnitude
+in machines, **neither faults the other: both are REVIEW**. Section 4 says what
+"orders of magnitude" is in numbers.
+
+**The exception to the exception: the size is what not importing costs.** 16,000
+machines to avoid buying one material is a different thing. If *every* plan that
+brings in no more than this one is about that large, the recipes simply take that
+many machines, and the only smaller plans are the ones that send the work to
+another factory (2). Then the large plan is the answer to what was asked, and it
+is **OK** - even where some players would rather import. The maintainer's ruling:
+when only unrealistic plans are possible, the plan is not at fault for being one.
+The LEAN reference plan (section 3) shows whether this is the case, and rule R7
+says how to read it.
 
 Things that follow and surprise people:
 
@@ -219,6 +230,23 @@ Things that follow and surprise people:
     approved factories all run machines the targets do not strictly need, to
     work a by-product up or recycle it away (cases 3 and 4). TRIM is evidence
     for rules R7 and R8 and for nothing else.
+  - **LEAN** is the floor: the fewest machines that meet the targets on the
+    audited plan's imports. Any placed recipe may run, on any number of machines;
+    no intermediate is imported in a larger amount than in the audited plan; raw
+    inputs and whatever leaves the factory are free (a target material may leave
+    too, unless the audited plan itself brings that material in). Every plan that
+    meets the targets without importing more than the audited plan is at least
+    this large. Its headline is one of: `NO SMALLER PLAN` (the audited plan is
+    itself at the floor); `A SMALLER PLAN ON THE SAME IMPORTS`; `not computed`
+    (the audited plan misses a target); `not available`. Under `A SMALLER PLAN`
+    come a `machines:` line like TRIM's (`A -> B (-P%); the audited plan runs xK
+    the machines and D more`), the lean plan's avoidable surplus and raw input
+    totals, and its busiest recipes.
+
+    LEAN is not a plan to build and a lean plan on fewer machines is **not** a
+    finding: it lets everything out that the audited plan works up, as TRIM
+    does, and runs other recipes besides. It is evidence for the excuse of rule
+    R7 and for nothing else.
   - **STRICT** and **SPARING** never import an avoidable material. When one of
     them meets the targets it proves the placed recipes can do without such
     imports, and shows what that costs. They differ in what loop makeup is worth:
@@ -237,6 +265,10 @@ Things that follow and surprise people:
       more)` - which of the two plans is larger, by what factor and by how many
       machines. `the same size` when they print alike; `by D machines` when the
       smaller one runs nothing.
+      When LEAN's headline is `A SMALLER PLAN ON THE SAME IMPORTS`, a second
+      line follows: `next to LEAN (L machines): <who> is larger, xK the machines
+      and D more` (or `the same size`) - the same comparison, between this
+      reference and the lean plan.
     - `import total: X (the audited plan: Y; difference D; xK the audited total)
       | avoidable surplus total: ... (...; difference E; xK the audited total)`.
       The differences are reference minus audited: a negative D is import the
@@ -367,6 +399,31 @@ DIFFERENT PLAN` meeting every target:
 - the reference is not clean and the audited plan is far out of scale next to it:
   REVIEW `scale_vs_import`.
 
+*The excuse: the size is what not importing costs.* A reference that would give
+one of these two findings gives none when both of these hold:
+
+1. *The audited plan is at the floor.* LEAN's headline is `NO SMALLER PLAN`; or
+   it is `A SMALLER PLAN ON THE SAME IMPORTS` and its `machines:` line does not
+   show the audited plan out of scale next to the lean plan (K under 10, or D
+   under 10).
+2. *The floor is itself that far above the reference.* Under `NO SMALLER PLAN`
+   this is the finding itself: the audited plan is the floor. Under `A SMALLER
+   PLAN`, the reference's `next to LEAN` line says `LEAN is larger` by what the
+   finding asks of the audited plan: out of scale (x10 and 10 more) for a clean
+   reference, far out of scale (x300 and 300 more) for one that is not clean.
+
+No plan that brings in no more than the audited one is smaller than LEAN. So
+when 1 and 2 hold, the reference is small only because it brings more in - a
+material the recipes can make, or more loop makeup - and the audited plan is as
+small, within the factor this rubric lets pass everywhere, as its imports allow.
+That is section 2's "what not importing costs": no finding from this reference.
+Go on to the next reference; another one may still give a finding.
+
+With LEAN `not computed` or `not available` there is no excuse. Where 1 fails,
+the audited plan is far larger than its own imports require (it keeps a surplus
+in, or uses up a product that could leave), and where 2 fails the difference
+between it and the reference is partly that: the finding stands.
+
 Then TRIM, when the targets are met and its headline is `THE TARGETS ARE MET ON
 FEWER MACHINES`:
 - its `machines:` line shows the audited plan far out of scale next to the trim
@@ -376,7 +433,7 @@ FEWER MACHINES`:
   plan works up, and an approved plan runs 36 times its trim plan (case 3).
 
 One finding is enough: take the first that applies, in the order STRICT, SPARING,
-LAX, TRIM.
+LAX, TRIM. An excused reference does not apply.
 
 **R8 - work the targets do not need** (TRIM). Only when the targets are met and R3
 gave no NG. The finding needs all of 1-3 and neither excuse:
@@ -426,10 +483,12 @@ that merely looks strange.
 - A target on a raw input (input budget); a filled "up to" cap.
 - A plan that ships nothing; fractional or tiny machine counts; a very large plan
   that no reference undercuts.
+- A very large plan that a reference undercuts only by importing more, when the
+  excuse of R7 holds. A LEAN plan on fewer machines, by itself.
 
 ## 6. Casebook
 
-Twenty-nine plans with their verdicts. Cases 1-4 are hand-built factories whose
+Thirty-one plans with their verdicts. Cases 1-4 are hand-built factories whose
 plans the maintainer pins as regression baselines, and known regressions of them.
 Cases 10 and 11 are other solvers' plans for two more of those factories, and
 case 15 is a baseline spoiled on purpose. The rest are from the random sample
@@ -554,8 +613,12 @@ the by-products. STRICT: targets all met, "machines 1.063 (the audited plan:
 SPARING: `SAME PLAN`. LAX: 19.65 machines, not clean. TRIM: "machines: 267.1 ->
 1.813 (-99.3%); the audited plan runs x147.4 the machines and 265.3 more". R5
 does not apply (x2.50 is not half). R7: STRICT is clean and the audited plan is
-out of scale next to it: REVIEW. (Next to LAX it is x13.6 and next to TRIM
-x147.4, neither far out of scale; one finding is enough anyway.) Counted in units the audited plan buys less makeup;
+out of scale next to it. No excuse: LEAN says `A SMALLER PLAN ON THE SAME
+IMPORTS`, "machines: 267.1 -> 1.813 (-99.3%); the audited plan runs x147.4 the
+machines and 265.3 more" - on its own imports the plan could be 147 times
+smaller, so its size is not what the makeup it saves costs. REVIEW. (Next to LAX
+it is x13.6 and next to TRIM x147.4, neither far out of scale; one finding is
+enough anyway.) Counted in units the audited plan buys less makeup;
 whether 0.6 shotguns a second and 266 more machines beat 1.5 planks a second is
 not for the sheet to say. Case 21 is the other side of this pair.
 
@@ -611,16 +674,23 @@ the target up, so they are not clean. LAX meets the target but imports the same
 materials: not clean. R4: no clean reference: REVIEW, not NG. The imports may be
 what saves the target.
 
-**Case 18 - the books kept at an enormous scale (REVIEW `scale_vs_import`).**
-Target: one machine of `biomass-bhoddos-mk03`, MET. 170173.1 machines, no import,
-five exports. TIGHTEN: `not available` (no finding). STRICT and SPARING: `SAME
-PLAN`. LAX: targets all met, "machines 15.84 (the audited plan: 170173.1; the
-audited plan is larger, x10741 the machines and 170157.3 more)", importing
-`bhoddos-mk03` 0.3333/s `[MAKEABLE]`. R7: LAX is not clean and the audited plan
-is far out of scale next to it: REVIEW. (TRIM switches off a fifth of the
-machines, x1.25; R8 finds nothing, because that work makes products: "pure output
-given up per unit of surplus done without: 17.06".) The plan imports nothing it could make, and nobody
-would build it; which of the two a player wants is the player's call.
+**Case 18 - an enormous plan that is what not importing costs (OK).** Target: one
+machine of `biomass-bhoddos-mk03`, MET. 170173.1 machines, no import, five
+exports. TIGHTEN: `not available` (no finding). STRICT and SPARING: `SAME PLAN`.
+LAX: targets all met, "machines 15.84 (the audited plan: 170173.1; the audited
+plan is larger, x10741 the machines and 170157.3 more)", importing `bhoddos-mk03`
+0.3333/s `[MAKEABLE]`. R7: LAX is not clean and the audited plan is far out of
+scale next to it - but the excuse holds. LEAN: `A SMALLER PLAN ON THE SAME
+IMPORTS`, "machines: 170173.1 -> 39944.2 (-76.5%); the audited plan runs x4.26
+the machines and 130228.9 more": not out of scale next to the floor (1). LAX's
+line "next to LEAN (39944.2 machines): LEAN is larger, x2521 the machines and
+39928.4 more": the floor is itself far out of scale next to LAX (2). No finding.
+(TRIM switches off a fifth of the machines, x1.25; R8 finds nothing, because that
+work makes products: "pure output given up per unit of surplus done without:
+17.06".) Nobody would build this - but no plan that makes the `bhoddos-mk03`
+instead of buying it takes under 39944 machines, so the size belongs to the
+recipes, not to the plan. Before the ruling of 2026-12-26 this was REVIEW
+`scale_vs_import`.
 
 **Case 19 - a surplus that a reference moves to an unavoidable position (REVIEW
 `surplus_trade`).** Target: exactly 1/s of `bio-sample`, MET. 71.87 machines, no
@@ -788,6 +858,36 @@ a plan that already lets out less soil than the strict plan does.) R7: x1.70 is
 not out of scale. OK. Something has to leave at that position; how much is a
 matter of route, and 89 ore a second through 112 more machines is not a better
 one.
+
+**Case 30 - the product used up on a thousand times the machines (REVIEW
+`out_of_scale`).** Target: exactly 1/s of `charcoal-briquette`, "placed recipes
+make 1/s. MET | ... 1/s is used inside the factory, 0/s leaves it". 3362.7
+machines, 2400 of them `ulric-infusion-equipment`; one import, `limestone` 0.5/s
+at a makeup position; no export. TIGHTEN: `NO IMPROVEMENT`. TRIM: `NOTHING TO
+SWITCH OFF`. STRICT, SPARING and LAX are one plan: targets all met, "machines
+2.733 (the audited plan: 3362.7; the audited plan is larger, x1230 the machines
+and 3360.0 more)", "import total: 0.5 units/s (the audited plan: 0.5 units/s;
+difference 0 ...)", exporting `charcoal-briquette 1/s [CONSUMABLE, TARGET
+MATERIAL]`. R7: clean, out of scale. The excuse fails on 1: LEAN says `A SMALLER
+PLAN ON THE SAME IMPORTS`, "machines: 3362.7 -> 2.734 (-99.9%); the audited plan
+runs x1230 the machines and 3360.0 more". The references import nothing more;
+they make the briquettes and let them leave, where the audited plan runs 3360
+machines to use them up. REVIEW. (TRIM cannot show this: it never lets a target
+material out in a larger amount. LEAN can.)
+
+**Case 31 - at the floor, but the floor is not that far above the reference
+(REVIEW `out_of_scale`).** Target: exactly 1/s of `filled-comb`, a loop-makeup
+position, made and used inside. 426.9 machines, no import, one `CONSUMABLE`
+export of 0.7931/s. STRICT: "T1 supplied partly by importing the target material
+itself (1/s) | machines 30.23 (the audited plan: 426.9; the audited plan is
+larger, x14.1 the machines and 396.7 more)", importing `filled-comb` 1/s `[LOOP
+MAKEUP]`: clean, and the audited plan is out of scale next to it. LEAN: `A
+SMALLER PLAN ON THE SAME IMPORTS`, "machines: 426.9 -> 280.3 (-34.3%); the
+audited plan runs x1.52 the machines and 146.6 more": at the floor (1). STRICT's
+line "next to LEAN (280.3 machines): LEAN is larger, x9.27 the machines and 250.1
+more": under x10, so 2 fails. Of the x14.1 between the audited plan and STRICT,
+x9.27 is what making the comb costs and x1.52 is the plan's own; neither alone
+is out of scale, together they are. REVIEW.
 
 ## 7. Verdict format
 
