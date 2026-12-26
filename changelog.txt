@@ -18,20 +18,20 @@ Date: ????
       as active as in the all-escape solution, so the sparse re-solve cannot
       "balance" parts of the factory the target does not need by shutting
       them down.
-    - A new solver norm, "Structural (essential set)", which new solutions
-      use by default (see Changes). Before solving, it classifies the
-      intermediates from the production lines alone: which ones the factory structurally cannot make without an
-      outside supply (a loop's makeup -- the only places where an import is
-      legitimate), and which ones it cannot avoid dumping. Anything the
-      recipes can make is not imported at all, unless the targets cannot be
-      met otherwise. A loop's makeup is bought only as far as the targets
-      need it, never to get rid of a surplus; raw inputs are nearly free,
-      so drawing more of them is how an imbalance is closed first; and a
-      surplus the recipes cannot avoid costs next to nothing. A target is
-      not accepted as met when its material is only brought in and handed
-      out again: the plan then has to make it or use it. On large factories
-      the classification is computed over several ticks, and it is kept
-      until a production line changes.
+    - A new solver norm, "Structural (essential set)", which new solutions use
+      by default (see Changes). Before solving, it classifies the
+      intermediates from the production lines alone: which ones the factory
+      structurally cannot make without an outside supply (a loop's makeup --
+      the only places where an import is legitimate), and which ones it cannot
+      avoid dumping. Anything the recipes can make is not imported at all,
+      unless the targets cannot be met otherwise. A loop's makeup is bought
+      only as far as the targets need it, never to get rid of a surplus; raw
+      inputs are nearly free, so drawing more of them is how an imbalance is
+      closed first; and a surplus the recipes cannot avoid costs next to
+      nothing. A target is not accepted as met when its material is only
+      brought in and handed out again: the plan then has to make it or use it.
+      On large factories the classification is computed over several ticks,
+      and it is kept until a production line changes.
   Changes:
     - New solutions are solved by the "Structural (essential set)" norm
       instead of "Legacy", and so are solutions imported from Factory
