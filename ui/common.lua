@@ -358,6 +358,20 @@ function M.op_hints.inout()
         "\n", { "factory-solver-hint-add-constraint" } }
 end
 
+---Product icon: like inout, plus the "may be left over" marker, which only a
+---material the factory makes can carry.
+---@return LocalisedString
+function M.op_hints.product()
+    return { "", M.op_hints.inout(),
+        "\n", { "factory-solver-hint-toggle-surplus-allowed" } }
+end
+
+---Icon in the "Allowed surplus" list: it is there to be taken off again.
+---@return LocalisedString
+function M.op_hints.surplus_allowed_icon()
+    return { "factory-solver-hint-remove-surplus-allowed" }
+end
+
 ---Filled module slot in machine_setup: pick / clear / copy / paste a module.
 ---@return LocalisedString
 function M.op_hints.module_slot()
@@ -402,6 +416,56 @@ function M.op_hints.move_row()
     return { "", { "factory-solver-hint-move-one" },
         "\n", { "factory-solver-hint-move-to-end" },
         "\n", { "factory-solver-hint-move-five" } }
+end
+
+---Append the top-right corner mark of a material the player allows to be left
+---over (Solution.surplus_allowed). The mark is always there and only shown or
+---hidden, so toggling a material repaints the slots that show it without
+---rebuilding the table they sit in. Mutates and returns def, like
+---append_tooltip_line.
+---@param def fs.GuiElemDef
+---@param typed_name TypedName
+---@return fs.GuiElemDef
+function M.append_surplus_allowed_mark(def, typed_name)
+    table.insert(def.children, {
+        type = "sprite",
+        name = "surplus_allowed_mark",
+        style = "factory_solver_slot_image_top_right",
+        sprite = "factory-solver-surplus-allowed-overlay",
+        visible = false,
+        ignored_by_interaction = true,
+        tags = { surplus_typed_name = typed_name },
+        handler = {
+            on_added = M.on_surplus_allowed_mark_refresh,
+            on_surplus_allowed_changed = M.on_surplus_allowed_mark_refresh,
+        },
+    })
+    return def
+end
+
+---@param event EventDataTrait
+function M.on_surplus_allowed_mark_refresh(event)
+    local solution = save.get_selected_solution(event.player_index)
+    local typed_name = event.element.tags.surplus_typed_name --[[@as TypedName]]
+    event.element.visible = solution ~= nil and save.is_surplus_allowed(solution, typed_name)
+end
+
+---Allow a material of the selected solution to be left over, or stop allowing
+---it, and repaint every slot that shows the marker. The solve itself is left to
+---the on_tick pump.
+---@param player_index integer
+---@param typed_name TypedName
+function M.toggle_surplus_allowed(player_index, typed_name)
+    local solution = save.get_selected_solution(player_index)
+    if not solution then return end
+    save.set_surplus_allowed(solution, typed_name, not save.is_surplus_allowed(solution, typed_name))
+
+    for _, name in ipairs({ "factory_solver_main_window", "factory_solver_surplus_allowed_picker" }) do
+        local window = M.find_root_element(player_index, name)
+        if window then
+            fs_util.dispatch_to_subtree(window, "on_surplus_allowed_changed")
+        end
+    end
 end
 
 ---Resolve an ElemID to the prototype that LuaPlayer.open_factoriopedia_gui

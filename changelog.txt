@@ -32,6 +32,18 @@ Date: ????
       brought in and handed out again: the plan then has to make it or use it.
       On large factories the classification is computed over several ticks,
       and it is kept until a production line changes.
+    - "Allowed surplus": name the materials a solution may leave over. By
+      default the solver adds as many machines as it takes to use a
+      by-product up, now and then hundreds of them for a small leftover; a
+      material on this list may simply be left over instead. Choose them in
+      the new section of the solution settings, or with Control + Right-click
+      on a product in the production table or the results. While the list is
+      not empty, the results compare the plan with the one the factory would
+      have without it -- machines, power, and the ingredients and products
+      whose amount changed -- because allowing a surplus can also make a plan
+      larger. The list is saved with the solution and travels in its share
+      string. Only the "Legacy" and "Structural (essential set)" solvers take
+      it into account.
   Changes:
     - New solutions are solved by the "Structural (essential set)" norm
       instead of "Legacy", and so are solutions imported from Factory

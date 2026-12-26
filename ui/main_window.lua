@@ -172,6 +172,8 @@ return {
                 on_machine_setups_changed = handlers.on_reapply_filter_highlight,
                 on_calculation_changed = handlers.on_reapply_filter_highlight,
                 on_amount_unit_changed = handlers.on_reapply_filter_highlight,
+                on_surplus_allowed_changed = handlers.on_reapply_filter_highlight,
+                on_surplus_baseline_settled = handlers.on_reapply_filter_highlight,
             },
         },
     },

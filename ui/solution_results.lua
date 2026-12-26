@@ -14,19 +14,20 @@ local handlers = {}
 ---Reorder the results panel's Final products and Initial ingredients sections to
 ---match the row order (Initial ingredients first by default; the "Classic
 ---top-to-bottom order" setting opts out). The two
----sections are the first four children of the scroll-pane (final label/frame,
----then initial label/frame); the divider, totals and build-totals that follow
----stay put. Idempotent: it only swaps when the current first caption disagrees
----with the wanted order, so it can re-fire on on_production_line_changed when the
----setting is toggled without ping-ponging.
+---sections are the four children of the scroll-pane after the surplus
+---comparison (final label/frame, then initial label/frame); the comparison
+---above and the divider, totals and build-totals that follow stay put.
+---Idempotent: it only swaps when the current first caption disagrees with the
+---wanted order, so it can re-fire on on_production_line_changed when the setting
+---is toggled without ping-ponging.
 ---@param event EventDataTrait
 function handlers.on_arrange_result_sections(event)
     local scroll = event.element
     local want_initial_first = common.is_production_line_order_reversed(event.player_index)
-    local first_is_initial = scroll.children[1].name == "initial_ingredients_caption"
+    local first_is_initial = scroll.children[2].name == "initial_ingredients_caption"
     if want_initial_first ~= first_is_initial then
-        scroll.swap_children(1, 3) -- label(final) <-> label(initial)
-        scroll.swap_children(2, 4) -- frame(final) <-> frame(initial)
+        scroll.swap_children(2, 4) -- label(final) <-> label(initial)
+        scroll.swap_children(3, 5) -- frame(final) <-> frame(initial)
     end
 end
 
@@ -100,7 +101,8 @@ function handlers.make_final_products_table(event)
                 [defines.events.on_gui_click] = handlers.on_total_inout_click,
             },
         }
-        common.append_tooltip_line(def, common.op_hints.inout())
+        common.append_surplus_allowed_mark(def, typed_name)
+        common.append_tooltip_line(def, common.op_hints.product())
         fs_util.add_gui(elem, def)
     end
 
@@ -171,6 +173,8 @@ function handlers.on_total_inout_click(event)
             is_choose_ingredient = tags.is_product,
         }
         common.open_gui(event.player_index, true, production_line_adder, data)
+    elseif tags.is_product and event.control and event.button == defines.mouse_button_type.right then
+        common.toggle_surplus_allowed(event.player_index, typed_name)
     elseif event.button == defines.mouse_button_type.right then
         local solution = assert(save.get_selected_solution(event.player_index))
     
@@ -328,6 +332,194 @@ function handlers.make_build_totals_table(event)
     append(beacons, true)
 end
 
+-- Rows listed per section of the comparison before the rest is only counted. On
+-- a large chain nearly every material moves a little; the largest changes come
+-- first.
+local COMPARISON_ROWS = 8
+
+local comparison_color = {
+    better = { 0.6, 0.9, 0.55 },
+    worse = { 1, 0.65, 0.6 },
+    muted = { 0.8, 0.8, 0.8 },
+}
+
+---How a value moved, as one short word or number: "new" / "gone" where one side
+---is nothing, a percentage, or a factor once a percentage stops being readable
+---(+1572%, -99.9%).
+---@param before number
+---@param after number
+---@return LocalisedString
+local function format_change(before, after)
+    if before == after then
+        return "0%"
+    elseif before == 0 then
+        return { "factory-solver-surplus-change-new" }
+    elseif after == 0 then
+        return { "factory-solver-surplus-change-gone" }
+    end
+    local factor = after / before
+    if factor < 0 then
+        return "-" -- power switching between drawn and generated
+    end
+    if factor >= 10 then
+        return string.format("x%.3g", factor)
+    elseif factor <= 0.1 then
+        return string.format("1/%.3g", 1 / factor)
+    end
+    local percent = (factor - 1) * 100
+    return string.format(math.abs(percent) < 1 and "%+.1f%%" or "%+.0f%%", percent)
+end
+
+---Results section shown while the solution allows a surplus: the plan as it
+---stands against the plan without the marker, in machines, power, and whatever
+---enters or leaves the factory in a different amount. It exists because the
+---marker is not always an improvement -- it can also make the plan larger, or
+---smaller only by making less -- and neither is visible in one plan alone.
+---@param event EventDataTrait
+function handlers.make_surplus_comparison(event)
+    local elem = event.element
+    local player_data = save.get_player_data(event.player_index)
+    local solution = save.get_selected_solution(event.player_index)
+
+    local bonuses = save.get_research_bonuses(event.player_index)
+    local comparison = solution and report.compare_with_surplus_baseline(bonuses, solution)
+
+    -- on_calculation_changed fires every tick of a running solve; the waiting
+    -- note is already up then.
+    local status = comparison and comparison.status or "none"
+    local tags = elem.tags
+    if status == "calculating" and tags.status == status then
+        return
+    end
+    tags.status = status
+    elem.tags = tags -- reassigned whole: flib keeps this element's handlers in it
+
+    elem.clear()
+    elem.visible = comparison ~= nil
+    if not comparison then
+        return
+    end
+
+    fs_util.add_gui(elem, {
+        type = "label",
+        style = "caption_label",
+        caption = { "factory-solver-surplus-comparison" },
+    })
+
+    ---@param caption LocalisedString
+    ---@param color Color?
+    local function add_note(caption, color)
+        fs_util.add_gui(elem, {
+            type = "label",
+            caption = caption,
+            style_mods = { single_line = false, maximal_width = 316, font_color = color },
+        })
+    end
+
+    if comparison.status ~= "ready" then
+        add_note({ "factory-solver-surplus-comparison-" .. comparison.status })
+        fs_util.add_gui(elem, { type = "line", style = "factory_solver_line" })
+        return
+    end
+
+    ---@return LuaGuiElement
+    local function add_table()
+        local _, added = fs_util.add_gui(elem, {
+            type = "table",
+            style = "factory_solver_surplus_comparison_table",
+            column_count = 4,
+        })
+        return added
+    end
+
+    ---@param parent LuaGuiElement
+    ---@param caption LocalisedString
+    ---@param color Color?
+    local function add_cell(parent, caption, color)
+        fs_util.add_gui(parent, {
+            type = "label",
+            caption = caption,
+            style_mods = { minimal_width = 54, horizontal_align = "right", font_color = color },
+        })
+    end
+
+    local totals = add_table()
+    fs_util.add_gui(totals, { type = "empty-widget", style_mods = { width = 136 } })
+    add_cell(totals, { "factory-solver-surplus-comparison-before" }, comparison_color.muted)
+    add_cell(totals, { "factory-solver-surplus-comparison-after" }, comparison_color.muted)
+    add_cell(totals, { "factory-solver-surplus-comparison-change" }, comparison_color.muted)
+
+    ---@param caption LocalisedString
+    ---@param before number
+    ---@param after number
+    ---@param format fun(value: number): string
+    local function add_total(caption, before, after, format)
+        local change = format_change(before, after)
+        local color = nil
+        if change ~= "0%" and math.abs(after - before) > 0.005 * math.abs(before) then
+            color = after > before and comparison_color.worse or comparison_color.better
+        end
+        fs_util.add_gui(totals, { type = "label", style = "caption_label", caption = caption })
+        add_cell(totals, format(before), comparison_color.muted)
+        add_cell(totals, format(after))
+        add_cell(totals, change, color)
+    end
+    add_total({ "factory-solver-surplus-comparison-machines" },
+        comparison.machines_before, comparison.machines_after,
+        function(value) return flib_format.number(value, true, 4) end)
+    add_total({ "factory-solver-total-power" },
+        fs_util.to_scale(comparison.power_before, player_data.time_scale),
+        fs_util.to_scale(comparison.power_after, player_data.time_scale),
+        function(value)
+            return value < 0 and "+" .. flib_format.number(-value, true, 4) .. "J"
+                or flib_format.number(value, true, 4) .. "J"
+        end)
+
+    if comparison.is_larger then
+        add_note({ "factory-solver-surplus-comparison-larger" }, comparison_color.worse)
+    end
+
+    ---@param caption LocalisedString
+    ---@param flows SurplusComparisonFlow[]
+    local function add_flows(caption, flows)
+        if #flows == 0 then return end
+        add_note(caption, comparison_color.muted)
+        local rows = add_table()
+        for index = 1, math.min(#flows, COMPARISON_ROWS) do
+            local flow = flows[index]
+            local craft = tn.typed_name_to_material(flow.typed_name)
+            local button = common.create_decorated_sprite_button { typed_name = flow.typed_name }
+            if flow.is_allowed then
+                common.append_surplus_allowed_mark(button, flow.typed_name)
+            end
+            fs_util.add_gui(rows, {
+                type = "flow",
+                direction = "horizontal",
+                style_mods = { vertical_align = "center", width = 136, horizontal_spacing = 6 },
+                button,
+                {
+                    type = "label",
+                    caption = craft.localised_name,
+                    style_mods = { maximal_width = 90 },
+                },
+            })
+            for _, value in ipairs({ flow.before, flow.after }) do
+                add_cell(rows, flib_format.number(fs_util.to_scale(value, player_data.time_scale), true, 4),
+                    value == flow.before and comparison_color.muted or nil)
+            end
+            add_cell(rows, format_change(flow.before, flow.after))
+        end
+        if #flows > COMPARISON_ROWS then
+            add_note({ "factory-solver-surplus-comparison-more", tostring(#flows - COMPARISON_ROWS) },
+                comparison_color.muted)
+        end
+    end
+    add_flows({ "factory-solver-surplus-comparison-ingredients" }, comparison.ingredients)
+    add_flows({ "factory-solver-surplus-comparison-products" }, comparison.products)
+
+    fs_util.add_gui(elem, { type = "line", style = "factory_solver_line" })
+end
+
 fs_util.add_handlers(handlers)
 
 ---@type fs.GuiElemDef
@@ -345,6 +537,18 @@ return {
         handler = {
             on_added = handlers.on_arrange_result_sections,
             on_production_line_changed = handlers.on_arrange_result_sections,
+        },
+        {
+            type = "flow",
+            name = "surplus_comparison",
+            direction = "vertical",
+            handler = {
+                on_added = handlers.make_surplus_comparison,
+                on_selected_solution_changed = handlers.make_surplus_comparison,
+                on_amount_unit_changed = handlers.make_surplus_comparison,
+                on_calculation_changed = handlers.make_surplus_comparison,
+                on_surplus_baseline_settled = handlers.make_surplus_comparison,
+            },
         },
         {
             type = "label",
