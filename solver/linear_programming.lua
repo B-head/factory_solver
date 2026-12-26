@@ -715,6 +715,42 @@ function M.solve(problem, solver_state, iteration, raw_variables, tolerance, ite
         end
     end
 
+    -- Out of iterations with only the primal residual still over the tolerance
+    -- (pure LP; a quadratic solve has its own acceptance above). Observed on
+    -- explorer problems under both the legacy and the essential costs: the dual
+    -- residual sits near 1e-17 and the gap at 0 from about iteration 100 on,
+    -- while the relative ||A·x-b|| wanders between 1e-6 and 1e-3 until the limit
+    -- -- on plans of 10^6 .. 10^7 machines grown from a target of 1/s, and also
+    -- on plans of a few hundred. Presumably the Newton step itself is the
+    -- floor: it comes from the normal equations A·D²·Aᵀ, and that close to the
+    -- optimum D² = X·S⁻¹ spans the whole clamp range (2^±52).
+    --
+    -- The purification a finished solve gets fits this state: it zeroes the
+    -- dual-certified variables and re-projects the rest onto A·x = b through
+    -- the UNWEIGHTED A·W·Aᵀ, which does not carry D². So it is tried here as a
+    -- last resort, and its result is taken only if it meets the ordinary
+    -- tolerance -- the same three tests in the same order (residuals and gap
+    -- first, purification after) as any other finish. An iterate it cannot
+    -- repair stays "unfinished". Reached only at the limit, so a solve that
+    -- finishes on its own runs exactly the arithmetic it ran before.
+    if iterate_limit <= iteration and not has_quad and purify_zeros and p_degree > 0
+        and math.max(d_criteria, mu_criteria) <= tolerance then
+        ---@cast x CsrMatrix
+        ---@cast s CsrMatrix
+        local denom = 1 + b:euclidean_norm()
+        local repaired, count, max_snapped, residual, mode =
+            certify_zeros(x, s, A, AT, b, primal, denom, p_degree, tolerance)
+        log.trace("  purify_zeros[%s] at the iterate limit: snapped %i var(s), max |x| = %g, "
+            .. "relative ||A·x-b|| %g -> %g (tol %g)",
+            mode, count, max_snapped, p_criteria, residual, tolerance)
+        if residual <= tolerance then
+            if fs_log.is_enabled("trace") then log.trace("primal <x>:\n%s", problem:dump_primal(repaired)) end
+            log.trace("-- finished solve '%s' (primal residual repaired at the iterate limit) --", problem.name)
+            log.trace("  iterate = %i, width = %i, height = %i", iteration, p_degree, d_degree)
+            return "finished", iteration, problem:pack_variables(repaired, y, s)
+        end
+    end
+
     if iterate_limit <= iteration then
         if fs_log.is_enabled("trace") then log.trace("primal <x>:\n%s", problem:dump_primal(x)) end
         log.trace("-- unfinished solve '%s' --", problem.name)

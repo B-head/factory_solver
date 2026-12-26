@@ -109,6 +109,7 @@ local case_files = {
     "lp_two_pass_reclassify",
     "lp_observe_price",
     "lp_target_rescue",
+    "lp_iterate_limit_repair",
     "lp_solver_norms",
     "lp_linf_state_machine",
     "lp_l2_state_machine",
