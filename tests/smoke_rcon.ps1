@@ -538,12 +538,15 @@ try {
             $armed = $saveLoad
             [void] (Invoke-RconCommand -Stream $stream `
                 -Command "/silent-command game.server_save('$saveName') rcon.print('saving')")
-            # The save is written by the server's own loop: wait until the file
-            # is there and no longer held open.
+            # The save is written by the server's own loop, and with nobody
+            # connected that loop only turns when a command arrives (which is
+            # what the polling of a fixture's state does for the pump): keep
+            # one coming until the file is there and no longer held open.
             $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
             $saved = $false
             while (-not $saved -and (Get-Date) -lt $deadline -and -not $proc.HasExited) {
-                Start-Sleep -Milliseconds 250
+                Start-Sleep -Milliseconds 100
+                [void] (Invoke-RconCommand -Stream $stream -Command "/silent-command rcon.print(game.tick)")
                 if (Test-Path $savePath) {
                     try {
                         $handle = [System.IO.File]::Open($savePath, 'Open', 'Read', 'None')
@@ -572,7 +575,7 @@ try {
                     if ($saveLoad -notmatch '^WAIT') { break }
                     if ((Get-Date) -gt $deadline) { $saveLoad = "ERROR: deadline exceeded (last=$saveLoad)"; break }
                     if ($proc.HasExited) { $saveLoad = "ERROR: factorio exited after the load"; break }
-                    Start-Sleep -Milliseconds 200
+                    Start-Sleep -Milliseconds 50
                 }
                 if ($saveLoad -match '^OK') { $saveLoad = "$saveLoad; armed: $($armed -replace '^OK:\s*', '')" }
             }
