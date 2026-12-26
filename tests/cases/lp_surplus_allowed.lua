@@ -16,7 +16,10 @@
 --   * the marker works on a norm without a classification ("legacy");
 --   * the known cost of the marker: an UNMARKED surplus is turned into the
 --     marked one when that is cheaper than letting it out, which can make the
---     plan larger than the default one.
+--     plan larger than the default one;
+--   * the plan without the marker is solved next to the marked one once that has
+--     settled (Solution.surplus_baseline), and what the results panel makes of
+--     the pair (manage/report.lua compare_with_surplus_baseline).
 --
 -- forwerd_solve is headless-safe except for the production-line normalizer
 -- (prototype reads), so the pump stubs pre_solve.to_normalized_production_lines
@@ -25,6 +28,8 @@
 local harness = require "tests/harness"
 local pre_solve = require "manage/pre_solve"
 local create_problem = require "solver/create_problem"
+local report = require "manage/report"
+local save = require "manage/save"
 local vk = require "solver/var_key"
 
 local fixture = require "tests/cases/fixture"
@@ -221,6 +226,152 @@ table.insert(cases, {
         harness.assert_near(value(marked, "recipe/r_b/normal"), 100, 0.05, "marked: 100 machines turn B into J")
         harness.assert_near(dumped(marked, "B"), 0, 1e-4, "marked: no B is let out")
         harness.assert_near(dumped(marked, "J"), 1, 1e-3, "marked: the J is let out instead")
+    end,
+})
+
+---Drive the baseline of a settled solution to its end, as on_tick does.
+---@param solution table
+---@return table baseline
+local function pump_baseline(solution)
+    local baseline = assert(pre_solve.surplus_baseline_need(solution), "a settled marked solution wants a baseline")
+    baseline.fixture_lines = solution.fixture_lines
+    harness.assert_true(not pre_solve.settle_surplus_baseline(baseline), "not settled before it is solved")
+    pump(baseline)
+    harness.assert_true(pre_solve.settle_surplus_baseline(baseline), "settled")
+    return baseline
+end
+
+table.insert(cases, {
+    name = "surplus allowed: the baseline is the plan without the marker, stripped to its counts",
+    run = function()
+        for _, norm in ipairs({ "essential", "legacy" }) do
+            local plain = new_solution(byproduct_lines(1000), norm)
+            pump(plain)
+            harness.assert_eq(pre_solve.surplus_baseline_need(plain), nil, "no marker, no baseline")
+
+            local marked = new_solution(byproduct_lines(1000), norm, { typed("J") })
+            pump(marked)
+            local baseline = pump_baseline(marked)
+            harness.assert_eq(marked.surplus_baseline, baseline, "kept on the solution")
+            harness.assert_eq(pre_solve.surplus_baseline_need(marked), nil, "solved once")
+            for name, count in pairs(plain.quantity_of_machines_required) do
+                harness.assert_near(baseline.quantity_of_machines_required[name], count, 1e-3 * (1 + count),
+                    norm .. ": same count as the unmarked solution: " .. name)
+            end
+            harness.assert_eq(baseline.problem, nil, "no Problem kept")
+            harness.assert_eq(baseline.raw_variables, nil, "no packed variables kept")
+            harness.assert_eq(baseline.essential, nil, "no classification kept")
+
+            -- The marked plan itself is untouched by the second solve.
+            harness.assert_near(dumped(marked, "J"), 1, 1e-3, norm .. ": the marked plan still lets J out")
+        end
+    end,
+})
+
+table.insert(cases, {
+    name = "surplus allowed: honors_surplus_allowed names exactly the norms the marker changes the plan of",
+    run = function()
+        for _, norm in ipairs({ "l1", "l2", "l2_baseline", "linf", "legacy", "batch", "smart", "essential" }) do
+            local marked = new_solution(byproduct_lines(1000), norm, { typed("J") })
+            pump(marked)
+            local let_out = dumped(marked, "J") > 0.5
+            harness.assert_eq(pre_solve.honors_surplus_allowed(marked), let_out, norm .. ": the marked J is let out")
+            harness.assert_eq(pre_solve.surplus_baseline_need(marked) ~= nil, let_out, norm .. ": a baseline to compare with")
+            if not let_out then
+                harness.assert_eq(report.compare_with_surplus_baseline({}, marked).status, "unsupported", norm .. ": and it is said so")
+            end
+        end
+    end,
+})
+
+table.insert(cases, {
+    name = "surplus allowed: the next solve of the solution drops the baseline, a frozen solution has none",
+    run = function()
+        local solution = new_solution(byproduct_lines(1000), "essential", { typed("J") })
+        pump(solution)
+        pump_baseline(solution)
+        solution.constraints[1].limit_amount_per_second = 2
+        solution.solver_state = "ready"
+        pump(solution)
+        harness.assert_eq(solution.surplus_baseline, nil, "stale baseline dropped")
+        local baseline = pump_baseline(solution)
+        harness.assert_near(baseline.quantity_of_machines_required["recipe/r_j/normal"], 1000, 0.1, "solved for the new target")
+
+        solution.surplus_baseline = nil
+        solution.solver_state = "freeze"
+        harness.assert_eq(pre_solve.surplus_baseline_need(solution), nil, "frozen: no baseline")
+        harness.assert_eq(report.compare_with_surplus_baseline({}, solution), nil, "frozen: no comparison")
+    end,
+})
+
+table.insert(cases, {
+    name = "surplus allowed: save.set_surplus_allowed adds, removes and never leaves an empty list",
+    run = function()
+        local solution = { solver_state = "finished" }
+        local steam = { type = "fluid", name = "steam", quality = "normal", minimum_temperature = 165, maximum_temperature = 165 }
+        local hot = { type = "fluid", name = "steam", quality = "normal", minimum_temperature = 500, maximum_temperature = 500 }
+        save.set_surplus_allowed(solution, typed("J"), false)
+        harness.assert_eq(solution.surplus_allowed, nil, "removing from nothing")
+        harness.assert_eq(solution.solver_state, "finished", "no change, no solve")
+        save.set_surplus_allowed(solution, typed("J"), true)
+        save.set_surplus_allowed(solution, typed("J"), true)
+        save.set_surplus_allowed(solution, steam, true)
+        harness.assert_eq(#solution.surplus_allowed, 2, "each material once")
+        harness.assert_true(solution.surplus_allowed[2] ~= steam, "a copy is stored")
+        harness.assert_eq(solution.solver_state, "ready", "a change re-arms the solve")
+        harness.assert_true(save.is_surplus_allowed(solution, steam), "steam at 165 is allowed")
+        harness.assert_true(not save.is_surplus_allowed(solution, hot), "steam at 500 is another row")
+        save.set_surplus_allowed(solution, typed("J"), false)
+        save.set_surplus_allowed(solution, steam, false)
+        harness.assert_eq(solution.surplus_allowed, nil, "the last one leaves nil")
+    end,
+})
+
+table.insert(cases, {
+    name = "surplus allowed: the comparison lists what changed, the marked material first",
+    run = function()
+        -- The report's own totals read prototypes; hand it the figures instead.
+        local solution = { solver_state = "finished", surplus_allowed = { typed("J") } }
+        local baseline = { solver_state = "calculating" }
+        local books = {
+            [baseline] = { machines = 10, power = 100, J = 0, T = 5, same = 3, ore = -10, gone = 2 },
+            [solution] = { machines = 4, power = 120, J = 1, T = 2, same = 3.001, ore = -4, gone = 0 },
+        }
+        local saved = { report.get_total_amounts, report.get_total_machines, report.get_total_power }
+        report.get_total_amounts = function(_, s)
+            local items = {}
+            for name, amount in pairs(books[s]) do
+                if name ~= "machines" and name ~= "power" then
+                    items[key(name)] = { typed_name = typed(name), amount_per_second = amount, gross_per_second = math.max(1, math.abs(amount)) }
+                end
+            end
+            return items, {}, {}
+        end
+        report.get_total_machines = function(s) return books[s].machines end
+        report.get_total_power = function(_, s) return books[s].power end
+        local ok, err = pcall(function()
+            harness.assert_eq(report.compare_with_surplus_baseline({}, solution).status, "calculating", "no baseline yet")
+            solution.surplus_baseline = baseline
+            harness.assert_eq(report.compare_with_surplus_baseline({}, solution).status, "calculating", "baseline in flight")
+            baseline.solver_state = "singular"
+            harness.assert_eq(report.compare_with_surplus_baseline({}, solution).status, "failed", "baseline without a plan")
+            baseline.solver_state = "finished"
+
+            local comparison = assert(report.compare_with_surplus_baseline({}, solution))
+            harness.assert_eq(comparison.status, "ready", "status")
+            harness.assert_eq(comparison.is_larger, false, "fewer machines")
+            local names = {}
+            for i, flow in ipairs(comparison.products) do names[i] = flow.typed_name.name end
+            harness.assert_eq(table.concat(names, " "), "J gone T", "marked first, then by size of the change; 'same' left out")
+            harness.assert_eq(#comparison.ingredients, 1, "one ingredient changed")
+            harness.assert_eq(comparison.ingredients[1].before, 10, "an ingredient reads as a positive amount")
+            harness.assert_eq(comparison.ingredients[1].after, 4, "after")
+
+            books[solution].machines = 10.5
+            harness.assert_eq(report.compare_with_surplus_baseline({}, solution).is_larger, true, "more machines")
+        end)
+        report.get_total_amounts, report.get_total_machines, report.get_total_power = saved[1], saved[2], saved[3]
+        if not ok then error(err, 0) end
     end,
 })
 

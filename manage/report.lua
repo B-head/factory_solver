@@ -1,4 +1,5 @@
 local acc = require "manage/accessor"
+local bp = require "manage/blueprint"
 local pre_solve = require "manage/pre_solve"
 local save = require "manage/save"
 local tn = require "manage/typed_name"
@@ -207,6 +208,152 @@ function M.get_total_pollution(bonuses, solution)
     end
 
     return total
+end
+
+---Machines a plan needs, summed over the lines that have a real machine
+---(bp.can_pipette, the lines "Totals to build" counts). The solver's own
+---fractional counts, not whole machines: what two plans are compared by.
+---@param solution Solution
+---@return number
+function M.get_total_machines(solution)
+    local total = 0
+
+    for _, line in ipairs(solution.production_lines) do
+        if bp.can_pipette(line) then
+            total = total + save.get_quantity_of_machines_required(solution, line.recipe_typed_name)
+        end
+    end
+
+    return total
+end
+
+---What a solution takes in and gives out, as the results panel shows it: the
+---net per material, without the ones that only carry solver residue (the same
+---two floors as Final Products / Initial Ingredients).
+---@param bonuses ResearchBonuses
+---@param solution Solution
+---@return table<string, { typed_name: TypedName, amount_per_second: number }> boundary Positive = left over or produced, negative = brought in.
+local function get_boundary(bonuses, solution)
+    local boundary = {}
+    for _, bucket in ipairs({ M.get_total_amounts(bonuses, solution) }) do
+        local max_gross = 0
+        for _, entry in pairs(bucket) do
+            max_gross = math.max(max_gross, entry.gross_per_second)
+        end
+        for key, entry in pairs(bucket) do
+            if not acc.is_negligible(entry.amount_per_second, entry.gross_per_second)
+                and not acc.is_residual_gross(entry.gross_per_second, max_gross) then
+                boundary[key] = entry
+            end
+        end
+    end
+    return boundary
+end
+
+-- Two values closer than this (relative to the larger) read as unchanged: the
+-- two plans are separate solves, and a flow neither of them meant to move still
+-- differs by the solver's tolerance.
+local compare_tolerance = 0.005
+
+---Set a solution that allows a surplus against the plan it would have without
+---(Solution.surplus_baseline). Machines alone would mislead: a plan can get
+---smaller because it makes less of something, so everything that enters or
+---leaves the factory in a different amount is listed too.
+---@param bonuses ResearchBonuses
+---@param solution Solution
+---@return SurplusComparison? comparison nil when there is nothing to compare (no marker, or a frozen solution).
+function M.compare_with_surplus_baseline(bonuses, solution)
+    if not solution.surplus_allowed or solution.solver_state == "freeze" then
+        return nil
+    end
+    if not pre_solve.honors_surplus_allowed(solution) then
+        return { status = "unsupported" }
+    end
+    local baseline = solution.surplus_baseline
+    if save.is_solving(solution) or not baseline or save.is_solving(baseline) then
+        return { status = "calculating" }
+    end
+    if solution.solver_state ~= "finished" or baseline.solver_state ~= "finished" then
+        return { status = "failed" }
+    end
+
+    local before, after = get_boundary(bonuses, baseline), get_boundary(bonuses, solution)
+    local keys = {}
+    for key in pairs(before) do keys[#keys + 1] = key end
+    for key in pairs(after) do
+        if not before[key] then keys[#keys + 1] = key end
+    end
+    table.sort(keys)
+
+    ---@param sign 1|-1
+    ---@return SurplusComparisonFlow[]
+    local function changed_flows(sign)
+        local flows = {}
+        for _, key in ipairs(keys) do
+            local entry_before, entry_after = before[key], after[key]
+            local a = entry_before and math.max(0, sign * entry_before.amount_per_second) or 0
+            local b = entry_after and math.max(0, sign * entry_after.amount_per_second) or 0
+            local change = math.max(a, b) > 0 and math.abs(b - a) / math.max(a, b) or 0
+            if change > compare_tolerance then
+                local typed_name = (entry_after or entry_before).typed_name
+                flows[#flows + 1] = {
+                    typed_name = typed_name, before = a, after = b,
+                    change = change, is_allowed = save.is_surplus_allowed(solution, typed_name),
+                    order = #flows + 1,
+                }
+            end
+        end
+        -- The marked materials first, then the largest relative change; `order`
+        -- (the key order) settles ties, so every client lists the same rows.
+        table.sort(flows, function(x, y)
+            if x.is_allowed ~= y.is_allowed then return x.is_allowed end
+            if x.change ~= y.change then return x.change > y.change end
+            return x.order < y.order
+        end)
+        return flows
+    end
+
+    local machines_before, machines_after = M.get_total_machines(baseline), M.get_total_machines(solution)
+    return {
+        status = "ready",
+        machines_before = machines_before,
+        machines_after = machines_after,
+        is_larger = machines_after > machines_before * (1 + compare_tolerance),
+        power_before = M.get_total_power(bonuses, baseline),
+        power_after = M.get_total_power(bonuses, solution),
+        products = changed_flows(1),
+        ingredients = changed_flows(-1),
+    }
+end
+
+---Every material the production lines make, once each in line order: what the
+---player can allow to be left over. Named as the material's own row in the
+---solve, i.e. per quality of a quality-module cascade and at the temperature a
+---fluid is made at. External sources are left out (they supply no more than is
+---used).
+---@param bonuses ResearchBonuses
+---@param solution Solution
+---@return TypedName[]
+function M.get_made_materials(bonuses, solution)
+    local made, seen = {}, {}
+    local function add(amount)
+        if not amount then return end
+        local typed_name = tn.create_typed_name(amount.type, amount.name, amount.quality,
+            amount.minimum_temperature, amount.maximum_temperature)
+        local key = tn.typed_name_to_variable_name(typed_name)
+        if not seen[key] then
+            seen[key] = true
+            made[#made + 1] = typed_name
+        end
+    end
+    for _, n in ipairs(pre_solve.to_normalized_production_lines(solution.production_lines, bonuses)) do
+        if not n.is_source then
+            for _, amount in ipairs(n.products) do add(amount) end
+            add(n.fuel_burnt_result)
+            add(n.fuel_spent_fluid)
+        end
+    end
+    return made
 end
 
 return M
