@@ -22,6 +22,10 @@ All of this is **Verified** in the code.
 - If a step still fails, it is retried with an increasing `epsilon * I` added.
 - After convergence, variables that are provably zero are set to exactly zero
   (`5995564`).
+- A solve that reaches the iteration limit with its dual residual and gap
+  within tolerance gets the same purification as a last resort, and finishes if
+  the re-projection brings the primal residual within tolerance (`95d58b6`). See
+  [Stalls on the primal residual](#stalls-on-the-primal-residual).
 
 The pivot floor and the `epsilon * I` retry are both needed (`a31f9ed`). The
 floor repairs pivots lost to rounding; the retry handles a system that is
@@ -161,6 +165,49 @@ again, such as after an edit or in the second solve of `legacy`.
 
 An earlier note predicted that warm starts would beat cold ones once the changed
 verdicts were fixed. The measurement above refuted that.
+
+The lexicographic target rescue is the exception that was left in: its stages
+(target-only measurement, then the re-solve at ship costs) are warm-started from
+the solve before them. That works on almost every problem and fails where the
+baseline gave the target up and the plan that meets it is very large: the
+measurement solve ends "singular" or runs to the limit from the warm seed, and
+finishes in 25 to 35 iterations from a cold one. A rescue stage that does not
+converge is therefore solved once more, cold (`6b8b0da`). **Measured**
+(2026-12-26, `essential` norm, explorer problems the norms were not tuned on):
+8 of 3,623 problems ended without a plan for this reason, all of them
+quality-recycling chains with a target of one rare item per second; with the
+retry all 8 finish. On a second set generated afterwards with other seeds, 5 of
+4,135 end "singular" without the retry and none with it. Whether the rescue
+should simply start every stage cold was not measured.
+
+## Stalls on the primal residual
+
+Some solves reach the dual tolerance and close the gap by about iteration 100
+and then spend the rest of the 600 with the relative primal residual between
+1e-6 and 1e-3, never under 1e-7. It happens on plans of 10^6 to 10^7 machines
+grown from a target of 1/s, and also on plans of a few hundred machines.
+**Measured** (2026-12-26): 2 of 3,623 new explorer problems under `essential` and
+5 under `legacy`, plus pyanodon seed 124 of the older corpus, which had been
+recorded as a known limit.
+
+The purification's re-projection solves with the unweighted `A W A^T` instead of
+the Newton system's `A D^2 A^T`. Applied to such an iterate, it brings the
+residual to 1e-8 .. 1e-12 in one step. **Measured** (2026-12-26): it repairs all
+three `essential` cases and 3 of the 5 `legacy` ones; the other two stay
+"unfinished". That the Newton system's conditioning is the cause is an
+inference from this, not something that was isolated.
+
+Both changes were audited with `tests/audit` on the two corpora they were
+developed on (5,661 problems and the 16 hand-built factories, `legacy` and
+`essential`): the audited plan changed only where there had been none, 11 times
+under `essential` and 3 under `legacy`. On the second set (4,135 problems, solved
+only after the code was fixed) every `essential` solve finishes, where 6 did not
+before; under `legacy` 4 of 8 remain.
+
+Where a solve stalls depends on the platform's arithmetic. A Space Age capture
+that runs to the limit on Linux (Lua 5.4 and LuaJIT) gets under the tolerance by
+itself at iteration 401 on Windows with Lua 5.4.6. Counts of unfinished solves
+from a headless run on one platform are therefore not exact for the game.
 
 ## Speed
 
