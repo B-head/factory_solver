@@ -398,6 +398,46 @@ local function trim_surplus_added(trimmed)
     return added
 end
 
+---A list of changed amounts as one line ("label a/s -> b/s (change) [CLASS]; ...").
+---@param structure AuditStructure
+---@param requested table<string, true> The target materials (target_materials).
+---@param list { label: string?, material: AuditMaterial?, from: number, to: number }[]
+---@param tagged boolean Print the change and the structure class of each (surpluses).
+---@param cap integer? How many entries to print (nil: all of them -- rules R7 and R8 of the rubric ask whether ANY surplus of the audited plan is done without, so those lists are never shortened).
+---@return string
+local function change_entries(structure, requested, list, tagged, cap)
+    if #list == 0 then return "(none)" end
+    local parts = {}
+    for i, entry in ipairs(list) do
+        if cap and i > cap then parts[#parts + 1] = string.format("+%d smaller ones", #list - cap); break end
+        parts[#parts + 1] = string.format("%s %s/s -> %s/s%s", entry.label or entry.material.label, num(entry.from), num(entry.to),
+            tagged and string.format(" (%s) [%s]", change(entry.from, entry.to), class_tag(structure, entry.material, "export", requested)) or "")
+    end
+    return table.concat(parts, "; ")
+end
+
+---Sort a list of changed amounts, largest change first.
+local function by_size(list)
+    table.sort(list, function(a, b)
+        local da, db = math.abs(a.from - a.to), math.abs(b.from - b.to)
+        if da ~= db then return da > db end
+        return (a.label or a.material.label) < (b.label or b.material.label)
+    end)
+    return list
+end
+
+---Everything a trim or lean plan lets out next to everything the audited plan
+---lets out, with the audited total as a factor of the other (the second
+---excuse of rule R7 of the rubric asks whether it is at most half).
+---@param total number The trim or lean plan's (AuditTrimmed.export_to).
+---@param audited_total number
+---@return string
+local function every_surplus(total, audited_total)
+    local text = times(audited_total, total)
+    return string.format("every surplus, the unavoidable-surplus positions included: %s (the audited plan: %s%s)",
+        units(total), units(audited_total), text ~= "-" and string.format(", %s of that", text) or "")
+end
+
 ---@param structure AuditStructure
 ---@param trimmed AuditTrimmed
 ---@param ledger AuditLedger The trim plan's books.
@@ -420,27 +460,7 @@ local function trim_block(structure, trimmed, ledger, plan)
     local from, to = trimmed.machines_from, trimmed.machines_to
     out[#out + 1] = string.format("    machines: %s -> %s (%s); the audited plan runs %s", num(from), num(to), change(from, to),
         to > 0 and string.format("%s the machines and %s more", times(from, to), num(from - to)) or string.format("%s more", num(from - to)))
-    -- cap: how many entries to print (nil: all of them -- rule R8 of the rubric
-    -- asks whether ANY surplus the trim plan does without is gone or cut by a
-    -- fifth, so that list is never shortened).
-    local function entries(list, tagged, cap)
-        if #list == 0 then return "(none)" end
-        local parts = {}
-        for i, entry in ipairs(list) do
-            if cap and i > cap then parts[#parts + 1] = string.format("+%d smaller ones", #list - cap); break end
-            parts[#parts + 1] = string.format("%s %s/s -> %s/s%s", entry.label or entry.material.label, num(entry.from), num(entry.to),
-                tagged and string.format(" (%s) [%s]", change(entry.from, entry.to), class_tag(structure, entry.material, "export", requested)) or "")
-        end
-        return table.concat(parts, "; ")
-    end
-    local function by_size(list)
-        table.sort(list, function(a, b)
-            local da, db = math.abs(a.from - a.to), math.abs(b.from - b.to)
-            if da ~= db then return da > db end
-            return (a.label or a.material.label) < (b.label or b.material.label)
-        end)
-        return list
-    end
+    local function entries(list, tagged, cap) return change_entries(structure, requested, list, tagged, cap) end
     out[#out + 1] = string.format("    raw inputs it saves: %s | in all %s",
         entries(by_size(trimmed.raw_less), false, MAX_REFERENCE_ROWS), units(trimmed.raw_units))
     out[#out + 1] = string.format("    surpluses of the audited plan it does without: %s | in all %s",
@@ -454,6 +474,7 @@ local function trim_block(structure, trimmed, ledger, plan)
         units(trimmed.surplus_to), units(trimmed.surplus_from), signed(added),
         (added > 0 and trimmed.raw_units > 0) and string.format(" | raw input saved per unit of avoidable surplus added: %s", num(trimmed.raw_units / added)) or "",
         trimmed.removed_units > 0 and string.format(" | pure output given up per unit of surplus done without: %s", num(trimmed.output_units / trimmed.removed_units)) or "")
+    out[#out + 1] = "    " .. every_surplus(trimmed.export_to, trimmed.export_from)
     return table.concat(out, "\n")
 end
 
@@ -475,11 +496,12 @@ local function busiest(ledger)
     return #parts > 0 and table.concat(parts, "; ") or "(nothing runs)"
 end
 
+---@param structure AuditStructure
 ---@param leaned AuditLeaned
 ---@param ledger AuditLedger The lean plan's books.
 ---@param plan AuditPlan
 ---@return string
-local function lean_block(leaned, ledger, plan)
+local function lean_block(structure, leaned, ledger, plan)
     local title = "LEAN (the fewest machines that meet the targets on the audited plan's imports: any placed recipe may run, on any number of machines;"
         .. " no intermediate is imported in a larger amount; raw inputs and what leaves the factory are free,"
         .. " a target material too unless the audited plan itself brings that material in)"
@@ -495,8 +517,38 @@ local function lean_block(leaned, ledger, plan)
     local from, to = leaned.machines_from, leaned.machines_to
     out[#out + 1] = string.format("    machines: %s -> %s (%s); the audited plan runs %s", num(from), num(to), change(from, to),
         to > 0 and string.format("%s the machines and %s more", times(from, to), num(from - to)) or string.format("%s more", num(from - to)))
+    local requested = target_materials(ledger)
+    out[#out + 1] = string.format("    surpluses of the audited plan it does without: %s | in all %s",
+        change_entries(structure, requested, by_size(leaned.removed), true), units(leaned.removed_units))
+    out[#out + 1] = string.format("    target materials it lets out: %s | in all %s",
+        change_entries(structure, requested, by_size(leaned.target_opened), true), units(leaned.target_opened_units))
     out[#out + 1] = string.format("    avoidable surplus total: %s (the audited plan: %s) | raw input total: %s (the audited plan: %s)",
         units(leaned.surplus_to), units(leaned.surplus_from), units(leaned.raw_to), units(leaned.raw_from))
+    out[#out + 1] = "    " .. every_surplus(leaned.export_to, leaned.export_from)
+    out[#out + 1] = "    busiest recipes: " .. busiest(ledger)
+    return table.concat(out, "\n")
+end
+
+---@param kept AuditLeaned What the keep plan showed (read like a lean plan).
+---@param ledger AuditLedger The keep plan's books.
+---@param plan AuditPlan
+---@return string
+local function keep_block(kept, ledger, plan)
+    local title = "KEEP (the fewest machines that meet the targets inside the audited plan's own books: any placed recipe may run, on any number of machines;"
+        .. " no intermediate is imported or let out that the audited plan does not import or let out, and none in a larger amount;"
+        .. " raw inputs and pure outputs are free)"
+    if kept.verdict == "skipped" then
+        return title .. ": not computed (the audited plan misses a target)."
+    elseif kept.verdict == "unavailable" then
+        return string.format("%s: not available (%s).", title,
+            plan.state ~= "finished" and ("solver state: " .. plan.state) or "the solve did not keep to the audited plan's books")
+    elseif kept.verdict == "same" then
+        return title .. ": NO SMALLER PLAN. No plan meets the targets on fewer machines without importing more or letting more out than the audited plan does, of some material."
+    end
+    local out = { title .. ": A SMALLER PLAN INSIDE THE SAME BOOKS." }
+    local from, to = kept.machines_from, kept.machines_to
+    out[#out + 1] = string.format("    machines: %s -> %s (%s); the audited plan runs %s", num(from), num(to), change(from, to),
+        to > 0 and string.format("%s the machines and %s more", times(from, to), num(from - to)) or string.format("%s more", num(from - to)))
     out[#out + 1] = "    busiest recipes: " .. busiest(ledger)
     return table.concat(out, "\n")
 end
@@ -572,13 +624,14 @@ end
 ---@field improvement AuditImprovement? Only on the "tighten" reference.
 ---@field trimmed AuditTrimmed? Only on the "trim" reference.
 ---@field leaned AuditLeaned? Only on the "lean" reference.
+---@field kept AuditLeaned? Only on the "keep" reference.
 
 ---Render the sheet.
 ---@param prob AuditProblem
 ---@param structure AuditStructure
 ---@param plan AuditPlan The plan under audit.
 ---@param ledger AuditLedger Its books.
----@param references table<string, AuditReference> Keyed "tighten" / "trim" / "lean" / "strict" / "sparing" / "lax"; any may be absent.
+---@param references table<string, AuditReference> Keyed "tighten" / "keep" / "trim" / "lean" / "strict" / "sparing" / "lax"; any may be absent.
 ---@return string
 function M.render(prob, structure, plan, ledger, references)
     local out = {}
@@ -715,6 +768,11 @@ function M.render(prob, structure, plan, ledger, references)
         shown = true
         out[#out + 1] = tighten_block(structure, tighten.improvement, tighten.ledger, tighten.plan)
     end
+    local keep = references.keep
+    if keep and keep.kept then
+        shown = true
+        out[#out + 1] = keep_block(keep.kept, keep.ledger, keep.plan)
+    end
     local trim = references.trim
     if trim and trim.trimmed then
         shown = true
@@ -723,7 +781,7 @@ function M.render(prob, structure, plan, ledger, references)
     local lean = references.lean
     if lean and lean.leaned then
         shown = true
-        out[#out + 1] = lean_block(lean.leaned, lean.ledger, lean.plan)
+        out[#out + 1] = lean_block(structure, lean.leaned, lean.ledger, lean.plan)
     end
     for _, name in ipairs({ "strict", "sparing", "lax" }) do
         local reference = references[name]
@@ -755,6 +813,7 @@ local function books(structure, ledger)
     }
     record.import_units = A.import_units(ledger)
     record.surplus_units = A.surplus_units(ledger, structure)
+    record.export_units = A.export_units(ledger)
     -- What the trace rules keep out of the totals above, in slot units. No rule
     -- reads these; they are in the record so that what hangs on the trace
     -- rules can be measured from the facts.
@@ -795,7 +854,8 @@ local function books(structure, ledger)
     for _, m in ipairs(A.imbalances(ledger, "export")) do
         local class = structure.absorbable[m.key] and "consumable" or (structure.discard[m.key] and "unavoidable" or "once_let_out")
         record.exports[#record.exports + 1] = {
-            material = m.label, amount = m.net, share = m.share, scale = m.scale, class = class, target = requested[m.key] == true,
+            material = m.label, amount = m.net, units = m.net / (ledger.slot_weight[m.key] or 1),
+            share = m.share, scale = m.scale, class = class, target = requested[m.key] == true,
         }
     end
     return record
@@ -857,6 +917,7 @@ function M.facts(prob, structure, plan, ledger, references)
             removed_units = trimmed.removed_units, opened_units = trimmed.opened_units,
             raw_units = trimmed.raw_units, output_units = trimmed.output_units, raw_from = trimmed.raw_from,
             surplus_units = trimmed.surplus_to, surplus_added = trim_surplus_added(trimmed),
+            export_units = trimmed.export_to,
         }
         for _, entry in ipairs(trimmed.removed) do
             local key = entry.material.key
@@ -874,6 +935,23 @@ function M.facts(prob, structure, plan, ledger, references)
             state = lean.plan.state, closed = lean.plan.closed, verdict = leaned.verdict, machines = leaned.machines_to,
             solved_machines = lean.ledger.machines,
             surplus_units = leaned.surplus_to, raw_units = leaned.raw_to, raw_from = leaned.raw_from,
+            export_units = leaned.export_to, removed = {}, removed_units = leaned.removed_units,
+            target_opened = #leaned.target_opened, target_opened_units = leaned.target_opened_units,
+        }
+        for _, entry in ipairs(leaned.removed) do
+            local key = entry.material.key
+            facts.lean.removed[#facts.lean.removed + 1] = {
+                material = entry.material.label, from = entry.from, to = entry.to,
+                class = structure.absorbable[key] and "consumable" or (structure.discard[key] and "unavoidable" or "once_let_out"),
+            }
+        end
+    end
+    local keep = references.keep
+    local kept = keep and keep.kept
+    if keep and kept then
+        facts.keep = {
+            state = keep.plan.state, closed = keep.plan.closed, verdict = kept.verdict, machines = kept.machines_to,
+            solved_machines = keep.ledger.machines,
         }
     end
     return facts

@@ -320,9 +320,9 @@ end
 ---@field state string Terminal solver state, or "given" for numbers read from a file.
 ---@field x table<string, number> Machines per recipe key (bridges: flow per second).
 ---@field rescued boolean?
----@field closed boolean? Tighten, trim and lean plans: the closed solve finished, false when the priced one was needed.
----@field tolerance number? Tighten, trim and lean plans: what the solve's convergence test lets a row be off by, per second.
----@field held table<string, true>? Trim and lean plans: the target materials that may not leave in a larger amount than in the audited plan.
+---@field closed boolean? Tighten, trim, lean and keep plans: the closed solve finished, false when the priced one was needed.
+---@field tolerance number? Tighten, trim, lean and keep plans: what the solve's convergence test lets a row be off by, per second.
+---@field held table<string, true>? Trim, lean and keep plans: the materials that may not leave in a larger amount than in the audited plan (target materials; for the keep plan, every material).
 ---@field error string?
 
 local function target_miss(problem, x)
@@ -607,13 +607,14 @@ end
 ---is minimized.
 ---@param prob AuditProblem
 ---@param audited AuditLedger
----@param held table<string, true> The target materials that may not leave in a larger amount.
+---@param held table<string, true> The materials that may not leave in a larger amount (target materials; every material for the keep plan).
 ---@param closed boolean See M.plan_trim.
 ---@param lean boolean? The lean plan: every placed recipe, on any number of machines, and raw inputs and capped imports as cheap as a surplus.
+---@param keep boolean? The keep plan: the lean plan with every surplus held as well (`held` names every intermediate).
 ---@return string state
 ---@return table<string, number>? x
 ---@return number tolerance What the solve's convergence test lets a row be off by.
-local function trim_solve(prob, audited, held, closed, lean)
+local function trim_solve(prob, audited, held, closed, lean, keep)
     -- Every recipe with a rate, the ones the sheet labels idle too: the audited
     -- books count their flows, and a problem without them would have to bring
     -- those flows in from outside.
@@ -629,20 +630,30 @@ local function trim_solve(prob, audited, held, closed, lean)
     local caps = audited_caps(audited)
     local cap = { shortage_source = caps.shortage_source, surplus_sink = {} }
     for key in pairs(held) do cap.surplus_sink[key] = caps.surplus_sink[key] end
-    local no_import
+    local no_import, no_export
     if closed then
         -- Whatever the audited books bring in, residue included (a material
         -- that reads as balanced can be short by a billionth): each keeps its
         -- escape, capped at that amount. Nothing else has one.
-        cap.shortage_source, no_import = escape_amounts(audited, true), {}
+        local import, export = escape_amounts(audited, true)
+        cap.shortage_source, no_import = import, {}
         for key in pairs(audited.materials) do
             if not cap.shortage_source[key] then no_import[key] = true end
+        end
+        if keep then
+            -- The same for what leaves, as in the closed solve of
+            -- M.plan_tighten: a surplus the audited books do not have has no
+            -- escape at all.
+            cap.surplus_sink, no_export = export, {}
+            for key in pairs(audited.materials) do
+                if not export[key] then no_export[key] = true end
+            end
         end
     end
     local new_imbalance = create_problem.elastic_cost * M.NEW_IMBALANCE_FACTOR
     local problem = create_problem.create_problem("audit", prob.constraints, lines, nil, {
         deficit_seeding = false, catalyst_closure = false, reachability_gating = false,
-        hatch_exclude = no_import,
+        hatch_exclude = no_import, sink_exclude = no_export,
         class_cost = lean and { initial_source = M.LEAN_FLOW_COST } or nil,
         shortage_cost_fn = function(name)
             return cap.shortage_source[name] and import_cost or new_imbalance
@@ -671,13 +682,14 @@ local function trim_solve(prob, audited, held, closed, lean)
     return state, x, tolerance
 end
 
----The two solves of M.plan_trim, for the trim plan or the lean plan.
+---The two solves of M.plan_trim, for the trim plan, the lean plan or the keep plan.
 ---@param prob AuditProblem
 ---@param audited AuditLedger
----@param name string "trim" | "lean"
+---@param name string "trim" | "lean" | "keep"
 ---@return AuditPlan
 local function plan_inside(prob, audited, name)
-    local held, lean = {}, name == "lean"
+    local keep = name == "keep"
+    local held, lean = {}, name == "lean" or keep
     for _, target in ipairs(audited.targets) do
         -- A plan that misses a target has nothing to trim: the lock would only
         -- hold it to its own miss, and a missed recipe target may name a recipe
@@ -696,10 +708,15 @@ local function plan_inside(prob, audited, name)
             for key in pairs(target.keys or {}) do held[key] = true end
         end
     end
-    local ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, true, lean)
+    if keep then
+        -- Every intermediate is held: none leaves in a larger amount than the
+        -- audited books show, and one they do not let out does not leave.
+        for key in pairs(audited.materials) do held[key] = true end
+    end
+    local ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, true, lean, keep)
     local closed = true
     if not ok or state ~= "finished" then
-        ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, false, lean)
+        ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, false, lean, keep)
         closed = false
     end
     if not ok then return { name = name, state = "errored", x = {}, error = tostring(state) } end
@@ -778,6 +795,32 @@ function M.plan_trim(prob, audited) return plan_inside(prob, audited, "trim") en
 ---@param audited AuditLedger
 ---@return AuditPlan
 function M.plan_lean(prob, audited) return plan_inside(prob, audited, "lean") end
+
+---Reference plan "keep": the fewest machines that meet the targets inside the
+---audited plan's own books. It is the lean plan's problem with what leaves
+---held as well: no intermediate is brought in that the audited plan does not
+---bring in, none leaves that it does not let out, and neither in a larger
+---amount. Raw inputs, pure outputs and the imports and surpluses inside their
+---caps cost next to nothing (M.LEAN_FLOW_COST), so what is minimized is the
+---machines.
+---
+---Every plan that meets the targets while bringing in no more and letting out
+---no more than the audited plan, of any material, is a point of this problem.
+---So its machine count is a floor under all of them: when the audited plan is
+---not much above it, a plan that is much smaller has to bring more in or let
+---more out, of some material. That is the one question it answers (the second
+---excuse of rule R7 of the rubric). M.plan_tighten asks about the books inside
+---the same box (can one be lowered, nothing made worse), and reports fewer
+---machines only where no raw input is drawn in a larger amount; this plan asks
+---about the machines alone.
+---
+---Two solves, closed first, as M.plan_trim; M.leaned reads the result back
+---(AuditPlan.held names every intermediate, so a result that lets anything
+---out beyond the audited amount is outside the box and proves nothing).
+---@param prob AuditProblem
+---@param audited AuditLedger
+---@return AuditPlan
+function M.plan_keep(prob, audited) return plan_inside(prob, audited, "keep") end
 
 ---A shipped norm, driven through the real pre_solve pump.
 ---@param prob AuditProblem
@@ -1476,6 +1519,19 @@ function M.surplus_units(ledger, structure)
     return total
 end
 
+---Everything a ledger lets out of its intermediates, in slot units: the
+---avoidable surplus (M.surplus_units) and what leaves at the
+---unavoidable-surplus positions. Traces aside.
+---@param ledger AuditLedger
+---@return number
+function M.export_units(ledger)
+    local total = 0
+    for _, m in ipairs(M.imbalances(ledger, "export")) do
+        total = total + m.net / (ledger.slot_weight[m.key] or 1)
+    end
+    return total
+end
+
 ---How far the material targets of a ledger are from met, in slot units (what
 ---bringing the missing amount in directly would add to the imports), and whether
 ---a recipe target is missed (nothing brought in can stand in for that).
@@ -1703,6 +1759,8 @@ end
 ---@field raw_from number All the raw input the audited plan draws, slot units.
 ---@field surplus_from number Avoidable surplus of the audited plan, slot units.
 ---@field surplus_to number Avoidable surplus of the trim plan.
+---@field export_from number Everything the audited plan lets out of its intermediates (M.export_units).
+---@field export_to number The trim plan's.
 
 ---What the trim plan (M.plan_trim) shows about the audited one: which machines
 ---the targets do not need, and what those machines do -- the raw input they
@@ -1723,12 +1781,14 @@ function M.trimmed(audited, trimmed, plan, structure)
         removed = {}, opened = {}, raw_less = {}, output_less = {},
         removed_units = 0, opened_units = 0, raw_units = 0, output_units = 0, raw_from = 0,
         surplus_from = M.surplus_units(audited, structure), surplus_to = M.surplus_units(trimmed, structure),
+        export_from = M.export_units(audited), export_to = M.export_units(trimmed),
     }
     for _, m in ipairs(M.boundary(audited, "input")) do
         if m.status == "import" then result.raw_from = result.raw_from - m.net / (audited.slot_weight[m.key] or 1) end
     end
     if plan.state == "skipped" then
         result.verdict, result.machines_to, result.surplus_to = "skipped", audited.machines, result.surplus_from
+        result.export_to = result.export_from
         return result
     end
     local function unavailable()
@@ -1773,6 +1833,12 @@ end
 ---@field raw_to number The lean plan's.
 ---@field surplus_from number Avoidable surplus of the audited plan, slot units.
 ---@field surplus_to number The lean plan's.
+---@field export_from number Everything the audited plan lets out of its intermediates (M.export_units).
+---@field export_to number The lean plan's.
+---@field removed { material: AuditMaterial, from: number, to: number }[] Surpluses of the audited plan the lean plan lets out less of, or none (as AuditTrimmed.removed).
+---@field removed_units number What `removed` adds up to, in slot units.
+---@field target_opened { material: AuditMaterial, from: number, to: number }[] Target materials the lean plan lets out and the audited plan does not, or lets out less of.
+---@field target_opened_units number What `target_opened` adds up to, in slot units.
 
 ---What the lean plan (M.plan_lean) shows about the audited one: how few
 ---machines meet the targets on the audited plan's imports. "fewer": the lean
@@ -1780,6 +1846,19 @@ end
 ---as its imports allow (both are points of the same problem, and the audited
 ---one is then the floor). "skipped": the audited plan misses a target.
 ---"unavailable": the solve did not finish or did not keep to the box.
+---
+---`removed` lists what the audited plan lets out and the lean plan does not,
+---or lets out less of. Where it is empty the audited plan lets nothing out
+---that the smallest plan on its imports does not let out as well: its
+---machines keep surplus in, they do not turn one surplus into another.
+---
+---`target_opened` lists the target materials the lean plan lets out in a
+---larger amount than the audited plan. There the lean plan is smaller because
+---it hands the product on where the audited plan uses it up, which is another
+---question than a by-product kept in (M.plan_lean).
+---
+---The keep plan (M.plan_keep) is read by the same function: it is the lean
+---plan with every surplus held, and only its verdict and machines are used.
 ---@param audited AuditLedger
 ---@param leaned AuditLedger The lean plan's books.
 ---@param plan AuditPlan The lean plan.
@@ -1796,15 +1875,39 @@ function M.leaned(audited, leaned, plan, structure)
     local result = {
         verdict = "same", machines_from = audited.machines, machines_to = audited.machines,
         raw_from = raw(audited), surplus_from = M.surplus_units(audited, structure),
+        export_from = M.export_units(audited), removed = {}, removed_units = 0,
+        target_opened = {}, target_opened_units = 0,
     }
-    result.raw_to, result.surplus_to = result.raw_from, result.surplus_from
+    result.raw_to, result.surplus_to, result.export_to = result.raw_from, result.surplus_from, result.export_from
     if plan.state == "skipped" then
         result.verdict = "skipped"
     elseif not inside_box(audited, leaned, plan) then
         result.verdict = "unavailable"
     elseif leaned.machines < audited.machines * (1 - M.IMPROVE_REL) - 1e-9 then
         result.verdict, result.machines_to = "fewer", leaned.machines
-        result.raw_to, result.surplus_to = raw(leaned), M.surplus_units(leaned, structure)
+        result.raw_to, result.surplus_to, result.export_to = raw(leaned), M.surplus_units(leaned, structure), M.export_units(leaned)
+        for _, m in ipairs(M.imbalances(audited, "export")) do
+            local from, to = m.net, amount(leaned, m.key, "export")
+            if from - to > M.IMPROVE_REL * from then
+                result.removed[#result.removed + 1] = { material = m, from = from, to = to }
+                result.removed_units = result.removed_units + (from - to) / (audited.slot_weight[m.key] or 1)
+            end
+        end
+        local seen = {}
+        for _, target in ipairs(audited.targets) do
+            for key in pairs(target.keys or {}) do
+                local m = leaned.materials[key]
+                if m and not seen[key] then
+                    seen[key] = true
+                    local from, to = amount(audited, key, "export"), amount(leaned, key, "export")
+                    if m.status == "export" and not m.trace and to - from > M.IMPROVE_REL * to then
+                        result.target_opened[#result.target_opened + 1] = { material = m, from = from, to = to }
+                        result.target_opened_units = result.target_opened_units + (to - from) / (audited.slot_weight[key] or 1)
+                    end
+                end
+            end
+        end
+        table.sort(result.target_opened, function(a, b) return a.material.label < b.material.label end)
     end
     return result
 end

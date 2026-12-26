@@ -31,12 +31,12 @@ function M.file_stem(id) return (id:gsub("[/\\]", "__"):gsub("[^%w%._%-]", "_"))
 ---The reference plans that do not depend on the audited plan.
 ---@param prob AuditProblem
 ---@param structure AuditStructure
----@param names string[] "strict" / "sparing" / "lax" ("tighten", "trim" and "lean" are skipped: they are per audited plan).
+---@param names string[] "strict" / "sparing" / "lax" ("tighten", "trim", "lean" and "keep" are skipped: they are per audited plan).
 ---@return table<string, AuditReference>
 function M.references(prob, structure, names)
     local references = {}
     for _, name in ipairs(names) do
-        if name ~= "tighten" and name ~= "trim" and name ~= "lean" then
+        if name ~= "tighten" and name ~= "trim" and name ~= "lean" and name ~= "keep" then
             local plan = A.plan(prob, structure, name)
             references[name] = { plan = plan, ledger = A.ledger(prob, plan.x, structure) }
         end
@@ -49,7 +49,7 @@ end
 ---@param structure AuditStructure
 ---@param plan AuditPlan
 ---@param references table<string, AuditReference>
----@param own table<string, boolean> The plans built from the audited plan's own books to add: "tighten", "trim", "lean".
+---@param own table<string, boolean> The plans built from the audited plan's own books to add: "tighten", "trim", "lean", "keep".
 ---@return AuditLedger ledger
 ---@return table<string, AuditReference> shown
 function M.books(prob, structure, plan, references, own)
@@ -74,6 +74,11 @@ function M.books(prob, structure, plan, references, own)
         local lean = A.plan_lean(prob, ledger)
         local lean_ledger = A.ledger(prob, lean.x, structure)
         shown.lean = { plan = lean, ledger = lean_ledger, leaned = A.leaned(ledger, lean_ledger, lean, structure) }
+    end
+    if own.keep then
+        local keep = A.plan_keep(prob, ledger)
+        local keep_ledger = A.ledger(prob, keep.x, structure)
+        shown.keep = { plan = keep, ledger = keep_ledger, kept = A.leaned(ledger, keep_ledger, keep, structure) }
     end
     return ledger, shown
 end
