@@ -644,10 +644,19 @@ styles.factory_solver_surplus_material_scroll_pane = {
     height = 480,
 }
 
+styles.factory_solver_surplus_material_background_frame = {
+    type = "frame_style",
+    parent = "factory_solver_slot_background_frame",
+    width = 400,
+    minimal_height = 480,
+}
+
+-- Same border as the frame beside it, so the two line up.
 styles.factory_solver_surplus_comparison_frame = {
     type = "frame_style",
-    parent = "inside_shallow_frame",
+    parent = "factory_solver_filter_picker_frame",
     width = 440,
+    padding = 0,
     vertically_stretchable = "on",
 }
 
