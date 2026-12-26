@@ -21,7 +21,10 @@
 --                          hierarchically senior to every violation cost.
 -- The in-game phase machinery runs across pre_solve's ticks (smoke-tested);
 -- what the headless suite pins is the build-level behaviour of the switches
--- and the collapse economics they fix.
+-- and the collapse economics they fix -- and, at the end of the file, the one
+-- piece of that machinery that cannot be seen from a build: a rescue stage
+-- whose solve does not converge is solved once more from a cold start
+-- (M.target_rescue_retry).
 --
 -- Fixture: a mass-positive loop {J, Jin} whose throughput scales with the
 -- target. r_t consumes 1 Jin and emits the target plus 3000 J; r_x converts
@@ -34,6 +37,7 @@
 local harness = require "tests/harness"
 local lp = require "solver/linear_programming"
 local cp = require "solver/create_problem"
+local pre_solve = require "manage/pre_solve"
 
 local function it(name, amount)
     return { type = "item", name = name, quality = "normal", amount_per_second = amount }
@@ -144,6 +148,120 @@ table.insert(cases, {
         assert(v1 and v2, "expected packed variables")
         harness.assert_near(v2.x["recipe/mk/normal"], v1.x["recipe/mk/normal"], 1e-4,
             "same recipe activity with and without the lock")
+    end,
+})
+
+---Drive the real tick pump (pre_solve.forwerd_solve) over the collapse fixture
+---with the solver wrapped: `fail(solution, raw)` is asked at the first
+---iteration of every solve and may make that solve end "singular", the way a
+---breakdown of the factorization does (no variables handed back). Returns the
+---solution and one record per solve: the rescue phase it belonged to, whether
+---it was warm-started, and how it ended.
+---@param fail fun(solution: table, warm: boolean): boolean
+---@return table solution
+---@return { phase: string, warm: boolean, state: string }[] solves
+local function pump_with_failures(fail)
+    local lines, constraints = collapse_fixture()
+    local solution = {
+        name = "rescue-retry", constraints = constraints, production_lines = {},
+        solver_state = "ready", solver_norm = "l1",
+    }
+    local solves = {}
+    local failing = false
+    local saved_solve, saved_lines = lp.solve, pre_solve.to_normalized_production_lines
+    pre_solve.to_normalized_production_lines = function() return lines end
+    lp.solve = function(problem, state, iteration, raw, tolerance, limit)
+        if state == "ready" then
+            -- The preparation step of a new solve: `raw` is its seed.
+            local phase = solution.target_rescue and solution.target_rescue.phase or "baseline"
+            local warm = raw ~= nil
+            failing = fail(solution, warm)
+            solves[#solves + 1] = { phase = phase, warm = warm, state = "" }
+        end
+        local out_state, out_iteration, out_raw
+        if failing and state ~= "ready" then
+            out_state, out_iteration, out_raw = "singular", iteration, nil
+        else
+            out_state, out_iteration, out_raw = saved_solve(problem, state, iteration, raw, tolerance, limit)
+        end
+        solves[#solves].state = out_state
+        return out_state, out_iteration, out_raw
+    end
+    local force_data = { research_bonuses = nil }
+    local ok, err = pcall(function()
+        local ticks = 0
+        while solution.solver_state == "ready" or solution.solver_state == "calculating" do
+            pre_solve.forwerd_solve(force_data, solution)
+            ticks = ticks + 1
+            assert(ticks <= 5000, "the pump did not settle (livelock)")
+        end
+    end)
+    lp.solve, pre_solve.to_normalized_production_lines = saved_solve, saved_lines
+    if not ok then error(err, 0) end
+    return solution, solves
+end
+
+---@param solves { phase: string, warm: boolean, state: string }[]
+---@return string
+local function trail(solves)
+    local parts = {}
+    for _, solve_record in ipairs(solves) do
+        parts[#parts + 1] = string.format("%s/%s/%s", solve_record.phase,
+            solve_record.warm and "warm" or "cold", solve_record.state)
+    end
+    return table.concat(parts, " ")
+end
+
+table.insert(cases, {
+    name = "pump: the rescue runs baseline, stage 1 and the locked re-solve, warm-started",
+    run = function()
+        local solution, solves = pump_with_failures(function() return false end)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        harness.assert_eq(trail(solves),
+            "baseline/cold/finished stage1/warm/finished resolve/warm/finished", "solves")
+        harness.assert_eq(solution.target_rescue.retried, nil, "nothing was retried")
+        harness.assert_near(solution.raw_variables.x["recipe/r_t/normal"] or 0, 1, 1e-2,
+            "target recipe runs at the requested rate")
+    end,
+})
+
+table.insert(cases, {
+    name = "pump: a rescue stage that does not converge is solved again from a cold start",
+    run = function()
+        for _, stage in ipairs({ "stage1", "resolve" }) do
+            local failed = false
+            local solution, solves = pump_with_failures(function(s, warm)
+                -- Only the warm-started solve of the stage breaks down.
+                if warm and not failed and s.target_rescue and s.target_rescue.phase == stage then
+                    failed = true
+                    return true
+                end
+                return false
+            end)
+            harness.assert_true(failed, stage .. ": the stub fired")
+            harness.assert_eq(solution.solver_state, "finished", stage .. ": solver_state")
+            harness.assert_eq(solution.target_rescue.phase, "done", stage .. ": the rescue settled")
+            harness.assert_eq(solution.target_rescue.retried, stage, stage .. ": the retried stage")
+            local expected = stage == "stage1"
+                and "baseline/cold/finished stage1/warm/singular stage1/cold/finished resolve/warm/finished"
+                or "baseline/cold/finished stage1/warm/finished resolve/warm/singular resolve/cold/finished"
+            harness.assert_eq(trail(solves), expected, stage .. ": solves")
+            harness.assert_near(solution.raw_variables.x["recipe/r_t/normal"] or 0, 1, 1e-2,
+                stage .. ": target recipe runs at the requested rate")
+        end
+    end,
+})
+
+table.insert(cases, {
+    name = "pump: a rescue stage that fails cold as well stands as it is (one retry, no livelock)",
+    run = function()
+        local solution, solves = pump_with_failures(function(s)
+            return s.target_rescue ~= nil and s.target_rescue.phase == "stage1"
+        end)
+        harness.assert_eq(solution.solver_state, "singular", "solver_state")
+        harness.assert_eq(trail(solves),
+            "baseline/cold/finished stage1/warm/singular stage1/cold/singular", "solves")
+        harness.assert_eq(solution.raw_variables, nil, "no variables of a failed solve are kept")
     end,
 })
 
