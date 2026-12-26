@@ -387,10 +387,14 @@ function Format-CommandArgument {
     return $Arg
 }
 
+# -SaveFile starts the server on an existing save instead of a fresh map of
+# -Scenario (the smoke's second boot, which checks what a save and a load leave
+# of a solve in flight).
 function New-FactorioArgumentList {
-    param([PSCustomObject] $Workspace, [string] $Scenario, [int] $RconPort, [string] $RconPassword)
-    $list = @(
-        "--start-server-load-scenario", $Scenario,
+    param([PSCustomObject] $Workspace, [string] $Scenario, [int] $RconPort, [string] $RconPassword,
+        [string] $SaveFile = "")
+    $start = if ($SaveFile) { @("--start-server", $SaveFile) } else { @("--start-server-load-scenario", $Scenario) }
+    $list = $start + @(
         "--mod-directory", $Workspace.ModsDir,
         "--server-settings", $Workspace.ServerSettingsPath,
         "--config", $Workspace.ConfigPath,

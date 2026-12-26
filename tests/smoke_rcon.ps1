@@ -63,7 +63,10 @@ param(
     [string] $RunRoot = "",
     # Keep the run workspace (mods junction, write-data, logs) after a green run.
     # Failing runs always keep it for autopsy.
-    [switch] $KeepRun
+    [switch] $KeepRun,
+    # Skip the save / load phase (a second server boot on a save taken with
+    # solves in flight; see "Save and load" near the end).
+    [switch] $SkipSaveLoad
 )
 
 $ErrorActionPreference = "Stop"
@@ -124,6 +127,22 @@ $proc = Start-Process -FilePath $factorio -ArgumentList $arguments -PassThru -No
 $client = $null
 $stream = $null
 $exitCode = 1
+
+# Ask the server to quit and wait for the process to end; kill it when it does
+# not (Factorio offers no in-Lua self-terminate). Leaves $client / $stream
+# closed.
+function Stop-SmokeServer {
+    if ($script:stream) {
+        try { Send-RconPacket -Stream $script:stream -Id 3 -Type 2 -Body "/quit" } catch {}
+    }
+    if ($script:client) { $script:client.Dispose() }
+    $script:client = $null
+    $script:stream = $null
+    if ($script:proc -and -not $script:proc.WaitForExit(15000)) {
+        $script:proc.Kill()
+        [void] $script:proc.WaitForExit(5000)
+    }
+}
 
 try {
     # --- Wait for RCON, connect, authenticate ------------------------------
@@ -500,6 +519,72 @@ try {
     if ($skipCount -gt 0) {
         Write-Host "smoke_rcon: $skipCount of $($Fixtures.Count) fixtures skipped (required mods not in the set)"
     }
+
+    # --- Save and load with solves in flight -------------------------------
+    # Everything a solve keeps between ticks is in `storage`, so a save taken on
+    # any tick must be enough to carry on after a load. The first boot drives one
+    # solution per stage of the default norm's solve cycle to that stage and
+    # holds it there (saveload_arm), leaves one more in flight for the on_tick
+    # pump, and saves; a SECOND server is then started on that save, and
+    # saveload_check lets every solve finish and compares it with an undisturbed
+    # solve of the same fixture. This is the one place the engine's own
+    # serializer and on_load see a solve in flight. Base-game prototypes only.
+    if (-not $SkipSaveLoad) {
+        $saveName = "fs_saveload"
+        $savePath = Join-Path (Join-Path $ws.WriteDir "saves") "$saveName.zip"
+        $saveLoad = Invoke-RconCommand -Stream $stream `
+            -Command "/silent-command rcon.print(remote.call('$iface','saveload_arm'))"
+        if ($saveLoad -match '^OK') {
+            $armed = $saveLoad
+            [void] (Invoke-RconCommand -Stream $stream `
+                -Command "/silent-command game.server_save('$saveName') rcon.print('saving')")
+            # The save is written by the server's own loop: wait until the file
+            # is there and no longer held open.
+            $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+            $saved = $false
+            while (-not $saved -and (Get-Date) -lt $deadline -and -not $proc.HasExited) {
+                Start-Sleep -Milliseconds 250
+                if (Test-Path $savePath) {
+                    try {
+                        $handle = [System.IO.File]::Open($savePath, 'Open', 'Read', 'None')
+                        $handle.Dispose()
+                        $saved = $true
+                    } catch {}
+                }
+            }
+            if (-not $saved) {
+                $saveLoad = "ERROR: the server wrote no save at $savePath"
+            } else {
+                Stop-SmokeServer
+                Copy-Item $ws.LogFile (Join-Path $ws.WriteDir "factorio-first-boot.log") -ErrorAction SilentlyContinue
+                $RconPort = Get-FreeTcpPort
+                $arguments = New-FactorioArgumentList -Workspace $ws -SaveFile $savePath `
+                    -RconPort $RconPort -RconPassword $RconPassword
+                $proc = Start-Process -FilePath $factorio -ArgumentList $arguments -PassThru -NoNewWindow
+                $rcon = Connect-Rcon -Port $RconPort -Password $RconPassword -TimeoutSeconds $RconStartupSeconds -Proc $proc
+                $client = $rcon.Client
+                $stream = $rcon.Stream
+                Write-Host "smoke_rcon: second boot on $saveName.zip, RCON authenticated"
+                $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+                while ($true) {
+                    $saveLoad = Invoke-RconCommand -Stream $stream `
+                        -Command "/silent-command rcon.print(remote.call('$iface','saveload_check'))"
+                    if ($saveLoad -notmatch '^WAIT') { break }
+                    if ((Get-Date) -gt $deadline) { $saveLoad = "ERROR: deadline exceeded (last=$saveLoad)"; break }
+                    if ($proc.HasExited) { $saveLoad = "ERROR: factorio exited after the load"; break }
+                    Start-Sleep -Milliseconds 200
+                }
+                if ($saveLoad -match '^OK') { $saveLoad = "$saveLoad; armed: $($armed -replace '^OK:\s*', '')" }
+            }
+        }
+        if ($saveLoad -match '^OK') {
+            Write-Host "SMOKE PASS: [save_load] $($saveLoad -replace '^OK:\s*', '')"
+        } else {
+            Write-Host "SMOKE FAIL: [save_load] $saveLoad"
+            $allPass = $false
+        }
+    }
+
     $exitCode = if ($allPass) { 0 } else { 1 }
 }
 catch {
@@ -511,17 +596,8 @@ catch {
     $exitCode = 2
 }
 finally {
-    # Try a clean server shutdown over RCON; fall back to killing the process
-    # (Factorio offers no in-Lua self-terminate).
-    if ($stream) {
-        try { Send-RconPacket -Stream $stream -Id 3 -Type 2 -Body "/quit" } catch {}
-    }
-    if ($client) { $client.Dispose() }
-    Start-Sleep -Milliseconds 500
-    if (-not $proc.HasExited) {
-        $proc.Kill()
-        Start-Sleep -Milliseconds 500
-    }
+    # Try a clean server shutdown over RCON; fall back to killing the process.
+    Stop-SmokeServer
 
     # The autosave, the log, the .lock -- everything Factorio wrote -- lives in
     # the run workspace, which is removed wholesale. Kept on -KeepRun, and on
