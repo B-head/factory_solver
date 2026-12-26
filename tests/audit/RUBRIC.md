@@ -245,8 +245,9 @@ Things that follow and surprise people:
 
     LEAN is not a plan to build and a lean plan on fewer machines is **not** a
     finding: it lets everything out that the audited plan works up, as TRIM
-    does, and runs other recipes besides. It is evidence for the excuse of rule
-    R7 and for nothing else.
+    does, and runs other recipes besides. An approved plan runs 180 times its
+    lean plan (case 3). It is evidence for the excuse of rule R7 and for nothing
+    else.
   - **STRICT** and **SPARING** never import an avoidable material. When one of
     them meets the targets it proves the placed recipes can do without such
     imports, and shows what that costs. They differ in what loop makeup is worth:
@@ -492,7 +493,7 @@ Thirty-one plans with their verdicts. Cases 1-4 are hand-built factories whose
 plans the maintainer pins as regression baselines, and known regressions of them.
 Cases 10 and 11 are other solvers' plans for two more of those factories, and
 case 15 is a baseline spoiled on purpose. The rest are from the random sample
-problems (cases 21, 23 and 29 are another solver's plans). All are decided by the
+problems (cases 21, 23, 29, 30 and 31 are another solver's plans). All are decided by the
 rules above, and the numbers are the ones the sheets print.
 
 **Case 1 - quality loop, approved (OK).** Target: up to 0.5/s of epic circuits.
@@ -522,7 +523,9 @@ section C. TRIM: `THE TARGETS ARE MET ON FEWER MACHINES`, "machines: 36 -> 1
 (-97.2%); the audited plan runs x36.0 the machines and 35 more", "raw inputs it
 saves: (none)": one machine meets the target when the plate is let out and the
 research given up. No finding - x36.0 is not far out of scale (R7), and the work
-draws no raw input (R8). OK. The regression runs only the miner: 0.2 machines, "0/s is used
+draws no raw input (R8). LEAN: "machines: 36 -> 0.2001 (-99.4%); the audited plan
+runs x180.0 the machines and 35.8 more" (the miner alone, the ore let out): no
+finding either, LEAN never gives one. OK. The regression runs only the miner: 0.2 machines, "0/s is used
 inside the factory, 0.5/s leaves it", one `CONSUMABLE` export. TIGHTEN: `CAN BE
 IMPROVED WITHOUT MAKING ANYTHING WORSE`, "export of copper-ore [CONSUMABLE, TARGET
 MATERIAL]: 0.5/s -> 0/s (gone)", "machines: 0.2 -> 36 (x180.0 the machines and

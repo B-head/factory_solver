@@ -139,16 +139,47 @@ Among the OK plans 771 shrink tenfold (512 already in TRIM). The audit lets
 those pass below 300x on purpose (using a by-product up is what placed recipes
 are for), so "not out of scale next to `G`" is stricter than what an OK asks.
 
+## What came of it
+
+The maintainer's answer (2026-12-26, in translation): "Even if some would call
+it NG, when only unrealistic plans are possible I make it OK. Those two [the
+plan that avoids importing a makeable material, and the plan that saves loop
+makeup] look OK to me, so they are OK."
+
+The audit took it up the same day as a reference plan and an excuse of its
+scale rule ([../../tests/audit/README.md](../../tests/audit/README.md), "The
+ruling of 2026-12-26"):
+
+- The re-solve became the reference plan LEAN: fewest machines with every
+  import of the audited plan capped and everything that leaves free, any placed
+  recipe allowed. It does not depend on the audited norm, it minimizes machines
+  outright (the three re-solves above still price raw input and stop at 1/64 of
+  a machine per unit of surplus), and it caps each imported material where `G`
+  only held the import total.
+- LEAN is within 10% of `G` on 602 of the 611 REVIEW plans that have both.
+- `G` left one point open that LEAN had to settle: neither TRIM nor the kept
+  re-solves say whether a target material may leave. Holding it (as TRIM
+  does) passes a plan that runs 3,360 machines to use up the product it was
+  asked for; letting it go lets a plan bring its target in and hand it on.
+  LEAN lets a target material leave unless the audited plan itself brings that
+  material in.
+- The rule as built: a scale finding against a reference is excused when the
+  audited plan is not out of scale next to LEAN and LEAN is itself as far above
+  the reference as the finding asks. Over all 9,796 problems it turns 115
+  `essential` plans from REVIEW to OK (617 become 500; the estimate above was
+  120) and 49 `legacy` plans; no NG appears or goes.
+
 ## Open
 
-- Whether such a plan is OK is the maintainer's call (asked 2026-12-26). The
-  direction settles that the count is not the surplus penalty's doing, not that
-  importing more would be worse.
-- A rule would need the re-solve as a reference plan that does not depend on the
-  audited norm: fewest machines with the audited imports capped and surplus
-  free (TRIM without its per-recipe caps). Not built.
-- `G` stops at 1/64 of a machine per unit of surplus, and the re-solves still
-  price raw input (2^-10 per unit).
+- The dual reading itself is not used by the audit; the re-solve replaced it.
+  It remains a cheap first look (no extra solve) with the two known errors
+  above.
+- Plans at their floor whose floor is not far enough above the reference stay
+  REVIEW (67 of the 617): their size is partly the import's and partly their
+  own, and no rule splits a factor.
+- The other side of the pair was not asked: a plan that imports because making
+  the material takes a factory nobody would build (`import_vs_scale`,
+  `makeup_vs_scale`) is still REVIEW.
 
 ## Reproduce
 
