@@ -4181,6 +4181,10 @@ local function saveload_compare(solution, reference)
     return nil, same, count
 end
 
+-- Whether saveload_check has seen the solution saved in flight still in flight.
+-- Kept outside `storage` on purpose: it is a fact about this boot.
+local saveload_seen_in_flight = false
+
 ---RCON entry point (second boot, on the save): "WAIT: ..." while the on_tick
 ---pump is still on the solution that was saved in flight, then "OK: ..." or
 ---"ERROR: <detail>".
@@ -4194,7 +4198,12 @@ function M.saveload_check()
 
         local live = assert(solutions[record.live], "the solution saved in flight is gone")
         if live.solver_state == "ready" or live.solver_state == "calculating" then
+            saveload_seen_in_flight = true
             return "WAIT: the pump is on the solution saved in flight (" .. tostring(live.solver_state) .. ")"
+        end
+        if not saveload_seen_in_flight then
+            error("the solution left in flight had ended (" .. tostring(live.solver_state) ..
+                ") by the first look after the load: the save did not catch it in flight", 0)
         end
 
         local cases = { [SAVELOAD_LIVE.name] = SAVELOAD_LIVE }

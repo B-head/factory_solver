@@ -525,41 +525,36 @@ try {
     # any tick must be enough to carry on after a load. The first boot drives one
     # solution per stage of the default norm's solve cycle to that stage and
     # holds it there (saveload_arm), leaves one more in flight for the on_tick
-    # pump, and saves; a SECOND server is then started on that save, and
-    # saveload_check lets every solve finish and compares it with an undisturbed
-    # solve of the same fixture. This is the one place the engine's own
-    # serializer and on_load see a solve in flight. Base-game prototypes only.
+    # pump, and quits, which is when a headless server writes its save; a SECOND
+    # server is then started on that save, and saveload_check lets every solve
+    # finish and compares it with an undisturbed solve of the same fixture. This
+    # is the one place the engine's own serializer and on_load see a solve in
+    # flight. Base-game prototypes only.
+    #
+    # The save is the one the server writes on `/quit` (named after the
+    # scenario), not one asked for with `game.server_save`: with nobody
+    # connected that call writes nothing, however many ticks follow it
+    # (Factorio 2.0.77).
     if (-not $SkipSaveLoad) {
-        $saveName = "fs_saveload"
-        $savePath = Join-Path (Join-Path $ws.WriteDir "saves") "$saveName.zip"
+        $saveDir = Join-Path $ws.WriteDir "saves"
         $saveLoad = Invoke-RconCommand -Stream $stream `
             -Command "/silent-command rcon.print(remote.call('$iface','saveload_arm'))"
         if ($saveLoad -match '^OK') {
             $armed = $saveLoad
-            [void] (Invoke-RconCommand -Stream $stream `
-                -Command "/silent-command game.server_save('$saveName') rcon.print('saving')")
-            # The save is written by the server's own loop, and with nobody
-            # connected that loop only turns when a command arrives (which is
-            # what the polling of a fixture's state does for the pump): keep
-            # one coming until the file is there and no longer held open.
-            $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-            $saved = $false
-            while (-not $saved -and (Get-Date) -lt $deadline -and -not $proc.HasExited) {
-                Start-Sleep -Milliseconds 100
-                [void] (Invoke-RconCommand -Stream $stream -Command "/silent-command rcon.print(game.tick)")
-                if (Test-Path $savePath) {
-                    try {
-                        $handle = [System.IO.File]::Open($savePath, 'Open', 'Read', 'None')
-                        $handle.Dispose()
-                        $saved = $true
-                    } catch {}
-                }
+            $armedAt = (Get-Date).AddSeconds(-2)
+            Stop-SmokeServer
+            Copy-Item $ws.LogFile (Join-Path $ws.WriteDir "factorio-first-boot.log") -ErrorAction SilentlyContinue
+            $savePath = $null
+            if (Test-Path $saveDir) {
+                $savePath = Get-ChildItem -Path $saveDir -Filter *.zip |
+                    Where-Object { $_.LastWriteTime -ge $armedAt } |
+                    Sort-Object LastWriteTime -Descending |
+                    Select-Object -First 1 -ExpandProperty FullName
             }
-            if (-not $saved) {
-                $saveLoad = "ERROR: the server wrote no save at $savePath"
+            if (-not $savePath) {
+                $saveLoad = "ERROR: the server wrote no save in $saveDir when it quit"
             } else {
-                Stop-SmokeServer
-                Copy-Item $ws.LogFile (Join-Path $ws.WriteDir "factorio-first-boot.log") -ErrorAction SilentlyContinue
+                $saveName = Split-Path $savePath -Leaf
                 $RconPort = Get-FreeTcpPort
                 $arguments = New-FactorioArgumentList -Workspace $ws -SaveFile $savePath `
                     -RconPort $RconPort -RconPassword $RconPassword
@@ -567,7 +562,7 @@ try {
                 $rcon = Connect-Rcon -Port $RconPort -Password $RconPassword -TimeoutSeconds $RconStartupSeconds -Proc $proc
                 $client = $rcon.Client
                 $stream = $rcon.Stream
-                Write-Host "smoke_rcon: second boot on $saveName.zip, RCON authenticated"
+                Write-Host "smoke_rcon: second boot on $saveName, RCON authenticated"
                 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
                 while ($true) {
                     $saveLoad = Invoke-RconCommand -Stream $stream `
