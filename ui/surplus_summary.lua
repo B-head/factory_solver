@@ -1,4 +1,3 @@
-local flib_format = require "__flib__/format"
 local fs_util = require "fs_util"
 local report = require "manage/report"
 local save = require "manage/save"
@@ -70,19 +69,14 @@ function handlers.make_surplus_summary(event)
     end
 
     local time_scale = save.get_player_data(event.player_index).time_scale
-    ---@param value number
-    ---@return string
-    local function format_power(value)
-        local scaled = fs_util.to_scale(value, time_scale)
-        return (scaled < 0 and "+" or "") .. flib_format.number(math.abs(scaled), true, 4) .. "J"
-    end
     add_line({ "", { "factory-solver-surplus-comparison-machines" }, "\n",
-            flib_format.number(comparison.machines_before, true, 4), " → ",
-            flib_format.number(comparison.machines_after, true, 4) },
+            common.format_compared_number(comparison.machines_before), " → ",
+            common.format_compared_number(comparison.machines_after) },
         comparison.is_larger and { "factory-solver-surplus-comparison-larger" } or nil,
         comparison.is_larger and { 1, 0.65, 0.6 } or nil)
     add_line({ "", { "factory-solver-total-power" }, "\n",
-        format_power(comparison.power_before), " → ", format_power(comparison.power_after) })
+        common.format_power(fs_util.to_scale(comparison.power_before, time_scale)), " → ",
+        common.format_power(fs_util.to_scale(comparison.power_after, time_scale)) })
 end
 
 fs_util.add_handlers(handlers)

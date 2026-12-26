@@ -412,6 +412,18 @@ function M.op_hints.move_row()
         "\n", { "factory-solver-hint-move-five" } }
 end
 
+---A quantity for a comparison: like flib_format.number, but a value under 1 keeps
+---its significant digits. Two plans often differ in flows that would both read
+---"0.00".
+---@param value number
+---@return string
+function M.format_compared_number(value)
+    if value ~= 0 and math.abs(value) < 1 then
+        return string.format("%.3g", value)
+    end
+    return flib_format.number(value, true, 4)
+end
+
 ---Append the top-right corner mark of a material the player allows to be left
 ---over (Solution.surplus_allowed). The mark is always there and only shown or
 ---hidden, so toggling a material repaints the slots that show it without

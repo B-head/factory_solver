@@ -1,4 +1,3 @@
-local flib_format = require "__flib__/format"
 local fs_util = require "fs_util"
 local acc = require "manage/accessor"
 local report = require "manage/report"
@@ -85,6 +84,9 @@ local function format_change(before, after)
         return string.format("1/%.3g", 1 / factor)
     end
     local percent = (factor - 1) * 100
+    if math.abs(percent) < 0.05 then
+        return "0%" -- not "-0.0%"
+    end
     return string.format(math.abs(percent) < 1 and "%+.1f%%" or "%+.0f%%", percent)
 end
 
@@ -154,7 +156,7 @@ function handlers.make_surplus_comparison(event)
     end
 
     local totals = add_table()
-    fs_util.add_gui(totals, { type = "empty-widget", style_mods = { width = 196 } })
+    fs_util.add_gui(totals, { type = "empty-widget", style_mods = { width = 212 } })
     add_cell(totals, { "factory-solver-surplus-comparison-before" }, comparison_color.muted)
     add_cell(totals, { "factory-solver-surplus-comparison-after" }, comparison_color.muted)
     add_cell(totals, { "factory-solver-surplus-comparison-change" }, comparison_color.muted)
@@ -176,14 +178,11 @@ function handlers.make_surplus_comparison(event)
     end
     add_total({ "factory-solver-surplus-comparison-machines" },
         comparison.machines_before, comparison.machines_after,
-        function(value) return flib_format.number(value, true, 4) end)
+        common.format_compared_number)
     add_total({ "factory-solver-total-power" },
         fs_util.to_scale(comparison.power_before, player_data.time_scale),
         fs_util.to_scale(comparison.power_after, player_data.time_scale),
-        function(value)
-            return value < 0 and "+" .. flib_format.number(-value, true, 4) .. "J"
-                or flib_format.number(value, true, 4) .. "J"
-        end)
+        common.format_power)
 
     if comparison.is_larger then
         add_note({ "factory-solver-surplus-comparison-larger" }, comparison_color.worse)
@@ -205,16 +204,16 @@ function handlers.make_surplus_comparison(event)
             fs_util.add_gui(rows, {
                 type = "flow",
                 direction = "horizontal",
-                style_mods = { vertical_align = "center", width = 196, horizontal_spacing = 6 },
+                style_mods = { vertical_align = "center", width = 212, horizontal_spacing = 6 },
                 button,
                 {
                     type = "label",
                     caption = craft.localised_name,
-                    style_mods = { maximal_width = 150 },
+                    style_mods = { maximal_width = 166 },
                 },
             })
             for _, value in ipairs({ flow.before, flow.after }) do
-                add_cell(rows, flib_format.number(fs_util.to_scale(value, player_data.time_scale), true, 4),
+                add_cell(rows, common.format_compared_number(fs_util.to_scale(value, player_data.time_scale)),
                     value == flow.before and comparison_color.muted or nil)
             end
             add_cell(rows, format_change(flow.before, flow.after))
@@ -295,7 +294,7 @@ return {
                 vertical_scroll_policy = "auto-and-reserve-space",
                 {
                     type = "frame",
-                    style = "factory_solver_filter_background_frame",
+                    style = "factory_solver_surplus_material_background_frame",
                     {
                         type = "table",
                         name = "material_grid",
