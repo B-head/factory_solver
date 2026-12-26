@@ -177,12 +177,54 @@ nothing and misses its target; with them two meet it (`seed_74` cycle tnetneg
 h24 and h48) and one still does not. The legacy plan was already small in most
 of the 88.
 
+## The marker on the plans the audit questions (2026-12-27)
+
+The audit passes a plan that is large because it leaves less over, on the
+maintainer's ruling that the smaller plan is a marker away
+(`tests/audit/README.md`, "The ruling of 2026-12-27"). That was measured on the
+500 `essential` plans, of the 9,796 problems of the three corpora, that read
+`REVIEW` before the ruling (`tests/research/probe_marker_reach.lua`). On
+each, the materials that the smaller plan of the audit sheet lets out in a
+larger amount than the shipped plan were marked (the trim plan or the lean
+plan, whichever has fewer machines; a median of three materials, one on 144
+problems, 25 at most), and the shipped pump solved again. 489 problems have
+such a plan; six miss a target and five have no smaller plan.
+
+| Marked plan, as a share of the way down to the smaller plan | Shipped price (1) | Price 2^-10 |
+| --- | --- | --- |
+| 90% or more | 315 | 445 |
+| 50% to 90% | 50 | 20 |
+| 1% to 50% | 36 | 5 |
+| unchanged | 62 | 0 |
+| larger than the unmarked plan | 26 | 19 |
+
+- At the shipped price a marked surplus still costs what 64 machines cost. All
+  62 plans the marker leaves alone save fewer than 64 machines per unit of
+  surplus the smaller plan lets out (a median near 10; pyanodon `seed_26 cycle_recipe
+  vex_sex trecipe_con h48`: 589 machines against 1 to use up 10/s of biomass,
+  58.8 a unit), and so do 48 of the 51 `OK` plans that move part of the way.
+  The plans that arrive save a median of over 100 a unit. "The price of a marked
+  dump hardly matters" above was measured on the 88 plans with a tenfold cliff
+  at 256 machines a unit, which are all on the far side of 64.
+- With the marker nearly free (2^-10) nothing stays, and 429 marked plans are
+  within 10% of the smaller plan (241 at the shipped price).
+- The plans that grow are the outlet effect measured above, on a wider set: 26
+  at the shipped price (a median of 1.9 times, Space Age `seed_226 cycle_recipe
+  vex_sex trecipe_con h24` 41 times), 19 when nearly free. The marked set here
+  is everything the smaller plan lets out, so marking "the other surplus as
+  well" does not undo it.
+- One marked plan imports more than the unmarked one, at either price.
+
+Not decided by this: which price the marker should have. A price of zero makes
+the marker say "this may leave in any amount", which is what its name says; the
+shipped price says "this may leave when it saves 64 machines a unit", which no
+screen tells the player.
+
 ## Open
 
 - Which plan is better in a given problem is not decided by any of this. The
   only answers known are the sixteen approved plans and one judgement by eye.
-- The marker is not audited (no sheet reads `surplus_allowed`). Whether marking the other surplus as well undoes the
-  growth of the eleven plans was not measured.
+- The marker is not audited (no sheet reads `surplus_allowed`).
 - Two problems do not finish at some rung: pyanodon `seed_124` cycle tnetneg h48
   down to 4,096, and `seed_73` cycle ttrapdown h48 from 4,096 down.
 - The rework plans (`rework_trade`, an avoidable surplus turned into an
