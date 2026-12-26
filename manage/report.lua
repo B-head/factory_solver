@@ -233,9 +233,11 @@ end
 ---@param bonuses ResearchBonuses
 ---@param solution Solution
 ---@return table<string, { typed_name: TypedName, amount_per_second: number }> boundary Positive = left over or produced, negative = brought in.
+---@return number[] scales The largest gross flow of each kind of material, in get_total_amounts order.
+---@return table<string, integer> kinds Which of `scales` a boundary entry is measured by.
 local function get_boundary(bonuses, solution)
-    local boundary = {}
-    for _, bucket in ipairs({ M.get_total_amounts(bonuses, solution) }) do
+    local boundary, scales, kinds = {}, {}, {}
+    for kind, bucket in ipairs({ M.get_total_amounts(bonuses, solution) }) do
         local max_gross = 0
         for _, entry in pairs(bucket) do
             max_gross = math.max(max_gross, entry.gross_per_second)
@@ -244,16 +246,26 @@ local function get_boundary(bonuses, solution)
             if not acc.is_negligible(entry.amount_per_second, entry.gross_per_second)
                 and not acc.is_residual_gross(entry.gross_per_second, max_gross) then
                 boundary[key] = entry
+                kinds[key] = kind
             end
         end
+        scales[kind] = max_gross
     end
-    return boundary
+    return boundary, scales, kinds
 end
 
 -- Two values closer than this (relative to the larger) read as unchanged: the
 -- two plans are separate solves, and a flow neither of them meant to move still
 -- differs by the solver's tolerance.
 local compare_tolerance = 0.005
+
+-- A change smaller than this share of the plan's largest flow is not listed. A
+-- recipe the optimum does not use still runs at the solver's residue, and between
+-- two solves that residue moves by any factor, so the relative test above lets it
+-- through and sorts it to the top. Measured on 155 pairs of pyanodon plans: the
+-- changes fall into two heaps, residue mostly below 1e-6 and real ones mostly
+-- above 1e-4.
+local compare_floor = 1e-5
 
 ---Set a solution that allows a surplus against the plan it would have without
 ---(Solution.surplus_baseline). Machines alone would mislead: a plan can get
@@ -277,7 +289,8 @@ function M.compare_with_surplus_baseline(bonuses, solution)
         return { status = "failed" }
     end
 
-    local before, after = get_boundary(bonuses, baseline), get_boundary(bonuses, solution)
+    local before, scales_before, kinds_before = get_boundary(bonuses, baseline)
+    local after, scales_after, kinds_after = get_boundary(bonuses, solution)
     local keys = {}
     for key in pairs(before) do keys[#keys + 1] = key end
     for key in pairs(after) do
@@ -294,7 +307,9 @@ function M.compare_with_surplus_baseline(bonuses, solution)
             local a = entry_before and math.max(0, sign * entry_before.amount_per_second) or 0
             local b = entry_after and math.max(0, sign * entry_after.amount_per_second) or 0
             local change = math.max(a, b) > 0 and math.abs(b - a) / math.max(a, b) or 0
-            if change > compare_tolerance then
+            local kind = kinds_after[key] or kinds_before[key]
+            local floor = compare_floor * math.max(scales_before[kind], scales_after[kind])
+            if change > compare_tolerance and math.abs(b - a) > floor then
                 local typed_name = (entry_after or entry_before).typed_name
                 flows[#flows + 1] = {
                     typed_name = typed_name, before = a, after = b,

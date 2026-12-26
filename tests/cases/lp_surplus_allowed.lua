@@ -334,8 +334,8 @@ table.insert(cases, {
         local solution = { solver_state = "finished", surplus_allowed = { typed("J") } }
         local baseline = { solver_state = "calculating" }
         local books = {
-            [baseline] = { machines = 10, power = 100, J = 0, T = 5, same = 3, ore = -10, gone = 2 },
-            [solution] = { machines = 4, power = 120, J = 1, T = 2, same = 3.001, ore = -4, gone = 0 },
+            [baseline] = { machines = 10, power = 100, J = 0, T = 5, same = 3, ore = -10, gone = 2, residue = 2e-6 },
+            [solution] = { machines = 4, power = 120, J = 1, T = 2, same = 3.001, ore = -4, gone = 0, residue = 5e-5 },
         }
         local saved = { report.get_total_amounts, report.get_total_machines, report.get_total_power }
         report.get_total_amounts = function(_, s)
@@ -362,7 +362,7 @@ table.insert(cases, {
             harness.assert_eq(comparison.is_larger, false, "fewer machines")
             local names = {}
             for i, flow in ipairs(comparison.products) do names[i] = flow.typed_name.name end
-            harness.assert_eq(table.concat(names, " "), "J gone T", "marked first, then by size of the change; 'same' left out")
+            harness.assert_eq(table.concat(names, " "), "J gone T", "marked first, then by size of the change; 'same' and the solver's residue left out")
             harness.assert_eq(#comparison.ingredients, 1, "one ingredient changed")
             harness.assert_eq(comparison.ingredients[1].before, 10, "an ingredient reads as a positive amount")
             harness.assert_eq(comparison.ingredients[1].after, 4, "after")
