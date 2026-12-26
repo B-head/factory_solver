@@ -36,12 +36,13 @@ Date: ????
       default the solver adds as many machines as it takes to use a
       by-product up, now and then hundreds of them for a small leftover; a
       material on this list may simply be left over instead. Choose them in
-      the new section of the solution settings, or with Control + Right-click
-      on a product in the production table or the results. While the list is
-      not empty, the results compare the plan with the one the factory would
-      have without it -- machines, power, and the ingredients and products
-      whose amount changed -- because allowing a surplus can also make a plan
-      larger. The list is saved with the solution and travels in its share
+      the dialog behind the new button under the solution list, or with
+      Control + Right-click on a product in the production table or the
+      results. The dialog compares the plan with the one the factory would
+      have without the list -- machines, power, and the ingredients and
+      products whose amount changed -- because allowing a surplus can also
+      make a plan larger; machines and power also stand under the button. The
+      list is saved with the solution and travels in its share
       string. Only the "Legacy" and "Structural (essential set)" solvers take
       it into account.
   Changes:

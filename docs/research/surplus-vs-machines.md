@@ -133,9 +133,8 @@ could use the ordinary test of 10 times and 10 machines. At 1,024 it would show
 `Solution.surplus_allowed` (a list of typed names, `manage/pre_solve.lua`
 `apply_surplus_allowed`) prices the dump of each named material at 1 a unit, the
 price of an unavoidable dump (64 machines), in every build of the solution.
-`tests/cases/lp_surplus_allowed.lua` pins it. The player sets it in the solution
-settings or on a product; the results panel then shows the plan next to the one
-without the marker, because of the plans that grow (below).
+`tests/cases/lp_surplus_allowed.lua` pins it. The player sets it in a dialog
+or on a product; the dialog shows the plan next to the one without the marker, because of the plans that grow (below).
 
 Only `legacy` and `essential` act on it. On the small two-recipe pair of the test
 the other norms (`l1`, `l2`, `l2_baseline`, `linf`, `batch`, `smart`) return the

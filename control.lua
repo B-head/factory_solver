@@ -288,28 +288,23 @@ script.on_event(defines.events.on_tick, function(event)
         pre_solve.forwerd_solve(force_data, solution)
 
         -- The baseline of a solution that allows a surplus is not on screen
-        -- itself: only the comparison in the results panel reads it, once it
-        -- has settled, so its ticks rebuild nothing else.
+        -- itself: only the comparison reads it, once it has settled, so its
+        -- ticks rebuild nothing else.
+        local event_name = "on_calculation_changed"
         if solution.is_surplus_baseline then
-            if pre_solve.settle_surplus_baseline(solution) then
-                for _, player in pairs(game.players) do
-                    local window = player.gui.screen["factory_solver_main_window"]
-                    if window then
-                        fs_util.dispatch_to_subtree(window, "on_surplus_baseline_settled")
-                    end
-                end
+            if not pre_solve.settle_surplus_baseline(solution) then
+                return
             end
-            return
+            event_name = "on_surplus_baseline_settled"
         end
 
         for _, player in pairs(game.players) do
-            local window = player.gui.screen["factory_solver_main_window"]
-            if window then
-                fs_util.dispatch_to_subtree(window, "on_calculation_changed")
-            end
-            local build_window = player.gui.left["factory_solver_build_assistant"]
-            if build_window then
-                fs_util.dispatch_to_subtree(build_window, "on_calculation_changed")
+            for _, window in pairs({
+                player.gui.screen["factory_solver_main_window"],
+                player.gui.screen["factory_solver_surplus_allowed_picker"],
+                player.gui.left["factory_solver_build_assistant"],
+            }) do
+                fs_util.dispatch_to_subtree(window, event_name)
             end
         end
     end

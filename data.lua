@@ -632,6 +632,25 @@ styles.factory_solver_fit_filter_scroll_pane = {
     right_margin = 12,
 }
 
+-- surplus_allowed_picker: the material slots and the comparison, side by side.
+styles.factory_solver_surplus_dialog_contents = {
+    type = "horizontal_flow_style",
+    horizontal_spacing = 12,
+}
+
+styles.factory_solver_surplus_material_scroll_pane = {
+    type = "scroll_pane_style",
+    parent = "factory_solver_filter_scroll_pane",
+    height = 480,
+}
+
+styles.factory_solver_surplus_comparison_frame = {
+    type = "frame_style",
+    parent = "inside_shallow_frame",
+    width = 440,
+    vertically_stretchable = "on",
+}
+
 styles.factory_solver_dialog_fit_scroll_pane = {
     type = "scroll_pane_style",
     parent = "scroll_pane",
