@@ -122,6 +122,18 @@ local function within(part, whole, share)
     return times ~= nil and at_most(times, share)
 end
 
+---Is one plan's total below another's, as the sheet shows it ("xK of that"
+---with K under 1.00; a total of zero is below any other, and no factor is
+---printed against a total of zero)?
+---@param part number
+---@param whole number
+---@return boolean
+local function below(part, whole)
+    if part <= 0 then return true end
+    local times = S.factor(part, whole)
+    return times ~= nil and times < 1
+end
+
 ---Imports of materials no plan is ever forced to import (the facts record
 ---carries no traces: tests/audit/audit_lib.lua keeps those apart).
 ---@param record table
@@ -146,10 +158,10 @@ end
 ---it; `trim_scale`: the audited plan is out of scale next to its trim plan,
 ---but not far out of scale; `scale_floor`: the first excuse of R7 passed a
 ---reference plan the audited plan is out of scale next to; `surplus_kept`,
----`surplus_halved`: the second excuse of R7 passed a scale finding, or took a
+---`surplus_less`: the second excuse of R7 passed a scale finding, or took a
 ---`rework_trade` off, because the audited plan lets out less than the smaller
 ---plans on its imports -- nothing they do not let out too, or something else
----but at most half in all). No finding comes of it;
+---but less in all). No finding comes of it;
 ---tests/audit/make_sample.lua reads it, because an `OK` that rests on such a
 ---pass is where a wrong `OK` would sit.
 ---@param facts table A facts record (tests/audit/sheet.lua M.facts).
@@ -331,7 +343,11 @@ function M.triage(facts)
     -- materials that may be left over, so the plan to show first is the one
     -- that leaves less over, also on ten times the machines and more; the
     -- smaller plan is then one marker away. Two things make an audited plan
-    -- that plan, and both are solves, not readings of a price.
+    -- that plan, and both are solves, not readings of a price. Two more
+    -- rulings of the same day set the reach: a plan that lets something else
+    -- out passes when that is less in all, by whatever margin, and a plan
+    -- that uses the product of a target up is as good as one that hands it
+    -- on, at any stage.
     --
     -- (1) It sits at the floor of its own books: the keep plan, the fewest
     -- machines that meet the targets without bringing more in or letting more
@@ -342,28 +358,29 @@ function M.triage(facts)
     -- plan and the lean plan, each where it is smaller: either that plan
     -- does without none of the audited plan's surpluses (the audited plan
     -- only keeps in what the other lets out), or the audited plan lets out
-    -- at most EXCESS_CUT of what the other lets out, counted over every
-    -- position (it lets out something else, but half as much or less). A
-    -- plan that turns one surplus into another without lowering the total
-    -- that far is not what the ruling was given on, and stays a question.
+    -- less than the other does, counted over every position and as the
+    -- sheet prints the two totals (it lets out something else, but less in
+    -- all). A plan that turns one surplus into as much of another, or into
+    -- more, is not what the rulings were given on, and stays a question.
     --
-    -- (3) What the smaller plan lets out is not the product. A lean plan (or
-    -- the reference a finding names) that lets a target material leave where
-    -- the audited plan uses it up is smaller for another reason: whether a
-    -- product asked for is to be handed on or used up is not a question of
-    -- a surplus kept in, and the ruling does not decide it.
+    -- A smaller plan that lets a target material out where the audited plan
+    -- uses it up is not weighed at all: it is small because it hands the
+    -- product on, and by the third ruling the audited plan need not. That
+    -- takes the lean plan out of (2) where it does so (the trim plan never
+    -- does: it holds every target material), and a reference plan that does
+    -- so out of the check below.
     local keep = facts.keep
     local at_own_floor = keep ~= nil and facts.targets_ok
         and (keep.verdict == "same" or (keep.verdict == "fewer" and not larger(facts.machines, keep.machines, M.OUT_OF_SCALE)))
     local lets_out_less, swapped = false, false
-    if at_own_floor and facts.lean and (facts.lean.verdict == "same" or facts.lean.verdict == "fewer")
-        and not (facts.lean.verdict == "fewer" and facts.lean.target_opened > 0) then
+    if at_own_floor and facts.lean and (facts.lean.verdict == "same" or facts.lean.verdict == "fewer") then
         lets_out_less = true
+        local hands_on = facts.lean.verdict == "fewer" and facts.lean.target_opened > 0
         for _, name in ipairs({ "trim", "lean" }) do
             local record = facts[name]
-            if record and record.verdict == "fewer" and #record.removed > 0 then
+            if record and record.verdict == "fewer" and #record.removed > 0 and not (name == "lean" and hands_on) then
                 swapped = true
-                if not within(facts.export_units, record.export_units, 1 - M.EXCESS_CUT) then lets_out_less = false end
+                if not below(facts.export_units, record.export_units) then lets_out_less = false end
             end
         end
     end
@@ -393,12 +410,14 @@ function M.triage(facts)
     ---well, and against it only the plain form counts: the reference does
     ---without none of the audited plan's surpluses (each is in its list of
     ---exported intermediates, in at least the amount the audited plan lets
-    ---out, as the two lists print).
+    ---out, as the two lists print). A reference that hands the product of a
+    ---target on where the audited plan uses it up is not asked: that is why
+    ---it is small.
     ---@param record table A reference plan's books.
     ---@param is_clean boolean It imports at loop-makeup positions only.
     ---@return boolean
     local function covered(record, is_clean)
-        if not is_clean then return true end
+        if not is_clean or ships_target(record) then return true end
         local more = A.total_difference(record.import_units, facts.import_units)
         if more > 0 and S.signed(more) ~= "0" then return true end
         for _, own in ipairs(facts.exports) do
@@ -412,7 +431,7 @@ function M.triage(facts)
     end
     local less_weighed = false
     local function passed_as_less()
-        if not less_weighed then weighed[#weighed + 1] = swapped and "surplus_halved" or "surplus_kept" end
+        if not less_weighed then weighed[#weighed + 1] = swapped and "surplus_less" or "surplus_kept" end
         less_weighed = true
     end
 
@@ -443,8 +462,8 @@ function M.triage(facts)
         local product = lowers and trim.removed_units > 0
             and at_least(S.shown(trim.output_units / trim.removed_units), M.MATERIAL_CUT)
         if cut and not cheap and not product and lets_out_less then
-            -- The work leaves at most half as much over as the smaller plans
-            -- do: what the ruling of 2026-12-27 prefers, on whatever machines.
+            -- The work leaves less over than the smaller plans do: what the
+            -- ruling of 2026-12-27 prefers, on whatever machines.
             passed_as_less()
         elseif cut and not cheap and not product then
             if lowers then
@@ -487,7 +506,7 @@ function M.triage(facts)
             if larger(facts.machines, record.machines, factor) then
                 if floor and not larger(facts.machines, floor, M.OUT_OF_SCALE) and larger(floor, record.machines, factor) then
                     excused = true
-                elseif lets_out_less and not ships_target(record) and covered(record, is_clean) then
+                elseif lets_out_less and covered(record, is_clean) then
                     -- The reference is outside the audited plan's books (it
                     -- is below the keep plan): it brings more in, or it lets
                     -- more out as the smaller plans on the audited plan's
