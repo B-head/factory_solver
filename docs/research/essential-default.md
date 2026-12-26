@@ -59,7 +59,24 @@ All three were read, and the solve was stepped through.
 - **One was real**, and is the tie-break defect below.
 
 So no plan that the audit calls defective under `essential` has been confirmed
-as one. The audit's two rules were left as they are.
+as one. The audit's two rules were left as they were for this change, and were
+corrected right after it
+([tests/audit/README.md](../../tests/audit/README.md), "The correction of
+2026-12-26"). With them corrected, and every sheet generated again:
+
+| Problems | `essential` | `legacy` |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 1,864 / 174 / 0 | 1,391 / 123 / 524 |
+| Second explorer set, 3,623 | 3,426 / 197 / 0 | 2,679 / 170 / 774 |
+| Third explorer set, 4,135 | 3,889 / 246 / 0 | 3,123 / 228 / 784 |
+| Hand-built factories, 16 | 16 / 0 / 0 | 16 / 0 / 0 |
+
+No `essential` plan reads defective. The same correction makes 12 more
+`legacy` plans defective: 11 import materials the recipes can make once a loop
+is fed, where a reference plan imports loop makeup only (steam among it; that
+steam had read as a makeable import too, so the audit could only ask), and one
+imports a material that the trace rule had hidden. One `essential` plan newly reads "to be looked
+at" (see "Open", the steam that is heated to be let out).
 
 ## The bridges' tie-break chose plans
 
@@ -154,9 +171,21 @@ hardware, so these compare the two norms and are not predictions of frame time.
 
 ## Open
 
-- The two audit rules that produce false defects (the 1% trace rule applied to a
-  reference plan; bridge flows rebuilt from recipe rates).
+- `essential` heats steam in order to let it out. On pyanodon `seed_264
+  cycle_recipe tnetneg h24` (second set) 671/s of steam made at 150 degrees has
+  to leave. The plan runs 3.4 machines of `steam-heating` on 0.67/s of fuel
+  rods to bring it to 500 degrees first, and lets it out there; the audit's
+  trim plan lets it out as it is made. The unavoidable-surplus group of that
+  problem is `steam@15..500` and `steam@500`. The norm gives the cheap surplus
+  price to the members of a group, and `create_problem` gives a consumer's
+  range (`steam@15..500`) no surplus escape, so steam can leave at that price
+  only as `steam@500`, and at 150 degrees it pays the price of an avoidable
+  surplus. This reading comes from the code and the audit sheet (`REVIEW
+  rework_trade` since the audit's correction); no solve was run to test it,
+  and how many plans it shapes was not counted.
 - The bridges' tie-break under the other norms.
 - Six `essential` plans of the third set that miss a target of a rare rocket
-  part with no machine running. They look like targets no plan can meet and
-  were not investigated.
+  part with no machine running. The audit sheets say why: the target is
+  `rocket-part [rare]`, and no placed recipe makes or uses it (the placed
+  `rocket-part` recipe makes the normal one), so no plan can meet it. The
+  problems come out of the chain explorer like that; it was not looked into.

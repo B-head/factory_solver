@@ -406,6 +406,175 @@ answer (2026-12-23): these are thresholds this audit method newly defined, the
 maintainer has no information to judge them by yet, and later research will have
 to tell; until then they stand as proposed.
 
+## The correction of 2026-12-26
+
+After the `essential` norm became the default, three of its plans on the 9,796
+explorer problems still read `NG`, and all three were errors of this audit, not
+of the plans (`docs/research/essential-default.md`). Two rules were wrong. Both
+are corrected here; the numbers are in the record of 2026-12-26 below.
+
+**A share of a flow is not a size.** An imbalance under 1% of the material's own
+flow was a trace whatever its amount, and the totals that the rules compare
+leave traces out. But a plan decides how much of a material it moves. On
+pyanodon `seed_158 up_recipe` (second explorer set) the SPARING reference passes
+1667/s of hydrogen round a loop, so the 6.667/s it is short of is 0.4% of that
+flow and was a trace: the reference seemed to bring in nothing, and the audited
+plan read `NG makeup_excess` although both bring in the same 6.667/s. On `seed_375` (third set) the LAX reference brings in
+0.1/s of `u-236`, a material the recipes can make once a loop is fed, into a
+loop that loses 0.1% a pass. That was a trace too, so the reference seemed to
+import nothing, and the `essential` plan, which buys 0.6173/s of loop makeup
+like STRICT and SPARING, read `NG makeup_excess`. The `legacy` plan of that
+problem is the LAX plan, and read `OK` with its import hidden.
+
+The share rule now applies only while the amount is also under 0.1% of the
+largest target (`audit_lib.TRACE_SHARE_ASKED`). The residue rules are as they
+were (a millionth of the plan's largest flow, the solver's tolerance, 1e-5 of
+the largest target, a material only idle recipes touch). The number was set by
+looking at what the share rule alone had hidden on the third pyanodon set, five
+plans a problem: where the amount is residue of the interior-point method it
+stays under 4e-4 of the largest target, and the two imports above are 0.1 and
+0.33 of it.
+
+**A relabelling is not a place.** A temperature bridge relabels a fluid
+(`steam@500` becomes `steam@15..2000` for a recipe that takes any steam in that
+range) and costs nothing, so the same plan can be written with its shortage
+under either key. The ledger recomputes the bridge flows as a maximum flow and
+booked a shortage wherever that flow happened to leave it, which was the range
+the consumers take. The structure labels of the two keys differ: the key the
+loop is fed at is a loop-makeup position, the range is "makeable once a loop is
+fed". So steam bought as loop makeup and relabelled read as a makeable material
+brought in: `NG outsourced` on pyanodon `seed_411` (third set), and `REVIEW
+import_trade` wherever every reference bought it the same way - 11 of the 13
+`import_trade` sheets that the test on the second set reported (steam on 9,
+`outlet-gas-04` on 2).
+
+`bridge_flows` now takes the structure, and leaves a fluid's shortage and
+surplus where no plan could avoid them, as far as the bridges allow:
+
+- the maximum flow fills the keys that are no loop-makeup position first, and
+  draws first on the keys that are no unavoidable-surplus position;
+- a shortage that is still left at a key the recipes can only make once a loop
+  is fed is moved up the bridges to the nearest loop-makeup position, and a
+  surplus at a key that cannot be used up on its own down to the nearest
+  unavoidable-surplus position;
+- a key that the recipes can make from raw inputs keeps its shortage (bringing
+  that in is avoidable under any label), a consumable one its surplus, and
+  nothing is moved onto or off a target material.
+
+A sheet says `relabelled as` / `relabelled from` where a bridge carries the
+amount, and RUBRIC.md tells the reviewer to judge by the `structure:` label of
+the line. Three things in the code follow from the move:
+
+- "only idle recipes touch it" is now asked along the bridges: steam brought in
+  at 500 degrees for a running consumer of `steam@15..2000` is in use, also
+  when the one recipe that names 500 degrees is idle;
+- the boxes of TIGHTEN and TRIM cap a moved surplus under the key it is made
+  at. `create_problem` gives a consumer's range no surplus escape, so a cap at
+  the unavoidable-surplus position would cap nothing and close the escape the
+  plan uses (six sheets, all of them `not available` or a trade until this was
+  seen);
+- the facts files carry `trace_import_units`, `trace_avoidable_import_units`,
+  `trace_surplus_units` and `asked`. No rule reads them; they are there to
+  check what the trace rule hides.
+
+**What moved.** Rule by rule, from generating every sheet twice on the same
+tree, once with the rules before and once with the rules after (`essential`),
+and from regenerating the `legacy` sheets that differ from the record with the
+rules before:
+
+| `essential`, `OK` / `REVIEW` / `NG` | rules before | rules after |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 1,864 / 174 / 0 | 1,864 / 174 / 0 |
+| Second explorer set, 3,623 | 3,415 / 207 / 1 | 3,426 / 197 / 0 |
+| Third explorer set, 4,135 | 3,883 / 250 / 2 | 3,889 / 246 / 0 |
+| All, 9,796 | 9,162 / 631 / 3 | 9,179 / 617 / 0 |
+
+26 sheets differ between the two columns. On 17 of them every reference solve
+ended the same way in both generations, so the rules moved them. All are
+pyanodon problems of the second and third set:
+
+- `NG` to `OK`, 3: the three false defects (`seed_158`, `seed_375`,
+  `seed_411`).
+- `REVIEW import_trade` to `OK`, 12 (`seed_199`, `221`, `239` twice, `287`,
+  `293` four times, `391`, `406`, `450`): loop makeup bought under one
+  temperature and relabelled. A thirteenth sheet (`seed_450 ttrapdown h48`)
+  loses `import_trade` and stays `REVIEW rework_trade`.
+- `OK` to `REVIEW rework_trade`, 1 (`seed_264 cycle_recipe tnetneg h24`). 671/s
+  of steam made at 150 degrees has to leave. The plan heats it to 500 degrees
+  on 3.4 machines and 0.67/s of fuel rods and lets it out there; the trim plan
+  lets it out as it is made. Booked under `steam@150` ("consumable once a
+  surplus leaves downstream") the trim plan's steam counted as an avoidable
+  surplus that the audited plan's work removes, which excused the work. It is
+  the same steam at the same unavoidable-surplus position (`steam@15..500`),
+  so the work removes nothing and the rule now asks. What makes the norm heat
+  it is in `docs/research/essential-default.md` ("Open").
+
+On the other 9 a reference solve ended differently in the two generations
+(finished in one, `singular` or with the target given up in the other). All
+nine are on the two quality corpora (see "Run-to-run noise").
+
+No sheet of the older corpus changed its verdict or its finding types.
+
+| `legacy`, `OK` / `REVIEW` / `NG` | record | rules after |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 1,391 / 123 / 524 | 1,391 / 123 / 524 |
+| Second explorer set, 3,623 | 2,676 / 180 / 767 | 2,679 / 170 / 774 |
+| Third explorer set, 4,135 | 3,123 / 233 / 779 | 3,123 / 228 / 784 |
+| All, 9,796 | 7,190 / 536 / 2,070 | 7,193 / 521 / 2,082 |
+
+The `legacy` record is the audit of the tree before (the norm's plans did not
+change since). 33 sheets differ from it. The 30 that differed in a first
+generation were generated again with the rules before, which shows 20 moved by
+the rules, all pyanodon:
+
+- `REVIEW import_trade` to `NG outsourced`, 11 (`seed_221`, `287` twice, `293`
+  four times, `391`, `406`, `450` twice). The plan imports materials the
+  recipes can make once a loop is fed (`sand-casting` on `seed_293`, `latex`
+  on `seed_450`, `fish-egg` on `seed_287`) where STRICT imports at loop-makeup
+  positions only, steam among them. The references' steam used to read as a
+  makeable import too, so no reference was clean and the rule could only ask.
+- `OK` to `NG outsourced`, 1: `seed_375`, the import the share rule hid.
+- `REVIEW import_trade` to `OK`, 2 (`seed_239` twice; the plans equal the
+  `essential` ones).
+- `REVIEW surplus_trade` to `OK`, 2 (`seed_284 trecipe_con h24`, `seed_398`): a
+  surplus made at one temperature (`neutron@100`, `steam@150`) whose
+  unavoidable-surplus position is the range its consumers take.
+- another finding type on an `NG` sheet, 4 (`seed_450 h48` twice: `import_trade`
+  to `outsourced`; `seed_21` of the older corpus twice: `outsourced` to
+  `makeup_excess`).
+
+The other 13 are on the two quality corpora, and none was traced to the rules:
+on six the first generation with the rules after still agreed with the record;
+four read the same with the rules before as after (they differ from the record
+for another reason, which was not looked for); on three a reference solve ended
+differently in the generation with the rules before than in both generations
+with the rules after (see "Run-to-run noise" for why that is not a proof either
+way).
+
+One TRIM block was lost to the trace rule: on pyanodon `seed_35 cycle_recipe
+ttrapdown h48` (`essential`, `REVIEW out_of_scale` before and after) the trim
+plan lets out 0.0039/s of the target material, 0.39% of its flow, to switch
+311 machines off. That was a trace and the block read "the targets are met on
+fewer machines"; it is an amount the solve decided, a target material may not
+leave in a larger amount, and the block now reads `not available`.
+
+**What was checked.** The calibration set regenerated with these rules: the
+triage agrees with the key on 141 of 141 cases and names the expected finding
+types on 140 of 140. The hand-built factories: 32 of 32 sheets `OK` (`essential`
+and `legacy`). No reference plan of the 19,592 sheets has hidden imports that
+would carry its import total over the half of the audited plan's that the
+makeup rule asks for. The seven `import_trade` sheets that `essential` keeps
+were read: each imports an item that the recipes can make once a loop is fed
+(the animal or plant of the tier below the target's), every reference that
+meets the target imports it too, and STRICT and SPARING give the target up. No
+bridge is involved, and `REVIEW` is what the rules give.
+
+**What was not.** No reviewer model has read a sheet since the wording of the
+`traces` line and the `relabelled` partners changed; the triage does not read
+either. The reading of quality problems whose plan imports the target's
+normal-quality item in bulk and recycles it was left alone: there is no ruling
+on that form.
+
 ## What the thresholds are
 
 | Constant | Value | Meaning |
@@ -418,7 +587,8 @@ to tell; until then they stand as proposed.
 | `triage.SURPLUS_BALANCE` | 10 | A plan that buys less loop makeup proves a defect only while it lets out at most this many units of avoidable surplus per unit of makeup it saves. |
 | `triage.RAW_BALANCE` | 1 | R8: work the targets do not need is beyond question while it draws at most this many units of raw input per unit it takes off the avoidable surplus. |
 | (R8, from the above) | 0.05, 0.2 | R8 asks for `WASTE_CUT` fewer machines in the trim plan and for a surplus gone or cut by `MATERIAL_CUT`; the product excuse needs `MATERIAL_CUT` units of pure output per unit of surplus done without. |
-| `audit_lib.TRACE_SHARE` | 0.01 | An imbalance under this share of the material's own flow is a trace: listed, never a finding. |
+| `audit_lib.TRACE_SHARE` | 0.01 | An imbalance under this share of the material's own flow is a trace (listed, never a finding), while it is also under `TRACE_SHARE_ASKED`. |
+| `audit_lib.TRACE_SHARE_ASKED` | 0.001 | The share rule hides nothing that reaches this share of the largest target, in the solver's units (see "The correction of 2026-12-26"). |
 | `audit_lib.TARGET_REL` | 0.002 | A target counts as met within this relative miss. |
 | `audit_lib.SAME_REL` | 0.005 | Two plans this close (targets, machines, every imbalance) are the same plan. |
 | `audit_lib.BALANCE_REL` | 1e-5 | Two totals this close print a difference of `0`: the noise between two solves of one problem (up to 3e-5 was measured on residue-sized amounts, real differences start near 1e-4). |
@@ -531,6 +701,12 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   importing a makeable by construction. The other rules do not depend on it.
 - The shipped `l2` norm is not audited by default: its result varies with LuaJIT's
   per-process `pairs()` order.
+- **Where a fluid's shortage or surplus is booked follows the structure
+  labels** (the correction of 2026-12-26), so it is as good as the
+  classification. A shortage is moved only to a loop-makeup position that a
+  bridge reaches, to the nearest one when there are several, and never onto or
+  off a target material. A plan that brings a fluid in under a key the recipes
+  can make from raw inputs is charged for it whatever it is relabelled as.
 
 ## Run-to-run noise
 
@@ -550,6 +726,62 @@ run, and the finding type then moves between `import_trade` and `import_vs_scale
 (both `REVIEW`; earlier generations showed each). Lua 5.4 and LuaJIT agree on the
 verdicts where both were run (the hand-built factories and a Space Age slice),
 and `make_sample.lua` draws the same sample on both.
+
+The quality corpora of the second and third explorer set (added after the
+paragraph above was written) are noisier. Their reference solves do not all
+end the same way in every process: STRICT, SPARING or LAX is `finished` in one
+generation and `singular`, `unfinished` or finished with the target given up
+in the next, mostly on the `h24` and `h48` problems with a rare-quality target.
+A rule that needs that reference then fires in one generation and not in the
+other. Two generations of all 19,592 sheets with the rules of 2026-12-26
+differ on 18 (9 `essential`, 9 `legacy`): 14 quality sheets and 2 Space Age
+quality sheets between `OK` and `REVIEW`, one quality `NG` sheet that loses a
+second finding type, and the pyanodon `seed_73` sheet above. No sheet entered
+or left `NG`, and every sheet outside those corpora but `seed_73` was the same.
+
+The end state is not a coin thrown per process only: it also depends on what
+the process did before the solve. On quality `seed_99 both_recipe h24` the
+SPARING reference met the target when the corpus was audited with the rules
+before, gave it up in both generations with the rules after, and met it again
+when the problem was audited alone, twice on each tree. The rules do not touch
+the reference solves; code that allocates differently before them is enough.
+So the `OK` and `REVIEW` counts of the two quality corpora are good to a few
+sheets, and a difference between two audits there has to be held against the
+references' states in the facts files (`state` and `targets_ok` of `strict`,
+`sparing`, `lax`) before it is read as the effect of a change.
+
+## Record (2026-12-26)
+
+Tree: d13f795 (`essential` is the default norm) plus the correction of
+2026-12-26. Data: the three explorer sets (2,038 + 3,623 + 4,135 = 9,796
+problems; the second and third are the dumps kept after dropping repeats) and
+the 16 hand-built factories. LuaJIT, four processes; all 19,592 sheets generate
+in about an hour, most of it on the two quality corpora. No problem failed.
+The branch was then moved onto 981f50e (the allowed-surplus marker, which
+shapes no plan unless a material is marked): there the 360 Space Age problems
+of the older corpus and the hand-built factories gave the same plans and the
+same verdicts (752 sheets).
+
+| Problems | `essential` | `legacy` |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 1,864 / 174 / 0 | 1,391 / 123 / 524 |
+| Second explorer set, 3,623 | 3,426 / 197 / 0 | 2,679 / 170 / 774 |
+| Third explorer set, 4,135 | 3,889 / 246 / 0 | 3,123 / 228 / 784 |
+| All, 9,796 | 9,179 / 617 / 0 | 7,193 / 521 / 2,082 |
+| Hand-built factories, 16 | 16 / 0 / 0 | 16 / 0 / 0 |
+
+`OK` / `REVIEW` / `NG` of the triage. Finding types of the 617 `essential`
+sheets that are `REVIEW`: `out_of_scale` 230, `rework_trade` 227,
+`scale_vs_import` 140, `scale_vs_surplus` 22, `import_trade` 7,
+`target_not_met` 6 (the target is a rare rocket part that no placed recipe
+makes or uses), `surplus_trade` 2, `makeup_vs_surplus` 1. Of the 2,082 `legacy`
+sheets that are `NG`: `outsourced` 1,015, `makeup_excess` 588,
+`improvable_with_raw` 331, `target_missed` 187, and smaller ones.
+
+What the correction moved, and what was checked, is under "The correction of
+2026-12-26". The numbers of the quality corpora move by a few sheets from one
+generation to the next ("Run-to-run noise"). The sampled reviewer was not run
+on these sheets.
 
 ## Record (2026-12-23)
 
