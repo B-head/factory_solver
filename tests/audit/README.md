@@ -1156,6 +1156,57 @@ sheets, and a difference between two audits there has to be held against the
 references' states in the facts files (`state` and `targets_ok` of `strict`,
 `sparing`, `lax`) before it is read as the effect of a change.
 
+## Record (2026-12-27, the second solve of `essential`)
+
+Tree: 622e6e1, which is a893dc3 plus the second solve of the `essential` norm
+(`EssentialState.flat`, `docs/research/rework.md`): where a finished plan lets
+something out at an unavoidable-surplus position, the build is solved once more
+with every dump at the waste tier, and that plan stands when it runs fewer
+machines and lets out, brings in and misses no more. The rules are those of the
+record below. Every `essential` sheet was made again (9,796 problems and the 16
+hand-built factories, no sheet failed); `legacy` is not touched by the change
+and keeps its sheets.
+
+| Problems | `essential` | Before |
+| --- | --- | --- |
+| Older explorer corpus, 2,038 | 2,006 / 32 / 0 | 2,015 / 23 / 0 |
+| Second explorer set, 3,623 | 3,585 / 38 / 0 | 3,592 / 31 / 0 |
+| Third explorer set, 4,135 | 4,097 / 38 / 0 | 4,107 / 28 / 0 |
+| All, 9,796 | 9,688 / 108 / 0 | 9,714 / 82 / 0 |
+| Hand-built factories, 16 | 16 / 0 / 0 | 16 / 0 / 0 |
+
+169 plans changed, every one to fewer machines (26 tenfold), none to a surplus
+in all or an import larger by 1% (two import 0.1% more, under 1e-5 units); the
+hand-built factories keep their machine counts. Finding types of the 108 `REVIEW` sheets: `surplus_trade` 75,
+`out_of_scale` 12, `import_trade` 7, `rework_trade` 6, `target_not_met` 6,
+`makeup_vs_surplus` 1, `scale_vs_surplus` 1.
+
+Against the record below: 19 sheets go from `REVIEW` to `OK`, 45 from `OK` to
+`REVIEW` and 28 stay `REVIEW` under another finding; all 73 are `surplus_trade`
+now. More `REVIEW` sheets on smaller plans is two rules meeting: of the 54
+sheets "same total or more" of the record below, the new plan is the smaller
+plan that those sheets were held against, and R6 holds against it the plan it
+replaced -- a reference that moves the surplus to an unavoidable-surplus
+position on more machines, which the ruling of 2026-12-22 left a question.
+Which of the two plans is the better one has no ruling yet.
+
+`triage.TOTAL_WEIGHED` (off; a research switch, not a rule) reads R6 the way the
+rulings of 2026-12-27 weigh a surplus, by the total over every position: no
+`surplus_trade` against a reference that runs more machines and lets out as
+much in all or more. With it the same sheets read 9,761 / 35 / 0 (47 `REVIEW`
+to `OK`, none the other way; `out_of_scale` 12, `import_trade` 7,
+`rework_trade` 6, `target_not_met` 6, `surplus_trade` 2, `makeup_vs_surplus` 1,
+`scale_vs_surplus` 1), and the sheets of the record below read as they do
+without it. It would also move three of the four calibration cases that were
+written for R6 (c107, c109, c110) to `OK`, so it narrows the ruling of
+2026-12-22 and is the maintainer's to decide.
+
+Calibration: 157 of 157 cases with the expected finding types (the `essential`
+plans of the set are kept as numbers, so the change does not reach them).
+Headless suite 335 of 335; the language server reports nothing new outside
+`tests/research`. No reviewer has read a sheet of a plan the second solve
+chose.
+
 ## Record (2026-12-27, after the two further rulings)
 
 Tree: 07eae18 plus the two further rulings of 2026-12-27 (B without the half,
