@@ -28,8 +28,11 @@ Date: ????
       only as far as the targets need it, never to get rid of a surplus; raw
       inputs are nearly free, so drawing more of them is how an imbalance is
       closed first; and a surplus the recipes cannot avoid costs next to
-      nothing. A target is not accepted as met when its material is only
-      brought in and handed out again: the plan then has to make it or use it.
+      nothing. Where that cheap surplus only invites a larger plan -- a
+      by-product worked into as much or more of another surplus, on more
+      machines -- the plan that lets the by-product out is used instead. A
+      target is not accepted as met when its material is only brought in and
+      handed out again: the plan then has to make it or use it.
       On large factories the classification is computed over several ticks,
       and it is kept until a production line changes.
     - "Allowed surplus": name the materials a solution may leave over. By

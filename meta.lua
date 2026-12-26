@@ -245,7 +245,8 @@ __factory_solver__storage = {}
 ---@field essential EssentialState?  Essential-set classification of the line set (manage/pre_solve.lua essential_gate / M.essential_step, solver/essential_set.lua), for solver_norm == "essential": which intermediates may legitimately be imported / dumped, as the shaping of the build, plus where the current solve cycle stands (M.essential_plan_step). The classification is keyed by the line-set structure it was computed for, so it survives every re-solve (and a norm switch) until a line changes; while a classification job is in flight it holds the job instead. Plain tables, storage-safe.
 ---@field surplus_baseline Solution?  The same constraints and lines solved without `surplus_allowed`, for the UI to compare with (manage/pre_solve.lua M.surplus_baseline_need, manage/report.lua compare_with_surplus_baseline). Created once the solution itself has settled, dropped by its next solve; while its own solver_state is "ready" / "calculating" the comparison is still being computed. Shares the solution's `constraints` / `production_lines` tables.
 ---@field is_surplus_baseline boolean?  Set on a `surplus_baseline` itself, so the tick pump can tell it from a solution the player sees.
----@field es_restart boolean?  Internal flag: set when the essential norm's plan step re-arms solver_state="ready", so the rebuild keeps the cycle's decisions (EssentialState.open / paper) instead of dropping them as it would for a fresh edit. Unlike the other restart flags it is NOT on the target rescue's preserve list: each of these re-solves is a new baseline and gets its own rescue.
+---@field essential_held {problem: Problem, raw_variables: PackedVariables, machines: table<string, number>, target_rescue: TargetRescueState?}?  The finished plan of the essential norm's price table, held aside while its flat-price second opinion is solved (manage/pre_solve.lua M.essential_plan_step, EssentialState.flat) and restored verbatim when that plan does not replace it (the L2CompressState.saved pattern). Kept beside `essential` because that state is plain data and a Problem is not; manage/save.lua re-attaches its metatable on load. nil outside that one solve.
+---@field es_restart boolean?  Internal flag: set when the essential norm's plan step re-arms solver_state="ready", so the rebuild keeps the cycle's decisions (EssentialState.open / paper / flat) instead of dropping them as it would for a fresh edit. Unlike the other restart flags it is NOT on the target rescue's preserve list: each of these re-solves is a new baseline and gets its own rescue.
 
 ---@class SurplusComparison  manage/report.lua compare_with_surplus_baseline; every field but `status` is set only on "ready".
 ---@field status "unsupported"|"calculating"|"failed"|"ready"  "unsupported": the solution's norm ignores the marker. "failed": one of the two plans did not converge.
@@ -276,6 +277,20 @@ __factory_solver__storage = {}
 ---@field targets (string|number)[]?  The targets the current solve cycle's decisions (`open`, `paper`) were taken for, as a flat list (material key, limit type, amount per target). A rebuild that finds other targets starts the cycle over.
 ---@field open boolean?  Solve-cycle decision: the closed build could not meet the targets, so the builds of this cycle carry the derived hatches again, at their price. nil = closed.
 ---@field paper EssentialPaperState?  Solve-cycle decision: the baseline met a target on paper only; holds the two variants and which one stands. nil = no paper target (or not looked at yet).
+---@field flat EssentialFlatState?  Solve-cycle decision: whether the plan of the price table was held against the plan at one flat dump price, and which of the two stands. nil = not looked at yet.
+
+---@class EssentialFlatState
+---@field phase "solve"|"done"  "solve" while the flat-price solve is in flight (its terminal state is the next one the cycle reads); "done" once the answer stands.
+---@field mode "flat"|nil  What the build in flight (or standing) is priced by: "flat" leaves out the classification's cheap price on unavoidable dumps, so every surplus costs the waste tier. nil = the price table (nothing to ask, or the flat-price plan lost).
+---@field base EssentialPlanTotals?  The plan of the price table, as it was when the flat-price solve was armed. nil when there was nothing to ask.
+---@field result EssentialPlanTotals?  The flat-price solve; nil when it did not finish.
+
+---@class EssentialPlanTotals
+---@field machines number  Summed recipe variables.
+---@field import number  Summed import hatches (slot units).
+---@field surplus number  Summed dumps of every material (slot units).
+---@field unavoidable number  The part of `surplus` at the positions the classification prices cheap.
+---@field miss number  Summed target relaxation.
 
 ---@class EssentialPaperState
 ---@field phase "make"|"use"|"settle"|"done"  Which solve the next terminal state belongs to: the "make" variant, the "use" variant, the re-solve of the winner when that was not the last one solved ("settle"), or none -- the answer stands ("done").
