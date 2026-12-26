@@ -3959,6 +3959,290 @@ function M.dump_import_normalized(shared)
     return "OK: " .. table.concat(written, "; ")
 end
 
+-- ---- Save and load with a solve in flight -------------------------------------
+--
+-- Everything a solve keeps between ticks lives on the Solution, in `storage`: a
+-- save taken at any tick has to hold enough to carry on, and control.lua's
+-- on_load has to put back what a save does not keep (the Problem metatables).
+-- The headless suite pins that with a copy of the tables
+-- (tests/cases/lp_essential_state_machine.lua, "a save and a load before every
+-- tick change nothing"); these two entry points do it with the engine's own
+-- serializer and a real second boot. The launcher calls saveload_arm, has the
+-- server save, quits it, starts a second server ON THAT SAVE and polls
+-- saveload_check.
+--
+-- saveload_arm drives one solution per case to a chosen stage of the default
+-- norm's solve cycle and HOLDS it there by parking solver_state on "freeze"
+-- (which the on_tick pump skips), so the save holds exactly that stage whatever
+-- tick it is written on. One more solution is left in flight for the pump
+-- itself. saveload_check gives each held solution its state back, drives it to
+-- the end and compares the plan with an undisturbed solve of the same fixture
+-- in the same boot.
+
+---@param solution Solution
+---@param recipes string[]
+---@param machine string
+local function saveload_lines(solution, recipes, machine)
+    for _, recipe in ipairs(recipes) do
+        assert(prototypes.recipe[recipe], recipe .. " recipe missing -- data_test.lua not loaded?")
+        ---@type ProductionLine
+        local line = {
+            recipe_typed_name = tn.create_typed_name("recipe", recipe),
+            machine_typed_name = tn.create_typed_name("machine", machine),
+            module_typed_names = {},
+            affected_by_beacons = {},
+        }
+        table.insert(solution.production_lines, line)
+    end
+end
+
+---@param solution Solution
+---@param name string
+---@param amount number
+---@param limit_type LimitType?
+local function saveload_target(solution, name, amount, limit_type)
+    ---@type Constraint
+    local constraint = {
+        type = "item", name = name, quality = "normal",
+        limit_type = limit_type or "equal", limit_amount_per_second = amount,
+    }
+    table.insert(solution.constraints, constraint)
+end
+
+-- The line sets. Each takes the default norm through other stages of its cycle:
+--   loop    the essential_norm fixture's catalyst loop: classification, one solve.
+--   capped  iron-ore -> iron-plate -> iron-gear-wheel with the ore capped at half
+--           of what the target needs: the closed build misses the target, its
+--           rescue cannot do better, and the solve is repeated with the derived
+--           hatches back in ("open"), whose own rescue buys the missing plate.
+--   paper   fs-test-paper-*: the target sits on a loop-makeup position and is
+--           cheapest to "meet" by bringing it in and letting it out again; both
+--           honest plans are solved ("make", "use") and "make" once more to stand.
+---@type table<string, fun(solution: Solution)>
+local saveload_fixtures = {
+    loop = function(solution)
+        saveload_lines(solution, { "fs-test-catalyst-a", "fs-test-catalyst-b", "fs-test-catalyst-c" },
+            "fs-test-catalyst-machine")
+        saveload_target(solution, "copper-cable", 1)
+    end,
+    capped = function(solution)
+        saveload_lines(solution, { "iron-plate" }, "electric-furnace")
+        saveload_lines(solution, { "iron-gear-wheel" }, "assembling-machine-2")
+        saveload_target(solution, "iron-gear-wheel", 1)
+        saveload_target(solution, "iron-ore", 1, "upper")
+    end,
+    paper = function(solution)
+        saveload_lines(solution, { "fs-test-paper-1", "fs-test-paper-2", "fs-test-paper-3", "fs-test-paper-4" },
+            "fs-test-paper-machine")
+        saveload_target(solution, "iron-gear-wheel", 1)
+    end,
+}
+
+---A solve that is three iterations into the stage `stage` says it is in.
+---@param stage fun(solution: Solution): boolean?
+---@return fun(solution: Solution): boolean
+local function saveload_solving(stage)
+    return function(solution)
+        return solution.solver_state == "calculating" and (solution.solver_iteration or 0) >= 3
+            and not (solution.essential and solution.essential.job) and stage(solution) == true
+    end
+end
+
+---@param phase string
+---@return fun(solution: Solution): boolean
+local function saveload_paper(phase)
+    return saveload_solving(function(solution)
+        local es = solution.essential
+        return es ~= nil and es.paper ~= nil and es.paper.phase == phase
+    end)
+end
+
+-- The stages a solution is held in, in the order they are armed. `work` shrinks
+-- the classification's slice for the arming boot only, so that a three-line
+-- fixture has a job left to hold (the knob is module state, not storage: the
+-- second boot finishes the job at the shipped slice).
+---@type { name: string, fixture: string, work: number?, hold: fun(solution: Solution): boolean }[]
+local SAVELOAD_CASES = {
+    { name = "classification", fixture = "loop", work = 64, hold = function(solution)
+        local es = solution.essential
+        return solution.solver_state == "calculating" and es ~= nil and es.job ~= nil and (es.job.work or 0) > 64
+    end },
+    { name = "first_solve", fixture = "loop", hold = saveload_solving(function(solution)
+        return solution.target_rescue == nil
+    end) },
+    { name = "target_rescue", fixture = "capped", hold = saveload_solving(function(solution)
+        local rescue = solution.target_rescue
+        return rescue ~= nil and rescue.phase == "stage1" and not solution.essential.open
+    end) },
+    { name = "reopened_solve", fixture = "capped", hold = saveload_solving(function(solution)
+        return solution.essential.open == true
+    end) },
+    { name = "paper_make", fixture = "paper", hold = saveload_paper("make") },
+    { name = "paper_use", fixture = "paper", hold = saveload_paper("use") },
+    { name = "paper_settle", fixture = "paper", hold = saveload_paper("settle") },
+}
+-- The solution left in flight for the on_tick pump: the longest cycle.
+local SAVELOAD_LIVE = { name = "live", fixture = "paper", hold = saveload_paper("make") }
+
+---@param solutions table<string, Solution>
+---@param case { name: string, fixture: string }
+---@param prefix string
+---@return Solution
+local function saveload_new(solutions, case, prefix)
+    local solution = assert(solutions[save.new_solution(solutions, prefix .. case.name)])
+    assert(solution.solver_norm == save.default_solver_norm and solution.solver_norm == "essential",
+        "a new solution is not on the essential norm: " .. tostring(solution.solver_norm))
+    saveload_fixtures[case.fixture](solution)
+    solution.solver_state = "ready"
+    return solution
+end
+
+---Call forwerd_solve as the on_tick pump does until the solve ends or `stop`
+---says so.
+---@param force_data ForceLocalData
+---@param solution Solution
+---@param stop (fun(solution: Solution): boolean)?
+---@return boolean stopped
+local function saveload_drive(force_data, solution, stop)
+    local ticks = 0
+    while solution.solver_state == "ready" or solution.solver_state == "calculating" do
+        pre_solve.forwerd_solve(force_data, solution)
+        if stop and stop(solution) then return true end
+        ticks = ticks + 1
+        assert(ticks <= 20000, "the solve did not settle after 20000 ticks")
+    end
+    return false
+end
+
+---RCON entry point (first boot): arm the cases above. Returns "OK: ..." or
+---"ERROR: <detail>"; the launcher then saves the map.
+---@return string
+function M.saveload_arm()
+    local ok, result = pcall(function()
+        save.init_force_data(FORCE_INDEX)
+        local force_data = storage.forces[FORCE_INDEX]
+        local solutions = force_data.solutions
+        for name in pairs(solutions) do solutions[name] = nil end
+
+        local knobs = pre_solve.essential_tuning
+        local shipped_work = knobs.work_per_tick
+        local held = {}
+        for _, case in ipairs(SAVELOAD_CASES) do
+            local solution = saveload_new(solutions, case, "saveload_")
+            knobs.work_per_tick = case.work or shipped_work
+            local done, reached = pcall(saveload_drive, force_data, solution, case.hold)
+            knobs.work_per_tick = shipped_work
+            if not done then error(case.name .. ": " .. tostring(reached), 0) end
+            if not reached then
+                error(case.name .. ": the solve ended (" .. tostring(solution.solver_state) ..
+                    ") without passing the stage to hold it in", 0)
+            end
+            held[#held + 1] = { case = case.name, solution = solution.name, state = solution.solver_state }
+            solution.solver_state = "freeze"
+        end
+
+        local live = saveload_new(solutions, SAVELOAD_LIVE, "saveload_")
+        if not saveload_drive(force_data, live, SAVELOAD_LIVE.hold) then
+            error("live: the solve ended before it could be left in flight", 0)
+        end
+        storage.smoke_saveload = { held = held, live = live.name }
+        return "OK: " .. #held .. " solves held, 1 in flight"
+    end)
+    return ok and result or ("ERROR: saveload_arm: " .. tostring(result))
+end
+
+---The plan of `solution` against the plan of an undisturbed solve of the same
+---fixture.
+---@param solution Solution
+---@param reference Solution
+---@return string? problem
+---@return integer same Variables with the very same value.
+---@return integer count
+local function saveload_compare(solution, reference)
+    if solution.solver_state ~= reference.solver_state then
+        return "ended " .. tostring(solution.solver_state) .. ", the undisturbed solve " ..
+            tostring(reference.solver_state), 0, 0
+    end
+    local x = solution.raw_variables and solution.raw_variables.x or {}
+    local expected = reference.raw_variables and reference.raw_variables.x or {}
+    local same, count = 0, 0
+    for key, value in pairs(expected) do
+        count = count + 1
+        local got = x[key]
+        if got == value then
+            same = same + 1
+        elseif not got or math.abs(got - value) > 1e-9 * math.max(1, math.abs(value)) then
+            return key .. " = " .. tostring(got) .. ", the undisturbed solve has " .. tostring(value), same, count
+        end
+    end
+    for key in pairs(x) do
+        if expected[key] == nil then return key .. " is not a variable of the undisturbed solve", same, count end
+    end
+    return nil, same, count
+end
+
+---RCON entry point (second boot, on the save): "WAIT: ..." while the on_tick
+---pump is still on the solution that was saved in flight, then "OK: ..." or
+---"ERROR: <detail>".
+---@return string
+function M.saveload_check()
+    local ok, result = pcall(function()
+        local record = storage.smoke_saveload
+        if not record then error("the save holds no armed cases", 0) end
+        local force_data = assert(storage.forces[FORCE_INDEX], "no force data in the save")
+        local solutions = force_data.solutions
+
+        local live = assert(solutions[record.live], "the solution saved in flight is gone")
+        if live.solver_state == "ready" or live.solver_state == "calculating" then
+            return "WAIT: the pump is on the solution saved in flight (" .. tostring(live.solver_state) .. ")"
+        end
+
+        local cases = { [SAVELOAD_LIVE.name] = SAVELOAD_LIVE }
+        for _, case in ipairs(SAVELOAD_CASES) do cases[case.name] = case end
+        local references = {}
+        local function reference_of(case)
+            local reference = references[case.fixture]
+            if not reference then
+                reference = saveload_new(solutions, { name = case.fixture, fixture = case.fixture }, "saveload_reference_")
+                saveload_drive(force_data, reference)
+                references[case.fixture] = reference
+            end
+            return reference
+        end
+
+        local same_total, count_total = 0, 0
+        local function compare(name, solution, case)
+            local problem, same, count = saveload_compare(solution, reference_of(case))
+            if problem then error(name .. ": " .. problem, 0) end
+            if solution.solver_state ~= "finished" then
+                error(name .. ": ended " .. tostring(solution.solver_state), 0)
+            end
+            same_total, count_total = same_total + same, count_total + count
+        end
+
+        for _, entry in ipairs(record.held) do
+            local case = assert(cases[entry.case], "unknown case " .. tostring(entry.case))
+            local solution = assert(solutions[entry.solution], entry.case .. ": the held solution is gone")
+            if solution.solver_state ~= "freeze" then
+                error(entry.case .. ": the held solution was touched (" .. tostring(solution.solver_state) .. ")", 0)
+            end
+            solution.solver_state = entry.state
+            if not case.hold(solution) then
+                error(entry.case .. ": the save does not hold the stage the solve was in", 0)
+            end
+            saveload_drive(force_data, solution)
+            compare(entry.case, solution, case)
+        end
+        compare(SAVELOAD_LIVE.name, live, SAVELOAD_LIVE)
+
+        for _, reference in pairs(references) do solutions[reference.name] = nil end
+        storage.smoke_saveload = nil
+        return string.format("OK: %d held solves and the one in flight end on the undisturbed plan (%d of %d values bit-identical)",
+            #record.held, same_total, count_total)
+    end)
+    return ok and result or ("ERROR: saveload_check: " .. tostring(result))
+end
+
 ---Register the remote interface the launcher calls. Interface names share a
 ---flat namespace across mods, so it carries the factory_solver_ prefix. Remote
 ---interfaces are not persisted across save/load, so this must run on every load
@@ -3996,6 +4280,8 @@ function M.register()
         check_offshore_pump_filter = M.check_offshore_pump_filter,
         profile_picker_filter = M.profile_picker_filter,
         profile_picker_prep = M.profile_picker_prep,
+        saveload_arm = M.saveload_arm,
+        saveload_check = M.saveload_check,
     })
 end
 

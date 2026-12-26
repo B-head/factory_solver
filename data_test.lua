@@ -1104,6 +1104,80 @@ if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2
     })
 end
 
+-- 8e3b. Paper target -- the essential norm's two honest readings of a target
+--      that is cheapest to "meet" by bringing the material in and letting it
+--      out again (manage/pre_solve.lua M.essential_plan_step). Shape:
+--        1:  3 iron-stick                         -> 1 iron-gear-wheel  (the target)
+--        2:  10 iron-gear-wheel + 100 copper-cable -> 1 iron-stick + 10 stone-brick
+--        3:  1 copper-cable                       -> 1 copper-plate
+--        4:  2 copper-plate                       -> 1 copper-cable
+--      (whole amounts on purpose: how a product's chance is spelled differs
+--      between Factorio 2.0 and 2.1.)
+--      Two lossy loops, { iron-stick, iron-gear-wheel } and { copper-cable,
+--      copper-plate }, and nothing makes any of the four from a raw input: all
+--      are loop-makeup positions. For one gear a second the |limit| row is met
+--      cheapest by one gear in, one gear out, nothing running. "make" brings in
+--      3 sticks and lets the gear out; "use" brings in the gear and the 10
+--      cables that using it up takes, so "make" is the better plan and is
+--      solved once more to stand -- the longest cycle the norm has. Mirrors
+--      paper_lines(10) in tests/cases/lp_essential_state_machine.lua; held at
+--      each stage across a save by the smoke's save / load cases
+--      (manage/smoke_rcon.lua M.saveload_arm).
+if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"]
+    and raw.item and raw.item["iron-stick"] and raw.item["iron-gear-wheel"]
+    and raw.item["copper-cable"] and raw.item["copper-plate"] and raw.item["stone-brick"] then
+    local paper_machine = table.deepcopy(raw["assembling-machine"]["assembling-machine-2"])
+    paper_machine.name = "fs-test-paper-machine"
+    paper_machine.localised_name = "fs-test-paper-machine"
+    paper_machine.minable = nil
+    paper_machine.next_upgrade = nil
+    paper_machine.placeable_by = nil
+    paper_machine.crafting_categories = { "fs-test-paper-cat" }
+    extend_test({
+        { type = "recipe-category", name = "fs-test-paper-cat" },
+        paper_machine,
+        with_categories({
+            type = "recipe",
+            name = "fs-test-paper-1",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-stick", amount = 3 } },
+            results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+        }, { "fs-test-paper-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-paper-2",
+            enabled = true,
+            energy_required = 1,
+            ingredients = {
+                { type = "item", name = "iron-gear-wheel", amount = 10 },
+                { type = "item", name = "copper-cable", amount = 100 },
+            },
+            results = {
+                { type = "item", name = "iron-stick", amount = 1 },
+                { type = "item", name = "stone-brick", amount = 10 },
+            },
+            main_product = "stone-brick",
+        }, { "fs-test-paper-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-paper-3",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "copper-cable", amount = 1 } },
+            results = { { type = "item", name = "copper-plate", amount = 1 } },
+        }, { "fs-test-paper-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-paper-4",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "copper-plate", amount = 2 } },
+            results = { { type = "item", name = "copper-cable", amount = 1 } },
+        }, { "fs-test-paper-cat" }),
+    })
+end
+
 -- 8e4. Producible-import loop -- the cascade's Vp stage (the producible-import
 --      tier; manage/pre_solve.lua M.cascade_step -> solver/cascade.lua). Shape:
 --        make:  2000 stone        -> 1 electronic-circuit   (M, the intermediate)
