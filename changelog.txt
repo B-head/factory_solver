@@ -18,9 +18,9 @@ Date: ????
       as active as in the all-escape solution, so the sparse re-solve cannot
       "balance" parts of the factory the target does not need by shutting
       them down.
-    - An experimental solver norm, "Structural (essential set)". Before
-      solving, it classifies the intermediates from the production lines
-      alone: which ones the factory structurally cannot make without an
+    - A new solver norm, "Structural (essential set)", which new solutions
+      use by default (see Changes). Before solving, it classifies the
+      intermediates from the production lines alone: which ones the factory structurally cannot make without an
       outside supply (a loop's makeup -- the only places where an import is
       legitimate), and which ones it cannot avoid dumping. Anything the
       recipes can make is not imported at all, unless the targets cannot be
@@ -33,6 +33,16 @@ Date: ????
       the classification is computed over several ticks, and it is kept
       until a production line changes.
   Changes:
+    - New solutions are solved by the "Structural (essential set)" norm
+      instead of "Legacy", and so are solutions imported from Factory
+      Planner, Helmod or YAFC. It does not import what the factory's own
+      recipes can make -- the most common defect of the old default's plans
+      on generated test factories -- and its plans can need more machines for
+      that, because it builds the chain instead. Solutions you already have
+      are not touched: they keep the solver they were made with ("Legacy" for
+      anything from before this version), and a shared string keeps the
+      solver it was exported with. The "Solver" drop-down in the solution
+      settings switches either way.
     - The "balanced" (L2) norm now folds sibling import/dump channels after it
       solves: when the even spread splits one material's imbalance across its
       temperature variants, a short extra solve re-routes the flow through the

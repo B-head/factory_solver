@@ -897,4 +897,34 @@ table.insert(cases, {
     end,
 })
 
+table.insert(cases, {
+    name = "essential is the norm of a new solution; an import keeps the norm it names",
+    run = function()
+        harness.assert_eq(save.default_solver_norm, "essential", "default_solver_norm")
+        local solutions = {}
+        local created = solutions[save.new_solution(solutions)]
+        harness.assert_eq(created.solver_norm, "essential", "a new solution")
+
+        -- Another tool's string, or one from before the setting existed, names
+        -- no norm: a new solution like any other.
+        local imported = solutions[save.import_solution(solutions,
+            { name = "from elsewhere", constraints = {}, production_lines = {} })]
+        harness.assert_eq(imported.solver_norm, "essential", "an import that names no norm")
+        -- This mod's own string carries the user's choice.
+        local kept = solutions[save.import_solution(solutions,
+            { name = "shared", constraints = {}, production_lines = {}, solver_norm = "legacy" })]
+        harness.assert_eq(kept.solver_norm, "legacy", "an import that names one")
+
+        -- And the default is what the pump then runs: the new solution, given
+        -- the barrel loop, is classified and priced by the essential norm.
+        created.constraints = target(1)
+        created.fixture_lines = barrel_lines()
+        created.solver_state = "ready"
+        local record = pump(created)
+        harness.assert_eq(record.jobs, 1, "the classification ran")
+        assert_barrel_plan(created, 1)
+        assert_prices(created, BARREL_PRICES)
+    end,
+})
+
 return cases

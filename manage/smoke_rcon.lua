@@ -366,8 +366,10 @@ fixtures.migration_legacy_shape = {
             "scalar temperature not lifted to a [T,T] range")
         assert(solution.problem == nil and solution.raw_variables == nil,
             "cached problem / warm-start not discarded by migration")
+        -- Not the default of a new solution (save.default_solver_norm): a save
+        -- without the field was built by the gated solver and keeps it.
         assert(solution.solver_norm == "legacy",
-            "solver_norm not backfilled to the default: " .. tostring(solution.solver_norm))
+            "solver_norm not backfilled to the gated solver: " .. tostring(solution.solver_norm))
     end,
 }
 
@@ -1405,6 +1407,11 @@ function M.setup(fixture_name)
 
     local solution_name = save.new_solution(solutions, "smoke_rcon")
     local solution = assert(solutions[solution_name])
+    -- The fixtures pin what the gated solver does with their line sets (and
+    -- most predate the per-solution norm), so that is what they run under
+    -- unless build() picks another. A new solution's own default is what the
+    -- save / load cases run under (M.saveload_arm leaves it alone).
+    solution.solver_norm = "legacy"
 
     local ok, err = pcall(fixture.build, solution)
     if not ok then

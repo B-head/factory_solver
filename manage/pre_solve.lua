@@ -31,8 +31,10 @@ local iterate_limit = 600
 --   "linf"        leveled -- a two-stage min-max (M.linf_step): minimize the peak
 --                 violation, then minimize total under that cap. The L-infinity
 --                 norm.
---   "legacy"      the old hard reachability gate + two-pass diagnose (the
---                 rollback path, kept as a conservative default).
+--   "legacy"      the old hard reachability gate + two-pass diagnose: the
+--                 default until "essential" replaced it, kept selectable, and
+--                 what a solution without a norm (one from before the setting)
+--                 is solved by.
 --   "essential"   the heuristic gate (reachability verdict + deficit seeds +
 --                 catalyst closure + two-pass diagnose) replaced by the exact
 --                 structural classification of solver/essential_set.lua, and
