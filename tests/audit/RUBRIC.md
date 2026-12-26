@@ -158,10 +158,25 @@ Things that follow and surprise people:
     `CONSUMABLE ONCE A SURPLUS LEAVES DOWNSTREAM` mean some plan could use it up -
     **not** that this plan can at these targets without paying elsewhere. Only
     TIGHTEN (below) answers that.
+  - A fluid is named with its temperature: `steam@500` is steam made at 500
+    degrees, `steam@15..2000` is what a recipe that takes any steam from 15 to
+    2000 degrees uses. They are one fluid, and `relabelled as` / `relabelled
+    from` in a "made by" or "used by" line says so. A relabelling costs
+    nothing, so the same shortage could be written under either name. The
+    sheet books it where no plan could avoid it: a shortage at a name the
+    recipes can only make once a loop is fed is booked at the loop-makeup name
+    it is relabelled from, where there is one, and a surplus at the
+    unavoidable-surplus name it is relabelled as. A name the recipes can make
+    from raw inputs keeps its shortage. So the `structure:` label of the line
+    is the one to judge by: "IMPORT steam@500 ... used by: relabelled as
+    steam@15..2000 ... LOOP MAKEUP POSITION" is loop makeup, brought in for
+    the recipes that take `steam@15..2000`.
   - `traces`: imbalances too small to count - under 1% of the material's own
-    flow, or numerical residue of the solver (under a millionth of the plan's
-    largest flow, within the solver's tolerance, or on a material only idle
-    recipes touch). **Never a finding**, whatever its label would be.
+    flow and also under 0.1% of the largest target (a loop that passes a
+    material round makes its flow as large as it likes, so the share alone
+    does not make an amount small), or numerical residue of the solver (under a millionth of the plan's largest flow, within the
+    solver's tolerance, or on a material only idle recipes touch). **Never a
+    finding**, whatever its label would be.
 - **D. RECIPES** - machines and flows per recipe; idle recipes listed after.
 - **E. FACTORY BOUNDARY** - raw inputs and pure outputs. No justification needed.
 - **F. STRUCTURE** - the loop-makeup and unavoidable-surplus groups.

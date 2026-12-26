@@ -48,17 +48,30 @@ M.BALANCE_REL = 1e-5
 -- share of the largest throughput of its kind (item / fluid / heat).
 M.RESIDUE_REL = 1e-7
 -- An imbalance is a trace when it is below this share of the material's own
--- flow, or below TRACE_SCALE of the plan's largest flow: real in the numbers (a
+-- flow (and small next to what was asked, see TRACE_SHARE_ASKED), or below
+-- TRACE_SCALE of the plan's largest flow: real in the numbers (a
 -- formulation that smears, or an interior-point solve that leaves a zero recipe
 -- at 1e-8, produces them), but nothing a builder would act on. Listed apart and
 -- never a finding. The smallest imbalance in the hand-built factories (a seed
 -- surplus, a makeup chunk) is 4e-4 of its plan's largest flow.
 M.TRACE_SHARE = 1e-2
 M.TRACE_SCALE = 1e-6
+-- The share of its own flow says how small an imbalance is next to what the
+-- plan moves of that material, and a plan decides how much it moves: a loop
+-- that passes 1667 units/s of hydrogen round makes the 6.7 units/s it is short
+-- of 0.4% of the flow, and the same 6.7 units/s are all of the flow in a plan
+-- that does not run the loop. So the share alone must not hide an amount that
+-- counts next to what was asked. An imbalance under TRACE_SHARE of its own
+-- flow is a trace only when it is also under this share of the largest target
+-- (in slot units, like TRACE_ASKED below). The largest amounts that the
+-- interior-point method was seen to leave on a row with a flow through it are
+-- 4e-4 of the largest target.
+M.TRACE_SHARE_ASKED = 1e-3
 -- Two more kinds of residue are traces. An imbalance within this many times the
 -- solver's own feasibility tolerance (its relative primal residual, times
 -- 1 + |targets|) is not something the solve decided. And a material that only
--- idle recipes touch has no flow but what those recipes' residue leaves.
+-- idle recipes touch (directly, or through a temperature bridge) has no flow
+-- but what those recipes' residue leaves.
 M.TRACE_FEASIBILITY = 10
 -- The same residue seen from the request: the interior-point method leaves a
 -- recipe that is zero at the optimum at about tolerance / its reduced cost, a
@@ -468,18 +481,47 @@ local function box(problem, audited, cap, closed)
     end
 end
 
+---What the audited books bring in and let out, under the keys that own a
+---solver's escape for it: the amounts a box plan caps.
+---
+---M.ledger writes a fluid's shortage and surplus under the key where the
+---structure of the recipe set puts them. For a shortage that key always owns
+---an import escape. For a surplus it need not: a fluid is let out under the
+---temperature it is made at, while its unavoidable-surplus position can be the
+---range a consumer takes, a row that create_problem gives no surplus escape. A
+---cap there would cap nothing, and the box would close the escape the plan
+---uses. So a surplus the books moved (AuditLedger.surplus_moves) is capped
+---under the key it was moved from. The result of the solve is read back like
+---the audited plan (M.improvement, M.trimmed), with the surplus moved again.
+---@param audited AuditLedger
+---@param residue boolean Also what reads as balanced: a material can be off by a billionth.
+---@return table<string, number> import Per material key, per second.
+---@return table<string, number> export
+local function escape_amounts(audited, residue)
+    local import, export = {}, {}
+    for key, m in pairs(audited.materials) do
+        if m.role == "intermediate" then
+            if m.net < 0 and (residue or m.status == "import") then import[key] = -m.net end
+            if m.net > 0 and (residue or m.status == "export") then export[key] = m.net end
+        end
+    end
+    for _, move in ipairs(audited.surplus_moves) do
+        local back = math.min(move.amount, export[move.to] or 0)
+        if back > 0 then
+            export[move.to] = export[move.to] - back
+            if not (export[move.to] > 0) then export[move.to] = nil end
+            export[move.from] = (export[move.from] or 0) + back
+        end
+    end
+    return import, export
+end
+
 ---The audited plan's imbalanced intermediates, as caps for a box plan.
 ---@param audited AuditLedger
 ---@return table<string, table<string, number>>
 local function audited_caps(audited)
-    local cap = { shortage_source = {}, surplus_sink = {} }
-    for key, m in pairs(audited.materials) do
-        if m.role == "intermediate" then
-            if m.status == "import" then cap.shortage_source[key] = -m.net end
-            if m.status == "export" then cap.surplus_sink[key] = m.net end
-        end
-    end
-    return cap
+    local import, export = escape_amounts(audited, false)
+    return { shortage_source = import, surplus_sink = export }
 end
 
 ---One solve of the tighten plan (M.plan_tighten).
@@ -496,10 +538,11 @@ local function tighten_solve(prob, audited, closed)
         -- Whatever the audited books bring in or let out, residue included (a
         -- material that reads as balanced can be off by a billionth): each
         -- keeps its escape, capped at that amount. Nothing else has one.
-        cap, no_import, no_export = { shortage_source = {}, surplus_sink = {} }, {}, {}
-        for key, m in pairs(audited.materials) do
-            if m.role == "intermediate" and m.net < 0 then cap.shortage_source[key] = -m.net else no_import[key] = true end
-            if m.role == "intermediate" and m.net > 0 then cap.surplus_sink[key] = m.net else no_export[key] = true end
+        local import, export = escape_amounts(audited, true)
+        cap, no_import, no_export = { shortage_source = import, surplus_sink = export }, {}, {}
+        for key in pairs(audited.materials) do
+            if not import[key] then no_import[key] = true end
+            if not export[key] then no_export[key] = true end
         end
     end
     local problem = create_problem.create_problem("audit", prob.constraints, prob.lines, nil, {
@@ -578,9 +621,9 @@ local function trim_solve(prob, audited, held, closed)
         -- Whatever the audited books bring in, residue included (a material
         -- that reads as balanced can be short by a billionth): each keeps its
         -- escape, capped at that amount. Nothing else has one.
-        cap.shortage_source, no_import = {}, {}
-        for key, m in pairs(audited.materials) do
-            if m.role == "intermediate" and m.net < 0 then cap.shortage_source[key] = -m.net else no_import[key] = true end
+        cap.shortage_source, no_import = escape_amounts(audited, true), {}
+        for key in pairs(audited.materials) do
+            if not cap.shortage_source[key] then no_import[key] = true end
         end
     end
     local new_imbalance = create_problem.elastic_cost * M.NEW_IMBALANCE_FACTOR
@@ -740,7 +783,7 @@ end
 ---@field status "balanced"|"import"|"export"|"unused"
 ---@field share number |net| as a share of the material's own flow.
 ---@field scale number |net| as a share of the plan's largest flow (both in the solver's slot units, so kinds compare).
----@field trace boolean An import / export that is numerical residue: below M.TRACE_SHARE of its own flow, below M.TRACE_SCALE of the plan's, below M.TRACE_ASKED of what was asked, within the solver's feasibility tolerance, or on a material only idle recipes touch.
+---@field trace boolean An import / export that is numerical residue: below M.TRACE_SHARE of its own flow and below M.TRACE_SHARE_ASKED of what was asked, below M.TRACE_SCALE of the plan's largest flow, below M.TRACE_ASKED of what was asked, within the solver's feasibility tolerance, or on a material only idle recipes touch.
 
 ---@class AuditTarget
 ---@field label string
@@ -767,6 +810,8 @@ end
 ---@field max_machines number
 ---@field targets AuditTarget[]
 ---@field slot_weight table<string, number> Physical units per slot unit, per material key.
+---@field asked number The largest target, in slot units.
+---@field surplus_moves AuditBridgeMove[] Surpluses of a fluid that the books carry under another key than the one they are made at (see bridge_flows and escape_amounts).
 
 local ESCAPE_KINDS = { initial_source = true, final_sink = true, shortage_source = true, surplus_sink = true }
 
@@ -790,25 +835,60 @@ local function slot_weights(prob)
     return weights
 end
 
+---@class AuditBridgePlaces Where the books of a fluid may be left open (M.ledger builds it from the structure).
+---@field import_at table<string, true> Loop-makeup positions.
+---@field export_at table<string, true> Unavoidable-surplus positions.
+---@field import_moves table<string, true> Keys a shortage may be moved off: not makeable from raw inputs, not a loop-makeup position.
+---@field export_moves table<string, true> Keys a surplus may be moved off: not consumable on their own, not an unavoidable-surplus position.
+---@field pinned table<string, true> Target materials: nothing is moved onto or off them.
+
+---@class AuditBridgeMove An amount the books carry under another key of the same fluid.
+---@field from string The key the recipes leave it open at.
+---@field to string The key it is booked under.
+---@field amount number Per second.
+
 ---The flow of every temperature bridge that lets the consumers of each fluid
 ---take as much as possible of what the recipes make of it: a maximum flow from
 ---the keys the recipes leave over to the keys they are short of, along the
 ---bridges (each one a legal relabelling, of unlimited capacity).
+---
+---How much of a fluid is short or left over in all is settled by that. At
+---which of its keys is not: a bridge is a relabelling and costs nothing, so
+---the same plan can be written with its shortage under one key or another, and
+---a solver writes it where its own gates leave an escape. The books must not
+---make a defect of the label. With `places`, the shortage and the surplus are
+---therefore left where no plan could avoid them, as far as the bridges allow:
+---
+---  * what the recipes leave over goes first to the keys that are no
+---    loop-makeup position, and comes first from the keys that are no
+---    unavoidable-surplus position;
+---  * a shortage that is then left at a key the recipes can only make once a
+---    loop is fed is moved up the bridges to a loop-makeup position, where
+---    there is one (steam brought in at 500 degrees, where the loop that heats
+---    it has its makeup position, and relabelled for a consumer that takes
+---    15..2000, is the makeup of that loop; booked under 15..2000 it reads as
+---    a makeable material brought in), and a surplus the other way, down to an
+---    unavoidable-surplus position. A key that the recipes can make from raw
+---    inputs alone keeps its shortage: bringing that in is avoidable under
+---    any label.
 ---@param bridges AuditRecipeRow[]
 ---@param net table<string, number> Per material key: made - used by the recipes.
+---@param places AuditBridgePlaces? nil: any maximum flow, and nothing is moved.
 ---@return table<string, number> flows Per bridge key, in the bridge's own rate unit.
-local function bridge_flows(bridges, net)
+---@return AuditBridgeMove[] surplus_moves The surpluses moved down to an unavoidable-surplus position.
+local function bridge_flows(bridges, net, places)
     local SOURCE, SINK = 1, 2
-    local node_of, nodes = {}, 2
+    local node_of, key_of, nodes = {}, {}, 2
     local function node(key)
         if not node_of[key] then
             nodes = nodes + 1
             node_of[key] = nodes
+            key_of[nodes] = key
         end
         return node_of[key]
     end
     -- Edges come in pairs: an odd index is a forward edge, the next one its reverse.
-    local edges, adjacent = {}, {}
+    local edges, adjacent, into = {}, {}, {}
     local function connect(from, to, capacity, row, per)
         for _, edge in ipairs({ { from = from, to = to, capacity = capacity, flow = 0, row = row, per = per },
             { from = to, to = from, capacity = 0, flow = 0 } }) do
@@ -816,12 +896,17 @@ local function bridge_flows(bridges, net)
             adjacent[edge.from] = adjacent[edge.from] or {}
             table.insert(adjacent[edge.from], #edges)
         end
+        if row then
+            into[to] = into[to] or {}
+            table.insert(into[to], #edges - 1)
+        end
+        return edges[#edges - 1]
     end
 
     local sorted = {}
     for _, row in ipairs(bridges) do sorted[#sorted + 1] = row end
     table.sort(sorted, function(a, b) return a.key < b.key end)
-    local touched, total = {}, 0
+    local touched, total, wanted = {}, 0, 0
     for _, row in ipairs(sorted) do
         local from, to = each_in(row.line)[1], each_out(row.line)[1]
         if from and to then
@@ -833,45 +918,124 @@ local function bridge_flows(bridges, net)
     local keys = {}
     for key in pairs(touched) do keys[#keys + 1] = key end
     table.sort(keys)
+    -- An edge marked `last` opens in a later round (below).
+    local left, short = {}, {}
     for _, key in ipairs(keys) do
         local value = net[key] or 0
         if value > 0 then
-            connect(SOURCE, node(key), value)
+            local edge = connect(SOURCE, node(key), value)
+            edge.last = places ~= nil and places.export_at[key] == true
+            left[#left + 1] = edge
             total = total + value
         elseif value < 0 then
-            connect(node(key), SINK, -value)
+            local edge = connect(node(key), SINK, -value)
+            edge.last = places ~= nil and places.import_at[key] == true
+            short[#short + 1] = edge
+            wanted = wanted - value
         end
     end
 
     -- Edmonds-Karp: shortest augmenting paths, so it ends whatever the amounts.
-    local tiny = 1e-12 * total
-    while total > 0 do
-        local via, queue, head = { [SOURCE] = 0 }, { SOURCE }, 1
-        while head <= #queue and not via[SINK] do
-            local at = queue[head]
-            head = head + 1
-            for _, index in ipairs(adjacent[at] or {}) do
-                local edge = edges[index]
-                if not via[edge.to] and edge.capacity - edge.flow > tiny then
-                    via[edge.to] = index
-                    queue[#queue + 1] = edge.to
+    -- An augmenting path never lowers the flow on an edge out of the source or
+    -- into the sink, so what a round has settled stays settled in the next:
+    -- the first round fills the keys that are no legitimate place for a
+    -- shortage from the keys that are none for a surplus, the last one makes
+    -- the flow a maximum one.
+    local tiny = 1e-12 * math.max(total, wanted)
+    local rounds = places and { { false, false }, { true, false }, { false, true }, { true, true } } or { { true, true } }
+    for _, round in ipairs(rounds) do
+        local function open(edge)
+            if not edge.last then return true end
+            if edge.from == SOURCE then return round[1] end
+            return round[2]
+        end
+        while total > 0 do
+            local via, queue, head = { [SOURCE] = 0 }, { SOURCE }, 1
+            while head <= #queue and not via[SINK] do
+                local at = queue[head]
+                head = head + 1
+                for _, index in ipairs(adjacent[at] or {}) do
+                    local edge = edges[index]
+                    if not via[edge.to] and edge.capacity - edge.flow > tiny and open(edge) then
+                        via[edge.to] = index
+                        queue[#queue + 1] = edge.to
+                    end
                 end
             end
+            if not via[SINK] then break end
+            local amount, at = math.huge, SINK
+            while at ~= SOURCE do
+                local edge = edges[via[at]]
+                amount = math.min(amount, edge.capacity - edge.flow)
+                at = edge.from
+            end
+            at = SINK
+            while at ~= SOURCE do
+                local index = via[at]
+                local edge, partner = edges[index], edges[index % 2 == 1 and index + 1 or index - 1]
+                edge.flow = edge.flow + amount
+                partner.flow = partner.flow - amount
+                at = edge.from
+            end
         end
-        if not via[SINK] then break end
-        local amount, at = math.huge, SINK
-        while at ~= SOURCE do
-            local edge = edges[via[at]]
-            amount = math.min(amount, edge.capacity - edge.flow)
-            at = edge.from
+    end
+
+    local surplus_moves = {}
+    -- What is still open at a key that is no place for it moves along the
+    -- bridges to the nearest key that is one. `step` walks the bridges from a
+    -- node (against their direction for a shortage, along it for a surplus).
+    if places then
+        ---@param start integer
+        ---@param at_place table<string, true>
+        ---@param upstream boolean
+        ---@return integer[]? path Edge indices from `start` to the place.
+        local function nearest(start, at_place, upstream)
+            local via, queue, head = { [start] = 0 }, { start }, 1
+            while head <= #queue do
+                local at = queue[head]
+                head = head + 1
+                local key = key_of[at]
+                if at ~= start and at_place[key] and not places.pinned[key] then
+                    local path = {}
+                    while at ~= start do
+                        path[#path + 1] = via[at]
+                        at = upstream and edges[via[at]].to or edges[via[at]].from
+                    end
+                    return path
+                end
+                local list = {}
+                if upstream then
+                    list = into[at] or {}
+                else
+                    for _, index in ipairs(adjacent[at] or {}) do
+                        if edges[index].row then list[#list + 1] = index end
+                    end
+                end
+                for _, index in ipairs(list) do
+                    local next_node = upstream and edges[index].from or edges[index].to
+                    if not via[next_node] then
+                        via[next_node] = index
+                        queue[#queue + 1] = next_node
+                    end
+                end
+            end
+            return nil
         end
-        at = SINK
-        while at ~= SOURCE do
-            local index = via[at]
-            local edge, partner = edges[index], edges[index % 2 == 1 and index + 1 or index - 1]
-            edge.flow = edge.flow + amount
-            partner.flow = partner.flow - amount
-            at = edge.from
+        for _, pass in ipairs({ { short, places.import_moves, places.import_at, true }, { left, places.export_moves, places.export_at, false } }) do
+            local list, moves, at_place, upstream = pass[1], pass[2], pass[3], pass[4]
+            for _, edge in ipairs(list) do
+                local open_amount = edge.capacity - edge.flow
+                local at = upstream and edge.from or edge.to
+                local key = key_of[at]
+                if open_amount > tiny and moves[key] and not places.pinned[key] then
+                    local path = nearest(at, at_place, upstream)
+                    for _, index in ipairs(path or {}) do edges[index].flow = edges[index].flow + open_amount end
+                    -- The path is listed from the place back to the start.
+                    if path and not upstream then
+                        surplus_moves[#surplus_moves + 1] = { from = key, to = key_of[edges[path[1]].to], amount = open_amount }
+                    end
+                end
+            end
         end
     end
 
@@ -879,15 +1043,19 @@ local function bridge_flows(bridges, net)
     for _, edge in ipairs(edges) do
         if edge.row then flows[edge.row.key] = edge.flow / edge.per end
     end
-    return flows
+    return flows, surplus_moves
 end
 
 ---The books of a plan, from the recipe rates alone.
 ---@param prob AuditProblem
 ---@param x table<string, number>
+---@param structure AuditStructure? Where the recipe set leaves a fluid's books open by necessity; with it, a shortage or surplus that a temperature bridge can relabel is booked there (see bridge_flows). nil: under whichever key a maximum flow leaves it.
 ---@return AuditLedger
-function M.ledger(prob, x)
-    local ledger = { rows = {}, bridge_rows = {}, materials = {}, order = {}, machines = 0, running = 0, max_machines = 0, targets = {} }
+function M.ledger(prob, x, structure)
+    local ledger = {
+        rows = {}, bridge_rows = {}, materials = {}, order = {}, machines = 0, running = 0, max_machines = 0, targets = {},
+        surplus_moves = {},
+    }
     local by_key = {}
     local max_x = 0
     for _, line in ipairs(prob.lines) do
@@ -997,10 +1165,34 @@ function M.ledger(prob, x)
     -- the plan: it is whatever lets the consumers take the most of what the
     -- recipes make. Computing it here, instead of reading the solver's own
     -- bridge variables, keeps the books a function of the recipe rates alone --
-    -- the same shortage is not booked under two names of one fluid.
+    -- the same shortage is not booked under two names of one fluid. Under
+    -- which name it is booked follows the structure of the recipe set, which
+    -- depends on the recipes alone as well.
     local net = {}
     for key, m in pairs(ledger.materials) do net[key] = m.made - m.used end
-    local flows = bridge_flows(ledger.bridge_rows, net)
+    ---@type AuditBridgePlaces?
+    local places
+    if structure then
+        places = { import_at = structure.makeup, export_at = structure.discard, import_moves = {}, export_moves = {}, pinned = {} }
+        for key in pairs(structure.intermediate) do
+            if not structure.from_raws[key] and not structure.makeup[key] then places.import_moves[key] = true end
+            if not structure.absorbable[key] and not structure.discard[key] then places.export_moves[key] = true end
+        end
+        -- A target counts what is brought in of its own material, so that
+        -- stays under the key it is under.
+        for _, c in ipairs(prob.constraints) do
+            if c.type ~= "recipe" and c.type ~= "virtual_recipe" then
+                local bare_fluid = c.type == "fluid" and c.minimum_temperature == nil
+                for key, m in pairs(ledger.materials) do
+                    if (bare_fluid and m.typed.type == "fluid" and m.typed.name == c.name) or key == vname(c) then
+                        places.pinned[key] = true
+                    end
+                end
+            end
+        end
+    end
+    local flows
+    flows, ledger.surplus_moves = bridge_flows(ledger.bridge_rows, net, places)
     for _, row in ipairs(ledger.bridge_rows) do
         row.machines = flows[row.key] or 0
         row.idle = not (row.machines > M.IDLE_ABS)
@@ -1028,6 +1220,32 @@ function M.ledger(prob, x)
         local through = math.max(m.made, m.used)
         if through > (largest[m.typed.type] or 0) then largest[m.typed.type] = through end
     end
+    -- A material is live when a running recipe makes or uses it, or when a
+    -- temperature bridge with a flow joins it to one that is: steam brought in
+    -- at 500 degrees and relabelled for a running consumer of 15..2000 is used
+    -- by that consumer, also when the one recipe that names 500 degrees is idle.
+    local live = {}
+    for key, m in pairs(ledger.materials) do
+        for _, list in ipairs({ m.makers, m.users }) do
+            for _, partner in ipairs(list) do
+                if not partner.row.bridge and not partner.row.idle then live[key] = true end
+            end
+        end
+    end
+    local spread = true
+    while spread do
+        spread = false
+        for _, row in ipairs(ledger.bridge_rows) do
+            local from, to = each_in(row.line)[1], each_out(row.line)[1]
+            if not row.idle and from and to then
+                local from_key, to_key = vname(from), vname(to)
+                if live[from_key] ~= live[to_key] then
+                    live[from_key], live[to_key] = true, true
+                    spread = true
+                end
+            end
+        end
+    end
     for _, m in pairs(ledger.materials) do
         m.net = m.made - m.used
         if #m.makers == 0 then m.role = "input" elseif #m.users == 0 then m.role = "output" else m.role = "intermediate" end
@@ -1044,15 +1262,11 @@ function M.ledger(prob, x)
         end
         m.share = (through > 0) and (math.abs(m.net) / through) or 0
         m.scale = plan_scale > 0 and (math.abs(m.net) / (weights[m.key] or 1) / plan_scale) or 0
-        local only_idle = true
-        for _, list in ipairs({ m.makers, m.users }) do
-            for _, partner in ipairs(list) do
-                if not partner.row.bridge and not partner.row.idle then only_idle = false end
-            end
-        end
+        local only_idle = not live[m.key]
+        local units = math.abs(m.net) / (weights[m.key] or 1)
         m.trace = (m.status == "import" or m.status == "export")
-            and (m.share < M.TRACE_SHARE or m.scale < M.TRACE_SCALE or only_idle or math.abs(m.net) <= feasibility
-                or math.abs(m.net) / (weights[m.key] or 1) < residue_flow)
+            and ((m.share < M.TRACE_SHARE and units < M.TRACE_SHARE_ASKED * asked) or m.scale < M.TRACE_SCALE or only_idle
+                or math.abs(m.net) <= feasibility or units < residue_flow)
     end
     table.sort(ledger.order, function(a, b)
         local la, lb = ledger.materials[a].label, ledger.materials[b].label
