@@ -46,7 +46,7 @@ You audit factory plans. You are given three paths:
 One line per sheet:
 
 ```json
-{"sheet": "<sheet key>", "read": {"state": "finished", "targets": "all_met", "untouched_target": false, "tighten": "no_improvement", "trim": "nothing_to_switch_off", "lean": "no_smaller_plan", "avoidable_imports": 0, "import_total": 74.17, "clean_references": ["sparing"], "machines": 19.1}, "verdict": "OK", "findings": [], "summary_ja": "..."}
+{"sheet": "<sheet key>", "read": {"state": "finished", "targets": "all_met", "untouched_target": false, "tighten": "no_improvement", "trim": "nothing_to_switch_off", "lean": "no_smaller_plan", "keep": "no_smaller_plan", "avoidable_imports": 0, "import_total": 74.17, "clean_references": ["sparing"], "machines": 19.1}, "verdict": "OK", "findings": [], "summary_ja": "..."}
 ```
 
 - `sheet`: the sheet key, copied from the separator line.
@@ -55,13 +55,16 @@ One line per sheet:
   - `targets`: `"all_met"`, or `"missed"` if any line of section A is NOT MET,
     EXCEEDED or NOT FILLED.
   - `untouched_target`: `true` if a line of section A says
-    `NO RUNNING RECIPE MAKES OR USES THIS MATERIAL`.
+    `NO RUNNING RECIPE MAKES OR USES THIS MATERIAL`. A line that says
+    `no placed recipe makes or uses it` is another case (R2): `false`.
   - `tighten`: `"no_improvement"`, `"improved"` (without making anything worse),
     `"improved_with_raw"`, `"fewer_machines"` or `"unavailable"`.
   - `trim`: `"nothing_to_switch_off"`, `"fewer_machines"`, or `"unavailable"` (not
     computed or not available).
   - `lean`: `"no_smaller_plan"`, `"smaller_plan"` (a smaller plan on the same
     imports), or `"unavailable"` (not computed or not available).
+  - `keep`: `"no_smaller_plan"`, `"smaller_plan"` (a smaller plan inside the
+    same books), or `"unavailable"` (not computed or not available).
   - `avoidable_imports`: how many IMPORT entries of section C are labelled
     `MAKEABLE FROM RAW INPUTS` or `MAKEABLE ONCE A LOOP IS FED`.
   - `import_total`: the audited plan's import total in section B, in units/s.
