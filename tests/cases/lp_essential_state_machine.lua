@@ -825,7 +825,10 @@ local function saved_and_loaded(solution)
         return v
     end
     local loaded = copy(solution, "solution")
-    save.resetup_force_data_metatable({ solutions = { [loaded.name] = loaded } })
+    -- on_load's part: only the solutions of a force are read.
+    ---@type table
+    local force_data = { solutions = { [loaded.name] = loaded } }
+    save.resetup_force_data_metatable(force_data)
     return loaded
 end
 
