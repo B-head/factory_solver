@@ -193,9 +193,10 @@ recorded as a known limit.
 The purification's re-projection solves with the unweighted `A W A^T` instead of
 the Newton system's `A D^2 A^T`. Applied to such an iterate, it brings the
 residual to 1e-8 .. 1e-12 in one step. **Measured** (2026-12-26): it repairs all
-three `essential` cases and 3 of the 5 `legacy` ones; the other two stay
-"unfinished". That the Newton system's conditioning is the cause is an
-inference from this, not something that was isolated.
+three `essential` cases and 2 of the 5 `legacy` ones. A third `legacy` case
+stalls in a rescue stage and finishes through that stage's cold retry; the
+other two stay "unfinished". That the Newton system's conditioning is the cause
+is an inference from this, not something that was isolated.
 
 Both changes were audited with `tests/audit` on the two corpora they were
 developed on (5,661 problems and the 16 hand-built factories, `legacy` and
