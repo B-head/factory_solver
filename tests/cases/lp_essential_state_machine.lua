@@ -20,6 +20,9 @@
 --     is repeated with those hatches back in;
 --   * a target met on paper only (its material brought in and let out again) is
 --     re-solved both ways -- made, or used -- and the better plan stands;
+--   * a plan that lets something out at an unavoidable position is held
+--     against the plan at one flat dump price, and the smaller one stands when
+--     it leaves no more over -- otherwise the first plan is put back as it was;
 --   * the tie-breaks: the import prices are spread by a key hash, and the
 --     temperature bridges' own tie-break is too narrow to choose the machines.
 --
@@ -120,6 +123,26 @@ local function paper_lines(d)
         line("r_2", { item("B", 0.1), item("W", 1) }, { item("C", 1), item("D", d) }),
         line("r_3", { item("E", 1) }, { item("D", 1) }),
         line("r_4", { item("D", 0.5) }, { item("E", 1) }),
+    }
+end
+
+---The target recipe leaves one by-product B per T. One recipe works B off, into
+---`s` units of S per B on `m` machines per B a second, and S only ever turns
+---into more S:
+---  r_t: raw -> T + B              r_b: B -> s S
+---  r_s: S -> goo                  r_g: goo -> 1.1 S
+---So { S } and { goo } are the dump-side atoms (their dump is unavoidable, at
+---the old source tier) and a dump of B is waste: at the norm's prices B is
+---worked into S whenever that costs less than 1024 a unit, i.e. always in
+---these fixtures. `s` and `m` decide what the plan at one flat dump price does.
+---@param s number
+---@param m number
+local function rework_lines(s, m)
+    return {
+        line("r_t", { item("T", 1), item("B", 1) }, { item("raw", 1) }),
+        line("r_b", { item("S", s / m) }, { item("B", 1 / m) }),
+        line("r_s", { item("goo", 1) }, { item("S", 1) }),
+        line("r_g", { item("S", 1.1) }, { item("goo", 1) }),
     }
 end
 
@@ -843,7 +866,7 @@ local function pump_through_saves(make)
     local whole_record = pump(whole)
     local loaded = make()
     local record = { ticks = 0, job_ticks = 0, jobs = 0 }
-    local seen = { job = 0, rescue = 0, open = 0, make = 0, use = 0, settle = 0 }
+    local seen = { job = 0, rescue = 0, open = 0, make = 0, use = 0, settle = 0, flat = 0 }
     while loaded.solver_state == "ready" or loaded.solver_state == "calculating" do
         loaded = saved_and_loaded(loaded)
         local es, rescue = loaded.essential, loaded.target_rescue
@@ -851,6 +874,7 @@ local function pump_through_saves(make)
         if rescue and rescue.phase ~= "done" then seen.rescue = seen.rescue + 1 end
         if es and es.open then seen.open = seen.open + 1 end
         if es and es.paper and seen[es.paper.phase] then seen[es.paper.phase] = seen[es.paper.phase] + 1 end
+        if es and es.flat and es.flat.phase == "solve" then seen.flat = seen.flat + 1 end
         pump(loaded, record, 1)
         assert(record.ticks <= 5000, "livelock")
     end
@@ -905,6 +929,120 @@ table.insert(cases, {
         end)
         harness.assert_true(again.settle > 10, "saved while the settling solve was in flight")
         harness.assert_eq(made.essential.paper.mode, "make", "\"make\" stands")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: the flat-price plan stands where the cheap dump only made the plan larger",
+    run = function()
+        -- One B becomes four S on a hundred machines. At the norm's prices that
+        -- is the plan (100 machines and 4 units at the source tier: 5.6, against
+        -- 1024 for letting the B out): 101 machines, 4 units left over. With
+        -- every dump at the waste tier the B is let out where it is: 1 machine,
+        -- 1 unit left over. Smaller and less left over, so that plan stands.
+        local solution = new_solution(rework_lines(4, 100), target(1))
+        pump(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        local flat = solution.essential.flat
+        harness.assert_eq(flat.phase, "done", "the question is settled")
+        harness.assert_eq(flat.mode, "flat", "the flat-price plan stands")
+        harness.assert_near(flat.base.machines, 101, 1e-3, "the plan of the price table: machines")
+        harness.assert_near(flat.base.surplus, 4, 1e-4, "the plan of the price table: left over")
+        harness.assert_near(flat.base.unavoidable, 4, 1e-4, "all of it at an unavoidable position")
+        harness.assert_near(flat.result.machines, 1, 1e-3, "the flat-price plan: machines")
+        harness.assert_near(flat.result.surplus, 1, 1e-4, "the flat-price plan: left over")
+        harness.assert_near(value(solution, "recipe/r_t/normal"), 1, 1e-6, "the target is made")
+        harness.assert_near(value(solution, "recipe/r_b/normal"), 0, 1e-4, "the by-product is not worked on")
+        harness.assert_near(value(solution, vk.surplus_sink(key("B"))), 1, 1e-4, "it is let out")
+        harness.assert_near(value(solution, vk.surplus_sink(key("S"))), 0, 1e-4, "nothing else is")
+        -- The standing problem is the one that was solved: no dump-side classes.
+        harness.assert_eq(cost(solution, vk.surplus_sink(key("S"))), ELASTIC, "dump price of S in the standing build")
+        harness.assert_eq(solution.essential_held, nil, "nothing is held aside any more")
+
+        -- A target edit starts the cycle over, and ends on the same answer.
+        solution.constraints[1].limit_amount_per_second = 2
+        solution.solver_state = "ready"
+        pump(solution, nil, 1)
+        harness.assert_eq(solution.essential.flat, nil, "a target edit drops the decision")
+        harness.assert_eq(cost(solution, vk.surplus_sink(key("S"))), SOURCE, "the cycle starts from the price table")
+        pump(solution)
+        harness.assert_eq(solution.essential.flat.mode, "flat", "the flat-price plan stands again")
+        harness.assert_near(value(solution, vk.surplus_sink(key("B"))), 2, 1e-4, "at the new target")
+        harness.assert_near(value(solution, "recipe/r_b/normal"), 0, 1e-4, "the by-product is not worked on")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: the plan of the price table is put back where the flat-price plan is no better",
+    run = function()
+        -- Half an S per B: working the B off halves what is left over, and at
+        -- one flat price it is still the cheaper plan (100 machines and 512,
+        -- against 1024). Both solves give the same plan, so the first stands.
+        local same_plan = new_solution(rework_lines(0.5, 100), target(1))
+        local builds = pump_counting_builds(same_plan)
+        harness.assert_eq(same_plan.solver_state, "finished", "solver_state")
+        local flat = same_plan.essential.flat
+        harness.assert_eq(flat.phase, "done", "the question is settled")
+        harness.assert_eq(flat.mode, nil, "the plan of the price table stands")
+        harness.assert_near(flat.result.machines, flat.base.machines, 1e-3, "the flat-price plan is the same size")
+        harness.assert_near(value(same_plan, "recipe/r_b/normal"), 100, 1e-3, "the by-product is worked off")
+        harness.assert_near(value(same_plan, vk.surplus_sink(key("S"))), 0.5, 1e-4, "half a unit is left over")
+        -- Put back as it was: the build with the dump-side classes, and its counts.
+        harness.assert_eq(cost(same_plan, vk.surplus_sink(key("S"))), SOURCE, "dump price of S in the standing build")
+        harness.assert_near(same_plan.quantity_of_machines_required["recipe/r_b/normal"], 100, 1e-3, "machine counts")
+        harness.assert_eq(same_plan.essential_held, nil, "nothing is held aside any more")
+        harness.assert_eq(builds, 4, "the plain build, the plan, its second opinion, and the plan put back")
+
+        -- The same by-product on 40,000 machines per unit: at the norm's prices
+        -- still worked off (625 + 0.5 against 1024), at one flat price let out
+        -- (625 + 512 against 1024). That plan is far smaller -- and leaves
+        -- twice as much over, so it does not replace the first.
+        local more_left = new_solution(rework_lines(0.5, 40000), target(1))
+        pump(more_left)
+        harness.assert_eq(more_left.solver_state, "finished", "solver_state")
+        flat = more_left.essential.flat
+        harness.assert_eq(flat.mode, nil, "the plan of the price table stands")
+        harness.assert_near(flat.result.machines, 1, 1e-2, "the flat-price plan runs one machine")
+        harness.assert_near(flat.result.surplus, 1, 1e-4, "and leaves a whole unit over")
+        harness.assert_near(value(more_left, "recipe/r_b/normal"), 40000, 1, "the by-product is worked off")
+        harness.assert_near(value(more_left, vk.surplus_sink(key("S"))), 0.5, 1e-4, "half a unit is left over")
+        harness.assert_near(value(more_left, vk.surplus_sink(key("B"))), 0, 1e-4, "no B is let out")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: no second opinion where nothing is let out at an unavoidable position",
+    run = function()
+        -- The by-product goes into a pure output: nothing is left over at all.
+        local solution = new_solution({
+            line("r_t", { item("T", 1), item("B", 1) }, { item("raw", 1) }),
+            line("r_b", { item("out", 1) }, { item("B", 1) }),
+        }, target(1))
+        local builds = pump_counting_builds(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        harness.assert_eq(solution.essential.flat.phase, "done", "the question is settled")
+        harness.assert_eq(solution.essential.flat.base, nil, "without a second solve")
+        harness.assert_eq(builds, 2, "the plain build and the plan")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: a save and a load before every tick change nothing -- the flat-price second opinion",
+    run = function()
+        local _, taken, seen = pump_through_saves(function()
+            return new_solution(rework_lines(4, 100), target(1))
+        end)
+        harness.assert_true(seen.flat > 5, "saved while the flat-price solve was in flight")
+        harness.assert_eq(taken.essential.flat.mode, "flat", "the flat-price plan stands")
+
+        local _, kept, again = pump_through_saves(function()
+            return new_solution(rework_lines(0.5, 100), target(1))
+        end)
+        harness.assert_true(again.flat > 5, "saved while the flat-price solve was in flight")
+        harness.assert_eq(kept.essential.flat.mode, nil, "the plan of the price table stands")
+        -- The plan that was put back went through the save as well.
+        harness.assert_true(getmetatable(kept.problem) ~= nil, "the restored problem has its metatable")
+        harness.assert_eq(cost(kept, vk.surplus_sink(key("S"))), SOURCE, "and is the build of the price table")
     end,
 })
 

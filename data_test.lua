@@ -1223,6 +1223,75 @@ if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2
     })
 end
 
+-- 8e3d. Flat-price second opinion -- a by-product the essential norm works
+--      into four times as much surplus at an unavoidable position
+--      (manage/pre_solve.lua M.essential_plan_step, EssentialState.flat). Shape:
+--        1:  1 iron-ore      -> 1 iron-gear-wheel + 1 iron-stick   (1 s; the target)
+--        2:  1 iron-stick    -> 4 copper-cable                     (100 s)
+--        3:  1 copper-cable  -> 1 copper-plate
+--        4:  10 copper-plate -> 11 copper-cable
+--      (whole amounts on purpose, as in the paper fixture.)
+--      Copper cable only ever turns into more copper cable, so its dump is
+--      unavoidable and cheap, and a dump of iron-stick is waste. At the norm's
+--      prices the stick is worked off (over a hundred machines of recipe 2,
+--      four cables let out per stick); at one flat dump price it is let out
+--      where it is, on one machine. That plan is smaller and leaves less over,
+--      so it stands -- after one more solve than any other fixture has.
+--      Mirrors rework_lines(4, 100) in tests/cases/lp_essential_state_machine.lua;
+--      held in that solve across a save by the smoke's save / load cases
+--      (manage/smoke_rcon.lua M.saveload_arm).
+if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"]
+    and raw.item and raw.item["iron-ore"] and raw.item["iron-gear-wheel"] and raw.item["iron-stick"]
+    and raw.item["copper-cable"] and raw.item["copper-plate"] then
+    local flat_machine = table.deepcopy(raw["assembling-machine"]["assembling-machine-2"])
+    flat_machine.name = "fs-test-flat-machine"
+    flat_machine.localised_name = "fs-test-flat-machine"
+    flat_machine.minable = nil
+    flat_machine.next_upgrade = nil
+    flat_machine.placeable_by = nil
+    flat_machine.crafting_categories = { "fs-test-flat-cat" }
+    extend_test({
+        { type = "recipe-category", name = "fs-test-flat-cat" },
+        flat_machine,
+        with_categories({
+            type = "recipe",
+            name = "fs-test-flat-1",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-ore", amount = 1 } },
+            results = {
+                { type = "item", name = "iron-gear-wheel", amount = 1 },
+                { type = "item", name = "iron-stick", amount = 1 },
+            },
+            main_product = "iron-gear-wheel",
+        }, { "fs-test-flat-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-flat-2",
+            enabled = true,
+            energy_required = 100,
+            ingredients = { { type = "item", name = "iron-stick", amount = 1 } },
+            results = { { type = "item", name = "copper-cable", amount = 4 } },
+        }, { "fs-test-flat-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-flat-3",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "copper-cable", amount = 1 } },
+            results = { { type = "item", name = "copper-plate", amount = 1 } },
+        }, { "fs-test-flat-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-flat-4",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "copper-plate", amount = 10 } },
+            results = { { type = "item", name = "copper-cable", amount = 11 } },
+        }, { "fs-test-flat-cat" }),
+    })
+end
+
 -- 8e4. Producible-import loop -- the cascade's Vp stage (the producible-import
 --      tier; manage/pre_solve.lua M.cascade_step -> solver/cascade.lua). Shape:
 --        make:  2000 stone        -> 1 electronic-circuit   (M, the intermediate)

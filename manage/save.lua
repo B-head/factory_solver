@@ -352,6 +352,16 @@ local function resetup_solution_metatable(solution)
     if pm and pm.saved and pm.saved.problem then
         problem_generator.setup_metatable(pm.saved.problem)
     end
+    -- The plan of the price table held aside while the essential norm solves
+    -- its flat-price second opinion (manage/pre_solve.lua
+    -- M.essential_plan_step) is a Problem as well, with its reduced problem.
+    local held = solution.essential_held
+    if held and held.problem then
+        problem_generator.setup_metatable(held.problem)
+        if held.problem.reduced then
+            problem_generator.setup_metatable(held.problem.reduced)
+        end
+    end
 end
 
 ---comment

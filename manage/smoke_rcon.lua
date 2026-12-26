@@ -4111,6 +4111,9 @@ end
 --   paper   fs-test-paper-*: the target sits on a loop-makeup position and is
 --           cheapest to "meet" by bringing it in and letting it out again; both
 --           honest plans are solved ("make", "use") and "make" once more to stand.
+--   flat    fs-test-flat-*: the plan works a by-product into four times as much
+--           surplus at an unavoidable position, so it is held aside and the
+--           build is solved once more at one flat dump price; that plan stands.
 ---@type table<string, fun(solution: Solution)>
 local saveload_fixtures = {
     loop = function(solution)
@@ -4127,6 +4130,11 @@ local saveload_fixtures = {
     paper = function(solution)
         saveload_lines(solution, { "fs-test-paper-1", "fs-test-paper-2", "fs-test-paper-3", "fs-test-paper-4" },
             "fs-test-paper-machine")
+        saveload_target(solution, "iron-gear-wheel", 1)
+    end,
+    flat = function(solution)
+        saveload_lines(solution, { "fs-test-flat-1", "fs-test-flat-2", "fs-test-flat-3", "fs-test-flat-4" },
+            "fs-test-flat-machine")
         saveload_target(solution, "iron-gear-wheel", 1)
     end,
 }
@@ -4173,6 +4181,13 @@ local SAVELOAD_CASES = {
     { name = "paper_make", fixture = "paper", hold = saveload_paper("make") },
     { name = "paper_use", fixture = "paper", hold = saveload_paper("use") },
     { name = "paper_settle", fixture = "paper", hold = saveload_paper("settle") },
+    -- The plan of the price table is held aside here (Solution.essential_held):
+    -- the one stage whose save carries a second Problem.
+    { name = "flat_solve", fixture = "flat", hold = saveload_solving(function(solution)
+        local es = solution.essential
+        return es ~= nil and es.flat ~= nil and es.flat.phase == "solve"
+            and solution.essential_held ~= nil
+    end) },
 }
 -- The solution left in flight for the on_tick pump: the longest cycle.
 local SAVELOAD_LIVE = { name = "live", fixture = "paper", hold = saveload_paper("make") }

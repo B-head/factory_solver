@@ -45,9 +45,10 @@ local iterate_limit = 600
 --                 tick-sliced job before the build (M.essential_step) and is
 --                 kept per line-set structure. A short solve cycle
 --                 (M.essential_plan_step) reopens the hatches only when a
---                 target cannot be met without them, and settles a target
---                 that is met on paper only; every solve of it has its own
---                 target rescue.
+--                 target cannot be met without them, settles a target that
+--                 is met on paper only, and takes the plan at one flat dump
+--                 price instead where that plan is smaller and leaves no more
+--                 over; every solve of it has its own target rescue.
 -- "cascade" is the retired staged rescue (solver/cascade.lua), kept dispatchable
 -- but NOT offered in the UI, so its fixtures keep validating it. The target
 -- rescue (M.target_rescue_step) runs in front of every norm: targets are tier-1.
@@ -253,6 +254,24 @@ end
 --     1.4/s instead of 1.67/s).
 --   * The unavoidable dump at the raw price. 1876 / 93 / 85: a surplus is
 --     left that a few more machines and more raw input remove.
+--
+-- What the cheap unavoidable dump costs (measured 2026-12-27 on 9,796
+-- problems, docs/research/rework.md). A surplus is "avoidable" exactly when
+-- some combination of the recipes turns it into dumps at unavoidable
+-- positions. So at these prices a plan never leaves one: it works it into up
+-- to 1024 times as many units at an unavoidable position, on up to 65,536
+-- machines per unit. Where the surplus let out at the end is as large as the
+-- one it replaced, or larger, the plan is larger and leaves more over than the
+-- plan that just lets the material out (1,956 machines and 5.33 units of
+-- hydrogen chloride a second against 1.5 machines and 1.67 units of biomass).
+-- No price for the unavoidable dump between the two tiers separates that from
+-- the cases the cheap price is there for (4, 16, 64 and 256 were solved: each
+-- shrinks some plans and grows about as many others). So the solve cycle asks
+-- for a second opinion instead: where the finished plan lets something out at
+-- an unavoidable position, the build is solved once more with every dump at
+-- the waste tier, and that plan stands when it is the smaller one and leaves
+-- no more over (M.essential_plan_step, EssentialState.flat). 169 of the 9,796
+-- plans change, all to fewer machines, none to a larger surplus or import.
 local ESSENTIAL_RAW_COST = 2 ^ -10
 local ESSENTIAL_MAKEUP_K = 2 ^ 6
 local ESSENTIAL_DERIVED_K = 2 ^ 16
@@ -298,6 +317,15 @@ local essential_missed = 2e-6
 -- cheaper by more than this share (two solves of one plan differ by solver
 -- noise, and a tie must not cost a third solve).
 local essential_variant_margin = 1e-6
+-- The flat-price plan (EssentialState.flat) replaces the plan of the price
+-- table only when it runs fewer machines by more than `machines`, and lets
+-- out, brings in and misses no more (within `slack`, plus `abs` in slot
+-- units). Below `abs` of surplus at the unavoidable positions there is nothing
+-- the cheap price could have bought, and no second solve. The 1% is the one
+-- width that was measured; nothing was tuned on it. A table, exported as
+-- M.essential_flat, only so a research probe can measure the norm without its
+-- second solve or at another width; nothing changes it in the game.
+local essential_flat = { machines = 0.01, slack = 1e-4, abs = 1e-6 }
 -- The two classification knobs, in the job's own work units (arithmetic
 -- operations, never wall time -- every client must stop at the same place). A
 -- table, exported as M.essential_tuning, only so the headless suite can shrink
@@ -429,14 +457,20 @@ local function essential_shape(solution, options, continues)
             options.target_only_objective = nil
             options.target_budget = nil
         end
-        es.open, es.paper = nil, nil
+        es.open, es.paper, es.flat = nil, nil, nil
+        solution.essential_held = nil
     end
     es.targets = targets
 
     options.class_cost = { initial_source = ESSENTIAL_RAW_COST }
     options.bridge_jitter = ESSENTIAL_BRIDGE_JITTER
     options.shortage_cost_overrides = es.shortage
-    options.surplus_cost_overrides = es.surplus
+    -- The flat-price build: no dump-side classes, every surplus at the waste
+    -- tier (a dump the player allows keeps its own price, apply_surplus_allowed).
+    local flat = es.flat
+    if not (flat and flat.mode == "flat") then
+        options.surplus_cost_overrides = es.surplus
+    end
     local hatch, sink = {}, {}
     if not es.open then
         for key in pairs(es.derived) do hatch[key] = true end
@@ -546,6 +580,7 @@ local substitution_enabled = true
 local M = {}
 
 M.essential_tuning = essential_tuning
+M.essential_flat = essential_flat
 M.surplus_allowance = surplus_allowance
 
 -- The norms whose plan a marked dump price can reach. The others settle the
@@ -724,6 +759,10 @@ function M.forwerd_solve(force_data, solution)
         -- rebuild continues its solve cycle.
         local essential_continues = (solution.tr_restart or solution.es_restart) and true or false
         solution.es_restart = nil
+        -- The plan the essential norm holds aside while it solves its second
+        -- opinion belongs to that cycle alone: any other rebuild (an edit, a
+        -- norm switch) drops it.
+        if not essential_continues then solution.essential_held = nil end
         if not (solution.tr_restart or solution.op_restart or solution.reclassify_pending
                 or solution.cc_restart or solution.lf_restart or solution.lc_restart
                 or solution.ll_restart or solution.pm_restart) then
@@ -1408,52 +1447,67 @@ local function essential_better(a, b)
     return a.cost < b.cost - essential_variant_margin * math.abs(b.cost)
 end
 
----Advance the essential norm's solve cycle one step after a terminal solve
----(solver_norm == "essential"). The target rescue settles first (targets are
----tier-1); then two things can still be wrong with the settled baseline, and
----each is answered by another baseline in a different configuration -- a whole
----new solve with its own rescue, cold-started (the previous optimum leans on
----the very escape the next build goes without):
----
----  A target is still missed. The closed build has no hatch on a derived
----    import; if that is why, nothing else can tell. So the solve is repeated
----    ONCE with those hatches back in at their price (EssentialState.open).
----    This is also the second chance of a target the rescue's stage 1 could
----    not reach for the size of the plan it needs.
----
----  A target is met on paper only (create_problem.diagnose_paper_targets): its
----    material is brought in and let out again, and nothing makes or uses it.
----    A target the user sets is one they want the factory to make or to use,
----    so the two honest readings are solved -- "make" (no import of the
----    target material: the recipes make the amount) and "use" (no dump of it:
----    whatever is brought in is used up) -- and the better one stands: closer
----    to the targets first, then the cheaper plan. "import AND dump" is the
----    only thing the two leave out, so the better of them is the best plan
----    without it. "use" is solved last because it usually wins and then
----    stands as solved; when "make" wins it is solved once more ("settle").
----    A variant that does not converge loses; when neither does, the plain
----    plan is restored.
----
----Mutates solution.essential and, when another solve is needed, re-arms
----solver_state = "ready" with es_restart set, so the rebuild keeps the cycle
----(and, as es_restart is not on the rescue's preserve list, drops the settled
----rescue for a fresh one).
+---What a finished solve of the essential norm runs, brings in, lets out and
+---misses, by the build's own variables (machines; slot units), plus what it
+---lets out at the positions the classification prices cheap. Summed in key
+---order, so the numbers do not depend on the order a table happens to be
+---walked in.
+---@param problem Problem
+---@param x table<string, number>
+---@param unavoidable table<string, number> EssentialState.surplus: the materials whose dump the classification prices cheap.
+---@return EssentialPlanTotals
+local function essential_totals(problem, x, unavoidable)
+    local primals = problem.primals
+    local keys = {}
+    for key in pairs(primals) do keys[#keys + 1] = key end
+    table.sort(keys)
+    local totals = { machines = 0, import = 0, surplus = 0, unavoidable = 0, miss = 0 }
+    for _, key in ipairs(keys) do
+        local primal, value = primals[key], x[key] or 0
+        local kind = primal.kind
+        if kind == "recipe" then
+            totals.machines = totals.machines + value
+        elseif kind == "shortage_source" then
+            totals.import = totals.import + value
+        elseif kind == "surplus_sink" and primal.material then
+            totals.surplus = totals.surplus + value
+            if unavoidable[primal.material] then
+                totals.unavoidable = totals.unavoidable + value
+            end
+        elseif kind == "elastic" or kind == "headroom" then
+            totals.miss = totals.miss + math.abs(value)
+        end
+    end
+    return totals
+end
+
+---True when the flat-price plan `b` is to stand instead of the plan `a` of the
+---price table: clearly smaller, and no worse in what it leaves over, brings in
+---or misses (essential_flat).
+---@param a EssentialPlanTotals
+---@param b EssentialPlanTotals
+---@return boolean
+local function essential_flat_better(a, b)
+    local function no_more(x, y)
+        return x <= y * (1 + essential_flat.slack) + essential_flat.abs
+    end
+    return b.machines < a.machines * (1 - essential_flat.machines)
+        and no_more(b.surplus, a.surplus)
+        and no_more(b.import, a.import)
+        and no_more(b.miss, a.miss)
+end
+
+---The solve cycle up to the plan of the price table: the reopened hatches and
+---the paper-target variants (see M.essential_plan_step).
 ---@param solution Solution
 ---@param lines NormalizedProductionLine[]
+---@param restart fun() Arm the next solve of the cycle.
 ---@return boolean restarted
-function M.essential_plan_step(solution, lines)
-    local es, problem = solution.essential, solution.problem
-    if not es or es.job or not problem then return false end
+local function essential_settle_step(solution, lines, restart)
+    local es, problem = assert(solution.essential), assert(solution.problem)
     local paper = es.paper
     if paper and paper.phase == "done" then return false end
     local x = solution.solver_state == "finished" and solution.raw_variables and solution.raw_variables.x or nil
-
-    local function restart()
-        solution.es_restart = true
-        solution.solver_state = "ready"
-        solution.solver_iteration = nil
-        solution.raw_variables = nil
-    end
 
     if not paper then
         -- The baseline (target-rescued) just terminated. One that did not
@@ -1490,6 +1544,119 @@ function M.essential_plan_step(solution, lines)
     end
     -- "settle" just terminated: whatever state it reached stands.
     paper.phase = "done"
+    return false
+end
+
+---Advance the essential norm's solve cycle one step after a terminal solve
+---(solver_norm == "essential"). The target rescue settles first (targets are
+---tier-1); then two things can still be wrong with the settled baseline, and
+---each is answered by another baseline in a different configuration -- a whole
+---new solve with its own rescue, cold-started (the previous optimum leans on
+---the very escape the next build goes without):
+---
+---  A target is still missed. The closed build has no hatch on a derived
+---    import; if that is why, nothing else can tell. So the solve is repeated
+---    ONCE with those hatches back in at their price (EssentialState.open).
+---    This is also the second chance of a target the rescue's stage 1 could
+---    not reach for the size of the plan it needs.
+---
+---  A target is met on paper only (create_problem.diagnose_paper_targets): its
+---    material is brought in and let out again, and nothing makes or uses it.
+---    A target the user sets is one they want the factory to make or to use,
+---    so the two honest readings are solved -- "make" (no import of the
+---    target material: the recipes make the amount) and "use" (no dump of it:
+---    whatever is brought in is used up) -- and the better one stands: closer
+---    to the targets first, then the cheaper plan. "import AND dump" is the
+---    only thing the two leave out, so the better of them is the best plan
+---    without it. "use" is solved last because it usually wins and then
+---    stands as solved; when "make" wins it is solved once more ("settle").
+---    A variant that does not converge loses; when neither does, the plain
+---    plan is restored.
+---
+---The plan those settle on is the plan of the price table. One more solve
+---asks whether the cheap unavoidable dump made it larger for nothing
+---(EssentialState.flat; the measurement is in the comment on the prices):
+---
+---  The finished plan lets something out at an unavoidable position. Only
+---    there can the cheap price have bought anything, so only then is the
+---    same configuration (hatches and paper variant as settled) solved once
+---    more with every dump at the waste tier. That plan stands when it runs
+---    clearly fewer machines and lets out, brings in and misses no more
+---    (essential_flat_better). Otherwise the plan held aside is restored
+---    verbatim, with no third solve -- and so is it when the flat-price solve
+---    does not converge.
+---
+---Mutates solution.essential and, when another solve is needed, re-arms
+---solver_state = "ready" with es_restart set, so the rebuild keeps the cycle
+---(and, as es_restart is not on the rescue's preserve list, drops the settled
+---rescue for a fresh one).
+---@param solution Solution
+---@param lines NormalizedProductionLine[]
+---@return boolean restarted
+function M.essential_plan_step(solution, lines)
+    local es, problem = solution.essential, solution.problem
+    if not es or es.job or not problem then return false end
+
+    local function restart()
+        solution.es_restart = true
+        solution.solver_state = "ready"
+        solution.solver_iteration = nil
+        solution.raw_variables = nil
+    end
+
+    local flat = es.flat
+    if not flat then
+        if essential_settle_step(solution, lines, restart) then return true end
+        -- The plan of the price table stands. Ask for the second opinion only
+        -- where it finished and lets something out at an unavoidable position.
+        local x = solution.solver_state == "finished" and solution.raw_variables and solution.raw_variables.x or nil
+        local totals = x and essential_totals(problem, x, es.surplus or {}) or nil
+        if not totals or totals.unavoidable <= essential_flat.abs then
+            es.flat = { phase = "done" }
+            return false
+        end
+        es.flat = { phase = "solve", mode = "flat", base = totals }
+        -- Hold the finished plan so that it is restored without solving again
+        -- (the L2CompressState.saved pattern). The rescue state goes with it:
+        -- the flat-price solve gets one of its own. Kept beside the essential
+        -- state, not in it: that state is plain data, a Problem is not.
+        solution.essential_held = {
+            problem = problem,
+            raw_variables = solution.raw_variables,
+            machines = solution.quantity_of_machines_required,
+            target_rescue = solution.target_rescue,
+        }
+        restart()
+        return true
+    end
+    if flat.phase == "done" then return false end
+
+    -- "solve": the flat-price solve reached a terminal state.
+    local x = solution.solver_state == "finished" and solution.raw_variables and solution.raw_variables.x or nil
+    local saved = assert(solution.essential_held)
+    local stands = false
+    if x then
+        local result = essential_totals(problem, x, es.surplus or {})
+        flat.result = result
+        -- A flat-price plan that meets a target on paper only is no plan to
+        -- take (the settled configuration rules that out wherever a paper
+        -- variant stands; this covers the plain plan).
+        stands = essential_flat_better(assert(flat.base), result)
+            and next(create_problem.diagnose_paper_targets(
+                x, problem.primals, solution.constraints, lines, essential_paper_rel, essential_paper_abs)) == nil
+    end
+    if not stands then
+        solution.problem = saved.problem
+        solution.raw_variables = saved.raw_variables
+        solution.quantity_of_machines_required = saved.machines
+        solution.inactive_recipe_variables = saved.problem.inactive_recipe_variables
+        solution.target_rescue = saved.target_rescue
+        solution.solver_state = "finished"
+        solution.solver_iteration = nil
+        flat.mode = nil
+    end
+    solution.essential_held = nil
+    flat.phase = "done"
     return false
 end
 
