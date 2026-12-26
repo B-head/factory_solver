@@ -1363,6 +1363,41 @@ fixtures.essential_norm = {
     end,
 }
 
+---The "allowed surplus" marker end-to-end (Solution.surplus_allowed): the
+---fs-test-surplus-* pair, where using the by-product up takes hundreds of
+---machines, with that by-product marked through save.set_surplus_allowed. The
+---pump settles the marked plan first and then, by itself, the plan without the
+---marker it is compared with. Asserted by check_surplus_allowed. Base game only
+---(data_test.lua).
+fixtures.surplus_allowed = {
+    requires = {},
+    ---@param solution Solution
+    build = function(solution)
+        for _, recipe in ipairs({ "fs-test-surplus-make", "fs-test-surplus-use" }) do
+            assert(prototypes.recipe[recipe], recipe .. " missing -- data_test.lua not loaded?")
+            ---@type ProductionLine
+            local line = {
+                recipe_typed_name = tn.create_typed_name("recipe", recipe),
+                machine_typed_name = tn.create_typed_name("machine", "fs-test-surplus-machine"),
+                module_typed_names = {},
+                affected_by_beacons = {},
+            }
+            table.insert(solution.production_lines, line)
+        end
+
+        ---@type Constraint
+        local constraint = {
+            type = "item",
+            name = "iron-gear-wheel",
+            quality = "normal",
+            limit_type = "equal",
+            limit_amount_per_second = 1,
+        }
+        table.insert(solution.constraints, constraint)
+        save.set_surplus_allowed(solution, tn.create_typed_name("item", "copper-plate"), true)
+    end,
+}
+
 ---RCON entry point: clear any prior solution, build the named fixture, and hand
 ---it to the pump. Returns a status string the launcher reads via rcon.print --
 ---"OK: <solution name>", "SKIP: <detail>" (a required mod isn't loaded), or
@@ -1881,6 +1916,64 @@ function M.check_essential_norm()
 
     return "OK: rows=" .. #es.structure.rows .. " work=" .. tostring(es.work) ..
         " machines=" .. table.concat(rates, "/")
+end
+
+---RCON entry point: assert the "allowed surplus" marker shrinks the plan and
+---that the comparison with the plan without it reads right. The launcher calls
+---this once the surplus_allowed fixture has settled; the baseline may still be in
+---flight, so whatever is left of it is driven here. Asserts (a) the marker
+---survives a share string; (b) both materials of the pair are offered, the
+---consumed raw is not; (c) the comparison is ready, the plan without the marker
+---takes hundreds of machines and the marked one a few; (d) the marked by-product
+---is what changed among the products.
+---Returns "OK: ..." or "ERROR: <detail>".
+---@return string
+function M.check_surplus_allowed()
+    local force_data = storage.forces[FORCE_INDEX]
+    local _, solution = next(force_data and force_data.solutions or {})
+    if not solution then
+        return "ERROR: no solution"
+    end
+    local copper = tn.create_typed_name("item", "copper-plate")
+
+    local payloads, derr = solution_codec.decode(solution_codec.encode({ solution }))
+    local carried = payloads and payloads[1].surplus_allowed
+    if not (carried and #carried == 1 and tn.equals_typed_name(carried[1], copper)) then
+        return "ERROR: the share string lost the marker: " .. tostring(derr and derr[1] or serpent.line(carried))
+    end
+
+    local bonuses = force_data.research_bonuses
+    local offered = {}
+    for _, typed_name in ipairs(report.get_made_materials(bonuses, solution)) do
+        offered[#offered + 1] = typed_name.name
+    end
+    if table.concat(offered, " ") ~= "iron-gear-wheel copper-plate" then
+        return "ERROR: offered materials are '" .. table.concat(offered, " ") .. "'"
+    end
+
+    local steps = 0
+    while true do
+        local baseline = pre_solve.surplus_baseline_need(solution)
+        if not baseline then break end
+        pre_solve.forwerd_solve(force_data, baseline)
+        pre_solve.settle_surplus_baseline(baseline)
+        steps = steps + 1
+        if steps > 5000 then return "ERROR: the baseline did not settle" end
+    end
+
+    local comparison = report.compare_with_surplus_baseline(bonuses, solution)
+    if not comparison or comparison.status ~= "ready" then
+        return "ERROR: comparison is " .. tostring(comparison and comparison.status)
+    end
+    if not (comparison.machines_before > 100 and comparison.machines_after < 5) then
+        return string.format("ERROR: machines %.4g -> %.4g", comparison.machines_before, comparison.machines_after)
+    end
+    local first = comparison.products[1]
+    if not (first and first.is_allowed and first.typed_name.name == "copper-plate"
+            and first.before == 0 and math.abs(first.after - 1) < 1e-3) then
+        return "ERROR: products changed: " .. serpent.line(comparison.products)
+    end
+    return string.format("OK: machines %.4g -> %.4g", comparison.machines_before, comparison.machines_after)
 end
 
 ---RCON entry point: assert the force/prototype-global cache invariants that the
@@ -4276,6 +4369,7 @@ function M.register()
         check_target_rescue = M.check_target_rescue,
         check_l2_compress = M.check_l2_compress,
         check_essential_norm = M.check_essential_norm,
+        check_surplus_allowed = M.check_surplus_allowed,
         check_force_caches = M.check_force_caches,
         check_relation_split = M.check_relation_split,
         check_fuel_reconciliation = M.check_fuel_reconciliation,
