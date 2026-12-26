@@ -26,6 +26,9 @@ and did not help.
 | Observe-price in shipped paths | Cannot see dumps through free ports; matched 14 of 16 shared problems | [import](import-vs-fabricate.md#observe-price) |
 | Raising `target_cost` | Unnecessary once the target is locked by a constraint | [import](import-vs-fabricate.md#target-rescue) |
 | One lower price for an avoidable surplus (`essential`) | Per plan shrunk tenfold, 3 to 11 others change slightly; at 256 machines per unit the audit's NG goes from 1 to 102 | [surplus](surplus-vs-machines.md#the-ladder) |
+| One price for an unavoidable dump between the two tiers (`essential`; 4, 16, 64, 256) | Each shrinks some plans and grows about as many (at 256: 78 and 109); 23 of the 54 plans it was meant for stay | [rework](rework.md#prices-that-were-tried) |
+| No dump-side classes: every dump at the waste tier (`essential`) | As the price of every solve it grows 117 of 9,790 plans, 12 tenfold; kept only as a second solve whose plan stands when it is the smaller one | [rework](rework.md#the-second-solve) |
+| The cheap unavoidable dump only up to the amount the smallest plan lets out | Fixes one problem more than the flat price and still grows 78 plans | [rework](rework.md#prices-that-were-tried) |
 | Removing dump variables by reachability | Together with the import gate it removes both alternatives | [necessity](elastic-necessity.md#the-principle) |
 
 ### Placement

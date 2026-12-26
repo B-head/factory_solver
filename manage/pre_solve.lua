@@ -271,7 +271,8 @@ end
 -- an unavoidable position, the build is solved once more with every dump at
 -- the waste tier, and that plan stands when it is the smaller one and leaves
 -- no more over (M.essential_plan_step, EssentialState.flat). 169 of the 9,796
--- plans change, all to fewer machines, none to a larger surplus or import.
+-- plans change, all to fewer machines, none to a surplus or an import larger
+-- by 1%; the second solve runs on 1,161 of them, 11% more pump ticks in all.
 local ESSENTIAL_RAW_COST = 2 ^ -10
 local ESSENTIAL_MAKEUP_K = 2 ^ 6
 local ESSENTIAL_DERIVED_K = 2 ^ 16

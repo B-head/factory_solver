@@ -51,6 +51,8 @@ M.SURPLUS_BALANCE = 10
 -- draws: up to this many units of raw input per unit of avoidable surplus it
 -- removes.
 M.RAW_BALANCE = 1
+-- Research switch (docs/research/rework.md); see the surplus rule below.
+M.TOTAL_WEIGHED = false
 
 local RANK = { OK = 0, REVIEW = 1, NG = 2 }
 -- The priced reference plans of a facts record, in the order they are consulted.
@@ -326,7 +328,12 @@ function M.triage(facts)
             -- the noise of two solves, and never a real amount (a reference that
             -- buys makeup to use the surplus up is the trade the rubric forbids).
             local more = clean(record) and A.total_difference(record.import_units, facts.import_units)
-            if more and not record.same
+            -- TOTAL_WEIGHED (research switch, off): the reference only moves
+            -- the surplus to an unavoidable-surplus position when it runs more
+            -- machines and lets out as much in all or more.
+            local moved = M.TOTAL_WEIGHED and more and record.machines > facts.machines
+                and not below(record.export_units, facts.export_units)
+            if more and not record.same and not moved
                 and within(record.surplus_units, facts.surplus_units, 1 - M.EXCESS_CUT)
                 and (more <= 0 or S.signed(more) == "0")
                 and not larger(record.machines, facts.machines, M.EXTREME_SCALE) then

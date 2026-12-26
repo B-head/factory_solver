@@ -29,6 +29,9 @@ By topic:
   core open question
 - [surplus-vs-machines.md](surplus-vs-machines.md): what removing an avoidable
   surplus costs in machines, and where
+- [rework.md](rework.md): plans that work a surplus into as much or more of
+  another on more machines, the dump prices that do not help, and the second
+  solve the `essential` norm makes instead
 - [norms.md](norms.md): L1, L2, L-infinity and channel merging
 - [reference-and-cascade.md](reference-and-cascade.md): the executable definition and
   its approximations
