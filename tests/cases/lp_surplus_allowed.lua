@@ -18,8 +18,8 @@
 --     marked one when that is cheaper than letting it out, which can make the
 --     plan larger than the default one;
 --   * the plan without the marker is solved next to the marked one once that has
---     settled (Solution.surplus_baseline), and what the results panel makes of
---     the pair (manage/report.lua compare_with_surplus_baseline).
+--     settled (Solution.surplus_baseline), across a save and a load too, and
+--     what the comparison makes of the pair (manage/report.lua compare_with_surplus_baseline).
 --
 -- forwerd_solve is headless-safe except for the production-line normalizer
 -- (prototype reads), so the pump stubs pre_solve.to_normalized_production_lines
@@ -324,6 +324,60 @@ table.insert(cases, {
         save.set_surplus_allowed(solution, typed("J"), false)
         save.set_surplus_allowed(solution, steam, false)
         harness.assert_eq(solution.surplus_allowed, nil, "the last one leaves nil")
+    end,
+})
+
+table.insert(cases, {
+    name = "surplus allowed: a save and a load before every tick of the baseline solve change nothing",
+    run = function()
+        ---Plain data only, sharing nothing with the original.
+        local function copy(v)
+            if type(v) ~= "table" then
+                local kind = type(v)
+                assert(kind == "number" or kind == "string" or kind == "boolean", kind .. " in a saved solution")
+                return v
+            end
+            local out = {}
+            for k, child in pairs(v) do out[k] = copy(child) end
+            return out
+        end
+
+        for _, norm in ipairs({ "legacy", "essential" }) do
+            local whole = new_solution(byproduct_lines(1000), norm, { typed("J") })
+            pump(whole)
+            local expected = pump_baseline(whole).quantity_of_machines_required
+
+            local solution = new_solution(byproduct_lines(1000), norm, { typed("J") })
+            pump(solution)
+            local lines = solution.fixture_lines
+            local saved = pre_solve.to_normalized_production_lines
+            pre_solve.to_normalized_production_lines = function() return lines end
+            local ok, err = pcall(function()
+                local ticks = 0
+                while true do
+                    -- on_load's part: the metatables of the solution and of its baseline.
+                    solution = copy(solution)
+                    ---@type table
+                    local force_data = { solutions = { [solution.name] = solution } }
+                    save.resetup_force_data_metatable(force_data)
+                    local baseline = pre_solve.surplus_baseline_need(solution)
+                    if not baseline then break end
+                    pre_solve.forwerd_solve(force_data, baseline)
+                    pre_solve.settle_surplus_baseline(baseline)
+                    ticks = ticks + 1
+                    assert(ticks <= 5000, "livelock")
+                end
+                harness.assert_true(ticks > 10, "saved while the baseline was in flight, " .. norm)
+            end)
+            pre_solve.to_normalized_production_lines = saved
+            if not ok then error(err, 0) end
+
+            harness.assert_eq(solution.surplus_baseline.solver_state, "finished", "solver_state, " .. norm)
+            for name, count in pairs(expected) do
+                harness.assert_eq(solution.surplus_baseline.quantity_of_machines_required[name], count,
+                    name .. " is bit-identical, " .. norm)
+            end
+        end
     end,
 })
 
