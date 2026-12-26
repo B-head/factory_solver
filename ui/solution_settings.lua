@@ -1,12 +1,10 @@
 local flib_table = require "__flib__/table"
 local fs_util = require "fs_util"
-local acc = require "manage/accessor"
 local save = require "manage/save"
 local tn = require "manage/typed_name"
 local common = require "ui/common"
 local constraint_adder = require "ui/constraint_adder"
 local production_line_adder = require "ui/production_line_adder"
-local surplus_allowed_picker = require "ui/surplus_allowed_picker"
 
 local limit_type_to_index = {
     ["upper"] = 1,
@@ -707,57 +705,6 @@ function handlers.on_solver_norm_changed(event)
     save.update_solver_norm(solution, norm --[[@as SolverNorm]])
 end
 
----The materials the player allows to be left over, and the slot that opens the
----picker for more.
----@param event EventDataTrait
-function handlers.on_make_surplus_allowed_table(event)
-    local elem = event.element
-    local solution = save.get_selected_solution(event.player_index)
-    local relation_to_recipes = save.get_relation_to_recipes(event.player_index)
-
-    elem.clear()
-    for _, typed_name in ipairs(solution and solution.surplus_allowed or {}) do
-        local craft = tn.typed_name_to_material(typed_name)
-        local def = common.create_decorated_sprite_button {
-            typed_name = typed_name,
-            is_hidden = acc.is_hidden(craft),
-            is_unresearched = acc.is_unresearched(craft, relation_to_recipes),
-            tags = {
-                typed_name = typed_name,
-            },
-            handler = {
-                [defines.events.on_gui_click] = handlers.on_surplus_allowed_click,
-            },
-        }
-        common.append_tooltip_line(def, common.op_hints.surplus_allowed_icon())
-        fs_util.add_gui(elem, def)
-    end
-
-    fs_util.add_gui(elem, {
-        type = "sprite-button",
-        name = "add_surplus_allowed",
-        style = "flib_slot_button_default",
-        sprite = "utility/add",
-        tooltip = { "factory-solver-add-surplus-allowed" },
-        enabled = solution ~= nil and #solution.production_lines > 0,
-        handler = {
-            [defines.events.on_gui_click] = handlers.on_add_surplus_allowed_click,
-        },
-    })
-end
-
----@param event EventData.on_gui_click
-function handlers.on_surplus_allowed_click(event)
-    if common.try_open_factoriopedia(event) then return end
-    if event.button ~= defines.mouse_button_type.right then return end
-    common.toggle_surplus_allowed(event.player_index, event.element.tags.typed_name --[[@as TypedName]])
-end
-
----@param event EventData.on_gui_click
-function handlers.on_add_surplus_allowed_click(event)
-    common.open_gui(event.player_index, true, surplus_allowed_picker)
-end
-
 fs_util.add_handlers(handlers)
 
 ---@type fs.GuiElemDef
@@ -822,32 +769,6 @@ return {
                 [defines.events.on_gui_click] = handlers.on_add_constraint_click,
                 on_added = handlers.on_add_constraint_button_enabled,
                 on_selected_solution_changed = handlers.on_add_constraint_button_enabled,
-            },
-        },
-        {
-            type = "line",
-            style = "factory_solver_line",
-        },
-        {
-            type = "label",
-            style = "caption_label",
-            caption = { "factory-solver-surplus-allowed" },
-            tooltip = { "factory-solver-surplus-allowed-tooltip" },
-        },
-        {
-            type = "frame",
-            style = "factory_solver_result_slot_background_frame",
-            {
-                type = "table",
-                name = "surplus_allowed_table",
-                style = "filter_slot_table",
-                column_count = 8,
-                handler = {
-                    on_added = handlers.on_make_surplus_allowed_table,
-                    on_selected_solution_changed = handlers.on_make_surplus_allowed_table,
-                    on_production_line_changed = handlers.on_make_surplus_allowed_table,
-                    on_surplus_allowed_changed = handlers.on_make_surplus_allowed_table,
-                },
             },
         },
     },

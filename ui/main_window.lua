@@ -5,6 +5,7 @@ local solution_editor = require "ui/solution_editor"
 local solution_results = require "ui/solution_results"
 local solution_selector = require "ui/solution_selector"
 local solution_settings = require "ui/solution_settings"
+local surplus_summary = require "ui/surplus_summary"
 
 local handlers = {}
 
@@ -143,6 +144,7 @@ return {
             style = "factory_solver_left_panel",
             direction = "vertical",
             solution_selector,
+            surplus_summary,
             common_settings,
         },
         solution_editor,
@@ -173,7 +175,6 @@ return {
                 on_calculation_changed = handlers.on_reapply_filter_highlight,
                 on_amount_unit_changed = handlers.on_reapply_filter_highlight,
                 on_surplus_allowed_changed = handlers.on_reapply_filter_highlight,
-                on_surplus_baseline_settled = handlers.on_reapply_filter_highlight,
             },
         },
     },

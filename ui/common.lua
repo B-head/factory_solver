@@ -366,12 +366,6 @@ function M.op_hints.product()
         "\n", { "factory-solver-hint-toggle-surplus-allowed" } }
 end
 
----Icon in the "Allowed surplus" list: it is there to be taken off again.
----@return LocalisedString
-function M.op_hints.surplus_allowed_icon()
-    return { "factory-solver-hint-remove-surplus-allowed" }
-end
-
 ---Filled module slot in machine_setup: pick / clear / copy / paste a module.
 ---@return LocalisedString
 function M.op_hints.module_slot()
