@@ -341,7 +341,8 @@ function handlers.make_production_line_table(event)
                             on_calculation_changed = handlers.update_amount,
                         },
                     }
-                    common.append_tooltip_line(def, common.op_hints.inout())
+                    common.append_surplus_allowed_mark(def, typed_name)
+                    common.append_tooltip_line(def, common.op_hints.product())
                     table.insert(buttons, def)
                 end
             end
@@ -376,7 +377,8 @@ function handlers.make_production_line_table(event)
                         on_calculation_changed = handlers.update_amount,
                     },
                 }
-                common.append_tooltip_line(def, common.op_hints.inout())
+                common.append_surplus_allowed_mark(def, typed_name)
+                common.append_tooltip_line(def, common.op_hints.product())
                 table.insert(buttons, def)
             end
 
@@ -410,7 +412,8 @@ function handlers.make_production_line_table(event)
                         on_calculation_changed = handlers.update_amount,
                     },
                 }
-                common.append_tooltip_line(def, common.op_hints.inout())
+                common.append_surplus_allowed_mark(def, typed_name)
+                common.append_tooltip_line(def, common.op_hints.product())
                 table.insert(buttons, def)
             end
 
@@ -811,6 +814,11 @@ function handlers.on_production_line_inout_click(event)
     local tags = event.element.tags
     local typed_name = tags.typed_name --[[@as TypedName]]
     local is_product = tags.is_product --[[@as boolean]]
+
+    if is_product and event.control and event.button == defines.mouse_button_type.right then
+        common.toggle_surplus_allowed(event.player_index, typed_name)
+        return
+    end
 
     local line_index = tags.line_index --[[@as integer]]
     if not is_product then

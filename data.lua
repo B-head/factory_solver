@@ -139,6 +139,15 @@ data:extend({
         height = 32,
         flags = { "gui-icon" },
     },
+    {
+        -- Corner mark of a material the player allows to be left over.
+        type = "sprite",
+        name = "factory-solver-surplus-allowed-overlay",
+        filename = "__factory_solver__/graphics/surplus-allowed-overlay.png",
+        width = 32,
+        height = 32,
+        flags = { "gui-icon" },
+    },
 })
 
 local styles = data.raw["gui-style"].default
@@ -497,6 +506,19 @@ styles.factory_solver_result_layout_table = {
             column = 2,
             alignment = "right",
         },
+    },
+}
+
+-- The plan with an allowed surplus against the plan without: name, before,
+-- after, change.
+styles.factory_solver_surplus_comparison_table = {
+    type = "table_style",
+    horizontal_spacing = 4,
+    vertical_spacing = 2,
+    column_alignments = {
+        { column = 2, alignment = "middle-right" },
+        { column = 3, alignment = "middle-right" },
+        { column = 4, alignment = "middle-right" },
     },
 }
 
