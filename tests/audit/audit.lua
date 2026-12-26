@@ -38,7 +38,7 @@ function M.references(prob, structure, names)
     for _, name in ipairs(names) do
         if name ~= "tighten" and name ~= "trim" then
             local plan = A.plan(prob, structure, name)
-            references[name] = { plan = plan, ledger = A.ledger(prob, plan.x) }
+            references[name] = { plan = plan, ledger = A.ledger(prob, plan.x, structure) }
         end
     end
     return references
@@ -54,12 +54,12 @@ end
 ---@return table<string, AuditReference> shown
 function M.books(prob, structure, plan, references, own)
     local reference = references[plan.name]
-    local ledger = (reference and reference.plan == plan) and reference.ledger or A.ledger(prob, plan.x)
+    local ledger = (reference and reference.plan == plan) and reference.ledger or A.ledger(prob, plan.x, structure)
     local shown = {}
     for key, value in pairs(references) do shown[key] = value end
     if own.tighten then
         local tightened = A.plan_tighten(prob, ledger)
-        local tightened_ledger = A.ledger(prob, tightened.x)
+        local tightened_ledger = A.ledger(prob, tightened.x, structure)
         shown.tighten = {
             plan = tightened, ledger = tightened_ledger,
             improvement = A.improvement(ledger, tightened_ledger, tightened),
@@ -67,7 +67,7 @@ function M.books(prob, structure, plan, references, own)
     end
     if own.trim then
         local trim = A.plan_trim(prob, ledger)
-        local trim_ledger = A.ledger(prob, trim.x)
+        local trim_ledger = A.ledger(prob, trim.x, structure)
         shown.trim = { plan = trim, ledger = trim_ledger, trimmed = A.trimmed(ledger, trim_ledger, trim, structure) }
     end
     return ledger, shown

@@ -92,11 +92,26 @@ local function groups_with(ledger, groups, key)
     return table.concat(parts, " ")
 end
 
-local function partners(list)
-    local entries = {}
+---Who makes (or uses) a material: the placed recipes, then what a temperature
+---bridge relabels into it (or out of it). A fluid that is brought in under one
+---temperature and used under another shows its users only that way.
+---@param list { row: AuditRecipeRow, per: number }[]
+---@param side "makers"|"users"
+---@return string
+local function partners(list, side)
+    local entries, relabelled = {}, {}
     for _, p in ipairs(list) do
-        if not p.row.bridge then entries[#entries + 1] = { row = p.row, rate = p.row.machines * p.per } end
+        if not p.row.bridge then
+            entries[#entries + 1] = { row = p.row, rate = p.row.machines * p.per }
+        elseif not p.row.idle then
+            local other = (side == "makers" and A.each_in(p.row.line) or A.each_out(p.row.line))[1]
+            if other then relabelled[#relabelled + 1] = { label = A.material_label(other), rate = p.row.machines * p.per } end
+        end
     end
+    table.sort(relabelled, function(a, b)
+        if a.rate ~= b.rate then return a.rate > b.rate end
+        return a.label < b.label
+    end)
     table.sort(entries, function(a, b)
         if a.rate ~= b.rate then return a.rate > b.rate end
         return a.row.index < b.row.index
@@ -113,6 +128,10 @@ local function partners(list)
     end
     if hidden_running > 0 then parts[#parts + 1] = string.format("+%d more running", hidden_running) end
     if hidden_idle > 0 then parts[#parts + 1] = string.format("+%d more idle", hidden_idle) end
+    for i, e in ipairs(relabelled) do
+        if i > MAX_PARTNERS then parts[#parts + 1] = string.format("+%d more relabelled", #relabelled - MAX_PARTNERS); break end
+        parts[#parts + 1] = string.format(side == "makers" and "relabelled from %s (%s/s)" or "relabelled as %s (%s/s)", e.label, num(e.rate))
+    end
     if #parts == 0 then return "(only temperature relabelling)" end
     return table.concat(parts, "; ")
 end
@@ -563,16 +582,16 @@ function M.render(prob, structure, plan, ledger, references)
         n = n + 1
         add("C%d  IMPORT  %s  %s/s brought in from outside", n, m.label, num(-m.net))
         add("      the plan uses %s/s; its recipes make %s/s; the import covers %s of the use", num(m.used), num(m.made), pct(-m.net, m.used))
-        add("      made by: %s", partners(m.makers))
-        add("      used by: %s", partners(m.users))
+        add("      made by: %s", partners(m.makers, "makers"))
+        add("      used by: %s", partners(m.users, "users"))
         add("      structure: %s", import_structure(structure, ledger, m))
     end
     for _, m in ipairs(exports) do
         n = n + 1
         add("C%d  EXPORT  %s  %s/s leaves the factory", n, m.label, num(m.net))
         add("      the plan makes %s/s; its recipes use %s/s; %s of what is made leaves", num(m.made), num(m.used), pct(m.net, m.made))
-        add("      made by: %s", partners(m.makers))
-        add("      used by: %s", partners(m.users))
+        add("      made by: %s", partners(m.makers, "makers"))
+        add("      used by: %s", partners(m.users, "users"))
         add("      structure: %s", export_structure(structure, ledger, m, requested))
     end
     if #trace_imports + #trace_exports > 0 then
@@ -585,7 +604,7 @@ function M.render(prob, structure, plan, ledger, references)
         end
         local hidden = #trace_imports + #trace_exports - #parts
         if hidden > 0 then parts[#parts + 1] = string.format("+%d more", hidden) end
-        add("traces (too small to count: under 1%% of the material's own flow, or numerical residue of the solver; never a finding): %s", table.concat(parts, "; "))
+        add("traces (too small to count: under 1%% of the material's own flow and under 0.1%% of the largest target, or numerical residue of the solver; never a finding): %s", table.concat(parts, "; "))
     end
     add("")
 
@@ -679,6 +698,21 @@ local function books(structure, ledger)
     }
     record.import_units = A.import_units(ledger)
     record.surplus_units = A.surplus_units(ledger, structure)
+    -- What the trace rules keep out of the totals above, in slot units. No rule
+    -- reads these; they are in the record so that what hangs on the trace
+    -- rules can be measured from the facts.
+    record.trace_import_units, record.trace_avoidable_import_units, record.trace_surplus_units = 0, 0, 0
+    for _, m in ipairs(A.imbalances(ledger, "import", true)) do
+        local amount = -m.net / (ledger.slot_weight[m.key] or 1)
+        record.trace_import_units = record.trace_import_units + amount
+        if not structure.makeup[m.key] then record.trace_avoidable_import_units = record.trace_avoidable_import_units + amount end
+    end
+    for _, m in ipairs(A.imbalances(ledger, "export", true)) do
+        if not structure.discard[m.key] then
+            record.trace_surplus_units = record.trace_surplus_units + m.net / (ledger.slot_weight[m.key] or 1)
+        end
+    end
+    record.asked = ledger.asked
     record.target_gap, record.recipe_target_missed = A.target_gap(ledger)
     record.missed_targets = {}
     for _, target in ipairs(ledger.targets) do
