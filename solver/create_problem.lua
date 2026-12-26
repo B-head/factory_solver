@@ -860,6 +860,7 @@ end
 ---@field target_only_objective boolean?  Target-rescue stage 1 (manage/pre_solve.lua M.target_rescue_step): re-cost the finished build so the target elastics (cost 1) are the ONLY objective; recipe/bridge keep a tiny face regularizer so the optimal face stays bounded for the IPM, everything else is free. The solve's summed |elastic| is T_min -- the least target violation this build can structurally reach (mirrors the reference solver's lexicographic stage 1). Build-only switch: combine with target_budget on the NEXT build to lock the optimum in.
 ---@field target_budget number?  Target-rescue lock (manage/pre_solve.lua M.target_rescue_step): add one upper-limit row capping the summed target elastics at this value, so the solve keeps the stage-1 target optimum no matter how expensive the violations the chain forces. This fixes the all-zero target collapse: a single weighted LP trades the target against violations at the finite exchange rate target_cost / elastic_cost = 2^10, so any problem needing > 1024 violation units per target unit was rationally abandoned (T relaxed in full -- the trade is linear, hence all-or-nothing). 30/1678 corpus problems before the rescue, 0 after. nil adds no row.
 ---@field recipe_epsilon number?  Override the flat recipe/bridge cost tier (the futile-loop tie-break; shipped default 2^-6). Used by the cascade stages indirectly (they overwrite recipe costs anyway) and by the machine-polish-vs-plain-epsilon research comparison. The per-key jitter scales as a fraction of this. nil keeps the shipped tier.
+---@field bridge_jitter number?  Override the width of the temperature bridges' key-hash tie-break (a bridge costs its class base + bridge_jitter * hash in [0, 1)). The essential-set norm's channel (manage/pre_solve.lua ESSENTIAL_BRIDGE_JITTER): its raw input is priced as low as the default width, so the default lets the routing tie-break decide between plans. nil keeps the default, recipe_epsilon * jitter_strength (2^-10 at the shipped tier).
 ---@field hatch_exclude table<string, true>?  Cascade deletion final (solver/cascade.lua, also probe_vp_rescue) and the L2 mode compression (manage/pre_solve.lua M.l2_compress_step): materials whose import hatches (intermediate |initial_source| / |shortage_source|) are omitted from the build entirely. Only sound once a stage solve has PROVEN the material's import can be ~zero (that solution witnesses feasibility, so elastic necessity is not violated) -- the deletion encodes the ~zero face structurally, where a ~zero budget row over live hatch variables is numerically hostile to the IPM interior. (The mode compression relaxes the ~zero form of the witness: it deletes a sibling channel whose group keeps a live channel of the same base material and kind, so the finished baseline witnesses that the flow has a surviving channel to fold onto.) Deficit seeds still count for reachability; only the hatch variables disappear. nil omits nothing.
 ---@field sink_exclude table<string, true>?  L2 mode compression (manage/pre_solve.lua M.l2_compress_step, solver/mode_compress.lua): materials whose |surplus_sink| dump escape is omitted from the build -- the dump-side mirror of hatch_exclude, under the same sibling-witness soundness rule. nil omits nothing.
 ---@field import_quad number?  Legacy shorthand for class_quad.shortage_source (below): a diagonal convex quadratic on every |shortage_source| import column, so the material's marginal import cost becomes (linear shortage cost) + import_quad * x -- it RISES with import quantity (project_import_fabricate_convex, the QP route). Folded into class_quad at build time; an explicit class_quad.shortage_source wins. nil / 0 = pure linear (LP) import. (Measured negative for import-vs-fabricate -- the lever is the cost level, not its shape -- but the set_quad/has_quad machinery is a general IPM-native QP capability.)
@@ -908,6 +909,9 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
     -- the flat recipe_epsilon tier. nil keeps the shipped 2^-10; the per-key
     -- jitter scales with it (it is a fraction OF the tier).
     local opt_recipe_epsilon = options.recipe_epsilon or recipe_epsilon
+    -- The width of the bridges' tie-break jitter (see the bridge branch below).
+    -- nil keeps the default width, a fraction of the recipe tier.
+    local opt_bridge_jitter = options.bridge_jitter or (opt_recipe_epsilon * jitter_strength)
     -- Research probe (the Vp rescue's hatch-deletion final): materials whose
     -- import hatches (intermediate |initial_source| / |shortage_source|) are
     -- omitted entirely. Only sound when a stage solve has already PROVEN the
@@ -1115,11 +1119,20 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
             -- recipe jitter above cannot reach it -- bridges take neither the base
             -- epsilon nor that jitter. So give each bridge the SAME deterministic
             -- key-hash jitter, WITHOUT the recipe_epsilon base: a distinct
-            -- infinitesimal cost in [0, 2^-14) that picks one canonical routing
-            -- without pricing the hop. Still ~four orders below source_cost, so it
-            -- never tips a real decision or makes the LP skip a bridge.
+            -- small cost in [0, recipe_epsilon * jitter_strength) that picks one
+            -- canonical routing without pricing the hop. Three orders below
+            -- source_cost, so it never makes the LP skip a bridge.
+            --
+            -- It is not infinitesimal, though: at the shipped tier the width is
+            -- 2^-10 per slot unit (it was 2^-14 until recipe_epsilon moved from
+            -- 2^-10 to 2^-6 and took this fraction of it along), i.e. a
+            -- sixteenth of a machine per unit bridged, and a bridge carries
+            -- whole fluid flows. Where a build prices something that low on
+            -- purpose the routing tie-break outweighs it, so such a build
+            -- narrows the width (options.bridge_jitter; the essential norm does,
+            -- see ESSENTIAL_BRIDGE_JITTER in manage/pre_solve.lua).
             local bridge_base = resolve_class_cost(opt_class_cost, "bridge")
-            local bridge_cost = bridge_base + opt_recipe_epsilon * jitter_strength * key_unit_hash(objective_name)
+            local bridge_cost = bridge_base + opt_bridge_jitter * key_unit_hash(objective_name)
             problem:add_objective(objective_name, bridge_cost, true, "bridge")
             apply_class_quad(problem, opt_class_quad, objective_name, "bridge")
         else
@@ -1716,6 +1729,7 @@ end
 -- (target_cost / (elastic_cost * qty)) and its per-material shortage multipliers
 -- against the same constants the LP is priced with, instead of duplicating them.
 M.elastic_cost = elastic_cost
+M.key_unit_hash = key_unit_hash
 M.target_cost = target_cost
 
 return M
