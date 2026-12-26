@@ -19,7 +19,9 @@
 --     waste -- unless the targets cannot be met without one, and then the solve
 --     is repeated with those hatches back in;
 --   * a target met on paper only (its material brought in and let out again) is
---     re-solved both ways -- made, or used -- and the better plan stands.
+--     re-solved both ways -- made, or used -- and the better plan stands;
+--   * the tie-breaks: the import prices are spread by a key hash, and the
+--     temperature bridges' own tie-break is too narrow to choose the machines.
 --
 -- forwerd_solve is headless-safe except for the production-line normalizer
 -- (prototype reads), so the pump helper stubs
@@ -43,6 +45,9 @@ local MAKEUP = ELASTIC * 2 ^ 6
 local DERIVED = ELASTIC * 2 ^ 16
 local SOURCE = 1
 local RAW = 2 ^ -10
+-- manage/pre_solve.lua: ESSENTIAL_IMPORT_JITTER, the relative width of the
+-- import prices' tie-break.
+local IMPORT_SPREAD = 2 ^ -22
 -- "This material has no import hatch" in an assert_prices table.
 local NO_HATCH = false
 
@@ -224,7 +229,9 @@ local function cost(solution, name)
 end
 
 ---Assert the cost of the import and dump escapes of each named material
----(NO_HATCH as the import price: the build has no import hatch for it).
+---(NO_HATCH as the import price: the build has no import hatch for it). An
+---import price is given as its tier; the build spreads it by the material's
+---key hash.
 ---@param solution table
 ---@param expected table<string, { [1]: number|false, [2]: number }> item name -> { shortage cost, surplus cost }
 local function assert_prices(solution, expected)
@@ -232,7 +239,8 @@ local function assert_prices(solution, expected)
         if pair[1] == NO_HATCH then
             harness.assert_eq(solution.problem.primals[vk.shortage_source(key(name))], nil, "no import hatch for " .. name)
         else
-            harness.assert_eq(cost(solution, vk.shortage_source(key(name))), pair[1], "import price of " .. name)
+            local spread = 1 + IMPORT_SPREAD * create_problem.key_unit_hash(key(name))
+            harness.assert_eq(cost(solution, vk.shortage_source(key(name))), pair[1] * spread, "import price of " .. name)
         end
         harness.assert_eq(cost(solution, vk.surplus_sink(key(name))), pair[2], "dump price of " .. name)
     end
@@ -894,6 +902,66 @@ table.insert(cases, {
         end)
         harness.assert_true(again.settle > 10, "saved while the settling solve was in flight")
         harness.assert_eq(made.essential.paper.mode, "make", "\"make\" stands")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: imports at one tier are told apart by a spread far below a machine's worth of them",
+    run = function()
+        -- M and N are both makeup positions of one loop: bringing either in
+        -- costs the same tier. The two prices differ (so a solve does not split
+        -- one import over both for no reason), by less than a machine per unit.
+        local solution = new_solution({
+            line("r_t", { item("T", 1) }, { item("M", 1) }),
+            line("r_m1", { item("N", 1) }, { item("M", 1) }),
+            line("r_m2", { item("M", 0.5) }, { item("N", 1) }),
+        }, target(1))
+        pump(solution)
+        harness.assert_eq(solution.solver_state, "finished", "solver_state")
+        local m = cost(solution, vk.shortage_source(key("M")))
+        local n = cost(solution, vk.shortage_source(key("N")))
+        assert(m ~= n, "two imports of one tier carry the very same price")
+        for name, price in pairs({ M = m, N = n }) do
+            assert(price >= MAKEUP and price - MAKEUP < 2 ^ -6,
+                ("import price of %s is %.17g: outside [makeup, makeup + one machine)"):format(name, price))
+        end
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: a temperature bridge's tie-break does not choose the machines",
+    run = function()
+        ---@param name string
+        ---@param low number
+        ---@param high number
+        ---@param amount number
+        local function steam(name, low, high, amount)
+            return { type = "fluid", name = name, quality = "normal",
+                minimum_temperature = low, maximum_temperature = high, amount_per_second = amount }
+        end
+        -- One T takes 1000 steam of any temperature from 100 to 500. Two
+        -- boilers make it from the same raw water, one of them at half the
+        -- rate per machine: 1 machine against 2. Each boiler's steam reaches
+        -- the consumer over its own bridge, and the bridges' tie-break is paid
+        -- per unit of steam: at the default width (up to 2^-10) a thousand
+        -- units of it outweigh the machine (2^-6) whenever the two hashes are
+        -- more than a sixtieth apart, so the slow boiler ran in one of the two
+        -- arrangements below. Which temperature the fast boiler has must not
+        -- matter.
+        for _, hot_is_fast in ipairs({ true, false }) do
+            local fast, slow = hot_is_fast and 400 or 200, hot_is_fast and 200 or 400
+            local solution = new_solution({
+                line("r_t", { item("T", 1) }, { steam("steam", 100, 500, 1000) }),
+                line("r_fast", { steam("steam", fast, fast, 1000) }, { item("water", 1000) }),
+                line("r_slow", { steam("steam", slow, slow, 500) }, { item("water", 500) }),
+            }, target(1))
+            pump(solution)
+            local label = hot_is_fast and "fast boiler hot" or "fast boiler cold"
+            harness.assert_eq(solution.solver_state, "finished", "solver_state, " .. label)
+            harness.assert_near(value(solution, "recipe/r_t/normal"), 1, 1e-6, "the target is made, " .. label)
+            harness.assert_near(value(solution, "recipe/r_fast/normal"), 1, 1e-4, "the fast boiler runs, " .. label)
+            harness.assert_near(value(solution, "recipe/r_slow/normal"), 0, 1e-4, "the slow boiler stands, " .. label)
+        end
     end,
 })
 

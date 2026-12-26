@@ -214,6 +214,10 @@ end
 --                             least that saves the target).
 --   a row the budget left     makeup on the import side, waste on the dump
 --   unclassified              side: neither invited nor removed.
+--   temperature bridge        free, as everywhere, but its tie-break is
+--                             narrowed to ESSENTIAL_BRIDGE_JITTER and the
+--                             import prices get a tie-break of their own
+--                             (ESSENTIAL_IMPORT_JITTER); see those below.
 -- Targets keep the legacy tier. That puts a target (2^20) only 16 makeup units
 -- above giving up, so a loop that needs more makeup than that per unit of its
 -- target is abandoned by the baseline and restored by the lexicographic target
@@ -253,6 +257,33 @@ local ESSENTIAL_RAW_COST = 2 ^ -10
 local ESSENTIAL_MAKEUP_K = 2 ^ 6
 local ESSENTIAL_DERIVED_K = 2 ^ 16
 local ESSENTIAL_UNAVOIDABLE_MULT = 1 / create_problem.elastic_cost
+-- The two tie-breaks of this build (both a key hash, see create_problem's
+-- key_unit_hash: deterministic, the same on every client).
+--
+-- A bridge's default tie-break is up to 2^-10 per slot unit: exactly this
+-- build's raw price, and a sixteenth of a machine, on every unit of a fluid
+-- that is relabelled. Bridges carry whole fluid flows, so on a large one the
+-- tie-break outweighed machines and raw input and chose the plan: one corpus
+-- factory ran 1854 heat exchangers of one kind where 927 of another do (6%
+-- more machines in all, more raw steam, the same imports and surplus), and
+-- another kept a surplus that the prices say to remove. Narrowed to 2^-20 the
+-- bridges still get one canonical routing, and of 2038 corpus plans all but 2
+-- (by under 2% of their machines) are the plan the prices give with no bridge
+-- tie-break at all. Against the default width: 37 plans use at least 1% fewer
+-- machines (13 at least 10% fewer), 6 at least 1% more.
+--
+-- The default width did a second job by accident. An import of one fluid can
+-- often be taken at several temperatures at the same price, and the bridges'
+-- tie-break was what separated them (the solver's clean-up of near-zero flows
+-- only acts where the prices differ by about 2^-12). With the bridges narrowed
+-- and nothing else done, 135 of the 2038 plans split one import over two
+-- temperatures, a small share at the second. So the import prices are spread
+-- by a relative 2^-22 instead: at the makeup price that is up to 2^-6, one
+-- machine, per unit imported. Imports are the small flows of a plan, so the
+-- spread stays below what it breaks ties between; with it the plans show as
+-- many import rows as before (1187 against 1180).
+local ESSENTIAL_BRIDGE_JITTER = 2 ^ -20
+local ESSENTIAL_IMPORT_JITTER = 2 ^ -22
 -- A material target counts as met on paper only (create_problem.
 -- diagnose_paper_targets) when the recipes account for less than what the
 -- solve claims to deliver by more than this. Half the target-rescue budget
@@ -295,7 +326,8 @@ local function essential_overrides(job)
     local derived = essential_set.derived(job, "import")
     local shortage, surplus = {}, {}
     for _, key in ipairs(job.structure.rows) do
-        shortage[key] = derived[key] and ESSENTIAL_DERIVED_K or ESSENTIAL_MAKEUP_K
+        local tier = derived[key] and ESSENTIAL_DERIVED_K or ESSENTIAL_MAKEUP_K
+        shortage[key] = tier * (1 + ESSENTIAL_IMPORT_JITTER * create_problem.key_unit_hash(key))
     end
     for _, key in ipairs(dump.essential) do surplus[key] = ESSENTIAL_UNAVOIDABLE_MULT end
     return shortage, surplus, derived
@@ -401,6 +433,7 @@ local function essential_shape(solution, options, continues)
     es.targets = targets
 
     options.class_cost = { initial_source = ESSENTIAL_RAW_COST }
+    options.bridge_jitter = ESSENTIAL_BRIDGE_JITTER
     options.shortage_cost_overrides = es.shortage
     options.surplus_cost_overrides = es.surplus
     local hatch, sink = {}, {}
