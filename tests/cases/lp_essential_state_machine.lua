@@ -27,6 +27,7 @@
 
 local harness = require "tests/harness"
 local pre_solve = require "manage/pre_solve"
+local save = require "manage/save"
 local create_problem = require "solver/create_problem"
 local essential_set = require "solver/essential_set"
 local vk = require "solver/var_key"
@@ -791,6 +792,108 @@ table.insert(cases, {
         for name, x in pairs(whole.raw_variables.x) do
             harness.assert_eq(copied.raw_variables.x[name], x, name .. " is bit-identical")
         end
+    end,
+})
+
+---What a save and a load leave of a whole Solution: a copy that shares nothing
+---with it and has lost every metatable (a save keeps plain data only, and
+---refuses anything else), with the metatables put back the way control.lua's
+---on_load does it.
+---@param solution table
+---@return table
+local function saved_and_loaded(solution)
+    local function copy(v, path)
+        local kind = type(v)
+        if kind == "table" then
+            local out = {}
+            for k, child in pairs(v) do
+                local key_kind = type(k)
+                assert(key_kind == "string" or key_kind == "number", "key of type " .. key_kind .. " at " .. path)
+                out[k] = copy(child, path .. "." .. tostring(k))
+            end
+            return out
+        end
+        assert(kind == "number" or kind == "string" or kind == "boolean", kind .. " at " .. path)
+        return v
+    end
+    local loaded = copy(solution, "solution")
+    save.resetup_force_data_metatable({ solutions = { [loaded.name] = loaded } })
+    return loaded
+end
+
+---Pump `make()` to completion twice -- once undisturbed, once through a save
+---and a load before EVERY tick -- and hold the two against each other.
+---@param make fun(): table A fresh Solution.
+---@return table whole The undisturbed run.
+---@return table loaded The run that was saved and loaded before every tick.
+---@return table<string, integer> seen Ticks the second run began in each stage of the cycle.
+local function pump_through_saves(make)
+    local whole = make()
+    local whole_record = pump(whole)
+    local loaded = make()
+    local record = { ticks = 0, job_ticks = 0, jobs = 0 }
+    local seen = { job = 0, rescue = 0, open = 0, make = 0, use = 0, settle = 0 }
+    while loaded.solver_state == "ready" or loaded.solver_state == "calculating" do
+        loaded = saved_and_loaded(loaded)
+        local es, rescue = loaded.essential, loaded.target_rescue
+        if es and es.job then seen.job = seen.job + 1 end
+        if rescue and rescue.phase ~= "done" then seen.rescue = seen.rescue + 1 end
+        if es and es.open then seen.open = seen.open + 1 end
+        if es and es.paper and seen[es.paper.phase] then seen[es.paper.phase] = seen[es.paper.phase] + 1 end
+        pump(loaded, record, 1)
+        assert(record.ticks <= 5000, "livelock")
+    end
+    harness.assert_eq(loaded.solver_state, whole.solver_state, "the loaded run ends in the same state")
+    harness.assert_eq(record.ticks, whole_record.ticks, "after the same number of ticks")
+    harness.assert_true(same(loaded.essential, whole.essential), "on the same cycle state")
+    for name, x in pairs(whole.raw_variables.x) do
+        harness.assert_eq(loaded.raw_variables.x[name], x, name .. " is bit-identical")
+    end
+    return whole, loaded, seen
+end
+
+table.insert(cases, {
+    name = "essential pump: a save and a load before every tick change nothing -- classification and target rescue",
+    run = function()
+        with_tuning({ work_per_tick = 64 }, function()
+            local _, loaded, seen = pump_through_saves(function()
+                return new_solution(byproduct_lines(50000), target(1))
+            end)
+            harness.assert_true(seen.job > 1, "saved while the classification was in flight")
+            harness.assert_true(seen.rescue > 10, "saved while the target rescue was in flight")
+            harness.assert_true(loaded.target_rescue.budget ~= nil, "the rescue fired")
+        end)
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: a save and a load before every tick change nothing -- the reopened solve",
+    run = function()
+        local _, loaded, seen = pump_through_saves(function()
+            return new_solution({
+                line("r_t", { item("T", 1) }, { item("A", 1) }),
+                line("r_a", { item("A", 1) }, { item("raw", 1) }),
+            }, { constraint("T", 1), constraint("raw", 0.5, "upper") })
+        end)
+        harness.assert_true(seen.open > 10, "saved while the reopened solve was in flight")
+        harness.assert_eq(loaded.essential.open, true, "the derived hatches were reopened")
+    end,
+})
+
+table.insert(cases, {
+    name = "essential pump: a save and a load before every tick change nothing -- both paper-target outcomes",
+    run = function()
+        local _, used, seen = pump_through_saves(function()
+            return new_solution(paper_lines(0.2), { constraint("C", 1) })
+        end)
+        harness.assert_true(seen.make > 10 and seen.use > 10, "saved while both variants were in flight")
+        harness.assert_eq(used.essential.paper.mode, "use", "\"use\" stands")
+
+        local _, made, again = pump_through_saves(function()
+            return new_solution(paper_lines(10), { constraint("C", 1) })
+        end)
+        harness.assert_true(again.settle > 10, "saved while the settling solve was in flight")
+        harness.assert_eq(made.essential.paper.mode, "make", "\"make\" stands")
     end,
 })
 

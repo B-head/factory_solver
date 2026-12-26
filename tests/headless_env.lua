@@ -69,6 +69,20 @@ package.preload["__flib__/table"] = function()
     return t
 end
 
+-- manage/save (the on_load metatable re-attachment the save / load cases
+-- exercise) requires __flib__/math at module-load time for flib_math.clamp,
+-- which only its line / constraint reordering calls. A faithful copy, so a
+-- future headless case of that path computes what the game does.
+package.preload["__flib__/math"] = function()
+    local m = {}
+    function m.clamp(x, min, max)
+        min = min or 0
+        max = max or 1
+        return x < min and min or (x > max and max or x)
+    end
+    return m
+end
+
 package.preload["__flib__/gui"] = function()
     local g = {}
     function g.add_handlers() end
