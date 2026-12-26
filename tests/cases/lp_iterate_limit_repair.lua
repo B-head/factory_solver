@@ -1,23 +1,33 @@
 -- A solve that runs out of iterations with only the primal residual left over
--- the tolerance, and the repair linear_programming.solve tries at that point.
+-- the tolerance, and the repair linear_programming.solve tries at that point
+-- (see the comment at the iterate limit in solver/linear_programming.lua).
 --
--- The fixture is a chain-explorer capture, unedited (Space Age, all technologies,
--- seed 83, mode cycle / init scc, 24 hops, target trapdown: one
--- overgrowth-jellynut-soil per second through the Gleba egg / soil loops; 21
--- recipes). It was generated on 2026-12-25 as part of a set the solver norms
--- had not been tuned on. Under the default ("legacy") costs the baseline solve
--- has its dual residual at 1e-18 and its gap at 4e-12 by iteration 100, while
--- the relative primal residual stays near 1e-6 (tolerance 1e-7) up to the limit
--- of 600: the solution ended "unfinished" and showed no plan. The plan is
--- unremarkable -- 65.9 machines, the largest recipe at 102.
+-- Two kinds of case:
 --
--- At the limit the solver now runs the zero purification a finished solve gets;
--- its re-projection brings the residual to 4e-8 and the solve finishes.
--- See the comment at the iterate limit in solver/linear_programming.lua.
+-- 1. A hand-built iterate handed to the solver AT the limit. Where a real solve
+--    stalls depends on the last bits of the platform's arithmetic (see 2), so
+--    the mechanism itself is pinned on a state that is written out here: three
+--    variables, two rows, the dual side exactly optimal, the primal side off
+--    by 1e-4.
+--
+-- 2. A chain-explorer capture, unedited (Space Age, all technologies, seed 83,
+--    mode cycle / init scc, 24 hops, target trapdown: one
+--    overgrowth-jellynut-soil per second through the Gleba egg / soil loops; 21
+--    recipes), generated on 2026-12-25 in a set the solver norms had not been
+--    tuned on. Under the default ("legacy") costs, on Linux (Lua 5.4 and
+--    LuaJIT), the baseline solve has its dual residual at 1e-18 and its gap at
+--    4e-12 by iteration 100 while the relative primal residual stays near 1e-6
+--    (tolerance 1e-7) up to the limit of 600; it ended "unfinished" and showed
+--    no plan, and now finishes through the repair. On Windows (Lua 5.4.6) the
+--    same solve was seen to get under the tolerance by itself at iteration 401.
+--    So the case asks only for what must hold everywhere: the solve finishes,
+--    with the unremarkable plan it has (65.9 machines, the largest recipe at
+--    102).
 
 local harness = require "tests/harness"
 local lp = require "solver/linear_programming"
 local pre_solve = require "manage/pre_solve"
+local pg = require "solver/problem_generator"
 
 local constraints = {
   { type = "item", name = "overgrowth-jellynut-soil", quality = "normal", limit_type = "equal", limit_amount_per_second = 1 },
@@ -339,14 +349,91 @@ end
 
 local cases = {}
 
+local TOLERANCE, LIMIT = 1e-7, 600
+
+---min a + b + 10·z  subject to  a + z = 2,  a - b = 0,  all >= 0.
+---Optimum: a = b = 2, z = 0, with duals y = (2, -1) and reduced cost 8 on z.
+---@return Problem
+local function tiny_problem()
+    local p = pg.new("limit-repair-tiny")
+    p:add_objective("a", 1, true)
+    p:add_objective("b", 1, true)
+    p:add_objective("z", 10, false)
+    p:add_equivalence_constraint("r1", 2)
+    p:add_equivalence_constraint("r2", 0)
+    p:add_subject_term("a", "r1", 1)
+    p:add_subject_term("z", "r1", 1)
+    p:add_subject_term("a", "r2", 1)
+    p:add_subject_term("b", "r2", -1)
+    return p
+end
+
+---The state a stalled solve is in: dual feasible, complementary to 1e-11, and
+---A·x = b missed by `off` on `a`. `z` is the dual-certified zero (reduced cost
+---8 against a value of `z_value`).
+---@param off number
+---@param z_value number
+---@return PackedVariables
+local function stalled_iterate(off, z_value)
+    return {
+        x = { a = 2 + off, b = 2, z = z_value },
+        y = { r1 = 2, r2 = -1 },
+        s = { a = 1e-12, b = 1e-12, z = 8 },
+    }
+end
+
 table.insert(cases, {
-    name = "a solve stalled on the primal residual alone is repaired at the iterate limit",
+    name = "at the limit, a dual-optimal iterate with a primal residual is purified and finishes",
     run = function()
-        local solution, last = pump()
+        local state, iteration, vars = lp.solve(tiny_problem(), "calculating", LIMIT,
+            stalled_iterate(1e-4, 1e-12), TOLERANCE, LIMIT)
+        harness.assert_eq(state, "finished", "solver_state")
+        harness.assert_eq(iteration, LIMIT, "iteration")
+        harness.assert_near(vars.x.a, 2, 1e-9, "a re-balanced onto a + z = 2")
+        harness.assert_near(vars.x.b, 2, 1e-9, "b re-balanced onto a - b = 0")
+        harness.assert_eq(vars.x.z, 0, "the certified zero is exactly 0")
+    end,
+})
+
+table.insert(cases, {
+    name = "before the limit the same iterate is not touched: the solve goes on",
+    run = function()
+        local state, iteration = lp.solve(tiny_problem(), "calculating", LIMIT - 1,
+            stalled_iterate(1e-4, 1e-12), TOLERANCE, LIMIT)
+        harness.assert_eq(state, "calculating", "solver_state")
+        harness.assert_eq(iteration, LIMIT, "iteration")
+    end,
+})
+
+table.insert(cases, {
+    name = "at the limit, an iterate that is not dual-optimal ends unfinished",
+    run = function()
+        local vars = stalled_iterate(1e-4, 1e-12)
+        vars.y.r1 = 1.5 -- dual residual 0.5 on a and on z
+        local state, _, out = lp.solve(tiny_problem(), "calculating", LIMIT, vars, TOLERANCE, LIMIT)
+        harness.assert_eq(state, "unfinished", "solver_state")
+        harness.assert_eq(out, nil, "no variables are handed back")
+    end,
+})
+
+table.insert(cases, {
+    name = "at the limit, an iterate the purification cannot repair ends unfinished",
+    run = function()
+        -- With z already at 0 there is no certified zero to snap, so the
+        -- purification has nothing to re-project around and returns the
+        -- iterate as it is: the residual stays, and so does the verdict.
+        local state, _, out = lp.solve(tiny_problem(), "calculating", LIMIT,
+            stalled_iterate(1e-4, 0), TOLERANCE, LIMIT)
+        harness.assert_eq(state, "unfinished", "solver_state")
+        harness.assert_eq(out, nil, "no variables are handed back")
+    end,
+})
+
+table.insert(cases, {
+    name = "explorer capture that stalls on the primal residual finishes (repaired at the limit where it stalls)",
+    run = function()
+        local solution = pump()
         harness.assert_eq(solution.solver_state, "finished", "solver_state")
-        -- The fixture is only worth keeping while it takes this path: a solve
-        -- that finishes before the limit would pass without testing anything.
-        harness.assert_eq(last and last.iteration, last and last.limit, "finished AT the limit")
 
         local machines, target = 0, 0
         for key, primal in pairs(solution.problem.primals) do
@@ -370,7 +457,7 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
-    name = "an iterate that is not optimal yet is not repaired: the limit still ends unfinished",
+    name = "explorer capture cut off after ten iterations still ends unfinished",
     run = function()
         -- Ten iterations in, the gap is far over the tolerance. The repair is
         -- for a stalled primal residual only and must not turn this into a plan.
