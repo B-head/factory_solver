@@ -13,6 +13,15 @@ local __DebugAdapter = _G["__DebugAdapter"]
 
 local M = {}
 
+---The norm a NEW solution is solved under (M.new_solution, and an imported
+---share string that names none). "essential": imports only where the line set
+---structurally cannot make a material. It replaced the gated "legacy" solver
+---as the default after both were audited on 9796 explorer problems
+---(tests/audit; docs/research/essential-default.md). Solutions that already
+---exist keep the norm they carry -- see the backfill in M.reinit_force_data.
+---@type SolverNorm
+M.default_solver_norm = "essential"
+
 ---comment
 ---@param player_index integer
 function M.init_player_data(player_index)
@@ -284,10 +293,14 @@ function M.reinit_force_data(force_index)
             -- again.
             solution.essential = nil
             solution.es_restart = nil
-            -- solver_norm gained later: older saves lack it. Backfill the
-            -- default so the dispatch (manage/pre_solve.lua) always reads a
-            -- valid norm. Unlike the in-flight state above this is a user knob,
-            -- so an existing choice is preserved.
+            -- solver_norm gained later: older saves lack it. Backfill it so
+            -- the dispatch (manage/pre_solve.lua) always reads a valid norm.
+            -- A solution without one was solved by the gated solver, the only
+            -- one there was, so that is what it keeps: an update of the mod
+            -- must not change a plan the user already built to (the default
+            -- of a NEW solution is M.default_solver_norm). Unlike the
+            -- in-flight state above this is a user knob, so an existing
+            -- choice is preserved.
             solution.solver_norm = solution.solver_norm or "legacy"
             -- A frozen solution's counts came from an external solver, not from
             -- a Problem this configuration built, so there is nothing to
@@ -668,7 +681,7 @@ function M.new_solution(solutions, solution_name)
         production_lines = {},
         quantity_of_machines_required = {},
         solver_state = "finished",
-        solver_norm = "legacy",
+        solver_norm = M.default_solver_norm,
     }
     solutions[new_solution_name] = solution
 
@@ -711,7 +724,10 @@ function M.import_solution(solutions, payload)
         production_lines = payload.production_lines,
         quantity_of_machines_required = payload.solved_machines or {},
         solver_state = payload.solved_machines and "freeze" or "ready",
-        solver_norm = payload.solver_norm or "legacy",
+        -- A share string of this mod always names its norm; one that does
+        -- not was written by another tool (or before the setting existed),
+        -- and is a new solution here like any other.
+        solver_norm = payload.solver_norm or M.default_solver_norm,
     }
     solutions[new_solution_name] = solution
 
