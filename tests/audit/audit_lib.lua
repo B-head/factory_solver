@@ -118,6 +118,11 @@ M.TRIM_SURPLUS_COST = 2 ^ -20
 -- with what switching that step off saves, and the result would not be the
 -- audited plan with machines switched off.
 M.TRIM_IMPORT_COST = 1
+-- Lean plan: what a unit of anything that crosses the factory's edge costs (a
+-- raw input, an import inside its cap, a surplus). Next to nothing: a machine
+-- costs 2^-6, so the plan is the one with the fewest machines, and 16384 units
+-- per second weigh what one machine does.
+M.LEAN_FLOW_COST = 2 ^ -20
 
 -- ---- names --------------------------------------------------------------------
 
@@ -315,8 +320,9 @@ end
 ---@field state string Terminal solver state, or "given" for numbers read from a file.
 ---@field x table<string, number> Machines per recipe key (bridges: flow per second).
 ---@field rescued boolean?
----@field closed boolean? Tighten and trim plans: the closed solve finished, false when the priced one was needed.
----@field tolerance number? Tighten and trim plans: what the solve's convergence test lets a row be off by, per second.
+---@field closed boolean? Tighten, trim and lean plans: the closed solve finished, false when the priced one was needed.
+---@field tolerance number? Tighten, trim and lean plans: what the solve's convergence test lets a row be off by, per second.
+---@field held table<string, true>? Trim and lean plans: the target materials that may not leave in a larger amount than in the audited plan.
 ---@field error string?
 
 local function target_miss(problem, x)
@@ -594,15 +600,20 @@ function M.plan_tighten(prob, audited)
     return { name = "tighten", state = state, x = x or {}, closed = closed, tolerance = tolerance }
 end
 
----One solve of the trim plan (M.plan_trim).
+---One solve of the trim plan (M.plan_trim) or of the lean plan (M.plan_lean).
+---The two share the box: the targets stay met, an import is capped at what the
+---audited plan brings in, a target material leaves in no larger amount, and
+---what else leaves is next to free. They differ in what may run and in what
+---is minimized.
 ---@param prob AuditProblem
 ---@param audited AuditLedger
----@param held table<string, true> Target materials.
+---@param held table<string, true> The target materials that may not leave in a larger amount.
 ---@param closed boolean See M.plan_trim.
+---@param lean boolean? The lean plan: every placed recipe, on any number of machines, and raw inputs and capped imports as cheap as a surplus.
 ---@return string state
 ---@return table<string, number>? x
 ---@return number tolerance What the solve's convergence test lets a row be off by.
-local function trim_solve(prob, audited, held, closed)
+local function trim_solve(prob, audited, held, closed, lean)
     -- Every recipe with a rate, the ones the sheet labels idle too: the audited
     -- books count their flows, and a problem without them would have to bring
     -- those flows in from outside.
@@ -613,6 +624,8 @@ local function trim_solve(prob, audited, held, closed)
             lines[#lines + 1] = row.line
         end
     end
+    if lean then machines, lines = {}, prob.lines end
+    local import_cost = lean and M.LEAN_FLOW_COST or M.TRIM_IMPORT_COST
     local caps = audited_caps(audited)
     local cap = { shortage_source = caps.shortage_source, surplus_sink = {} }
     for key in pairs(held) do cap.surplus_sink[key] = caps.surplus_sink[key] end
@@ -630,8 +643,9 @@ local function trim_solve(prob, audited, held, closed)
     local problem = create_problem.create_problem("audit", prob.constraints, lines, nil, {
         deficit_seeding = false, catalyst_closure = false, reachability_gating = false,
         hatch_exclude = no_import,
+        class_cost = lean and { initial_source = M.LEAN_FLOW_COST } or nil,
         shortage_cost_fn = function(name)
-            return cap.shortage_source[name] and M.TRIM_IMPORT_COST or new_imbalance
+            return cap.shortage_source[name] and import_cost or new_imbalance
         end,
         surplus_cost_fn = function(name)
             if held[name] and not cap.surplus_sink[name] then return new_imbalance end
@@ -650,10 +664,46 @@ local function trim_solve(prob, audited, held, closed)
         problem:add_subject_term(key, row, 1)
     end
     -- The relative primal residual is measured against 1 + |right-hand side|,
-    -- and here the right-hand side holds the machine caps.
+    -- and here the right-hand side holds the machine caps (trim) and the caps
+    -- of the box.
     local tolerance = M.SOLVE_TOL * (1 + problem:generate_limit_vector():euclidean_norm())
     local state, x = solve(problem)
     return state, x, tolerance
+end
+
+---The two solves of M.plan_trim, for the trim plan or the lean plan.
+---@param prob AuditProblem
+---@param audited AuditLedger
+---@param name string "trim" | "lean"
+---@return AuditPlan
+local function plan_inside(prob, audited, name)
+    local held, lean = {}, name == "lean"
+    for _, target in ipairs(audited.targets) do
+        -- A plan that misses a target has nothing to trim: the lock would only
+        -- hold it to its own miss, and a missed recipe target may name a recipe
+        -- that does not run at all.
+        if target.status ~= "met" then return { name = name, state = "skipped", x = {} } end
+        -- The lean plan may let a target material out that it makes: a plan
+        -- that hands the product on instead of using it up brings in nothing
+        -- more, so it belongs under the floor (see M.plan_lean). A target
+        -- material the audited plan brings in stays held (the raw input of an
+        -- input budget, a material at a loop-makeup position, a material the
+        -- target asks to be used up): the solver counts what is brought in
+        -- towards the target, so brought in and let straight out it would
+        -- meet the target on no machine. The books net the two and would read
+        -- that target as missed (M.ledger).
+        if not lean or target.role == "input" or target.imported > 0 then
+            for key in pairs(target.keys or {}) do held[key] = true end
+        end
+    end
+    local ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, true, lean)
+    local closed = true
+    if not ok or state ~= "finished" then
+        ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, false, lean)
+        closed = false
+    end
+    if not ok then return { name = name, state = "errored", x = {}, error = tostring(state) } end
+    return { name = name, state = state, x = x or {}, closed = closed, tolerance = tolerance, held = held }
 end
 
 ---Reference plan "trim": the audited plan with machines switched off. No recipe
@@ -693,24 +743,41 @@ end
 ---@param prob AuditProblem
 ---@param audited AuditLedger
 ---@return AuditPlan
-function M.plan_trim(prob, audited)
-    local held = {}
-    for _, target in ipairs(audited.targets) do
-        -- A plan that misses a target has nothing to trim: the lock would only
-        -- hold it to its own miss, and a missed recipe target may name a recipe
-        -- that does not run at all.
-        if target.status ~= "met" then return { name = "trim", state = "skipped", x = {} } end
-        for key in pairs(target.keys or {}) do held[key] = true end
-    end
-    local ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, true)
-    local closed = true
-    if not ok or state ~= "finished" then
-        ok, state, x, tolerance = pcall(trim_solve, prob, audited, held, false)
-        closed = false
-    end
-    if not ok then return { name = "trim", state = "errored", x = {}, error = tostring(state) } end
-    return { name = "trim", state = state, x = x or {}, closed = closed, tolerance = tolerance }
-end
+function M.plan_trim(prob, audited) return plan_inside(prob, audited, "trim") end
+
+---Reference plan "lean": the fewest machines that meet the targets without
+---bringing in more than the audited plan does. Any placed recipe may run, on
+---any number of machines; no intermediate is brought in that the audited plan
+---does not bring in, nor more of one. Raw inputs, the imports inside their
+---caps and whatever leaves the factory cost next to nothing
+---(M.LEAN_FLOW_COST), so what is minimized is the machines. A target material
+---may leave too, where M.plan_trim holds it: a plan that makes the product and
+---hands it on instead of using it up is smaller without bringing anything
+---more in (pyanodon seed_129 cycle_scc ttrapdown h24: 2.7 machines against the
+---3362.7 of the plan that burns the briquettes it was asked to make), and a
+---floor that left it out would pass the larger plan as "what not importing
+---costs". Which of those two a player wants is not decided here. The
+---exception is a target material the audited plan itself brings in, which a
+---plan could otherwise bring in and let straight out.
+---
+---Every plan that meets the targets on the audited plan's imports is a point
+---of this problem, whatever norm made it and whatever it lets out. So the lean
+---plan's machine count is a floor: when the audited plan is not much above it,
+---no price on a surplus and no other choice of recipes makes the plan much
+---smaller, and a reference plan that is much smaller gets there by bringing
+---more in. That is the one question it answers (rule R7 of the rubric). It is
+---not a plan to build: it draws raw input and lets surplus out without limit.
+---
+---The trim plan answers a narrower question (the audited plan's recipes, none
+---on more machines) and misses a smaller plan that runs another recipe: 33 of
+---335 essential plans that shrink when a surplus is priced low show under
+---half of that in their trim plan (docs/research/objective-direction.md).
+---
+---Two solves, closed first, as M.plan_trim; M.leaned reads the result back.
+---@param prob AuditProblem
+---@param audited AuditLedger
+---@return AuditPlan
+function M.plan_lean(prob, audited) return plan_inside(prob, audited, "lean") end
 
 ---A shipped norm, driven through the real pre_solve pump.
 ---@param prob AuditProblem
@@ -1569,6 +1636,58 @@ function M.improvement(audited, tightened, plan)
     return result
 end
 
+---What a ledger reads for a material in one direction, 0 when it reads otherwise.
+---@param ledger AuditLedger
+---@param key string
+---@param status "import"|"export"
+---@return number
+local function amount(ledger, key, status)
+    local m = ledger.materials[key]
+    return (m and m.status == status) and math.abs(m.net) or 0
+end
+
+---Whether the result of a trim or lean solve kept to the box it was given:
+---finished, every target met, no intermediate brought in beyond what the
+---audited plan brings in, no held target material (AuditPlan.held) let out in
+---a larger amount. A result outside the box is another plan and proves
+---nothing about this one.
+---@param audited AuditLedger
+---@param other AuditLedger The books of the solve's result.
+---@param plan AuditPlan The trim or lean plan.
+---@return boolean
+local function inside_box(audited, other, plan)
+    if plan.state ~= "finished" then return false end
+    local held = plan.held or {}
+    for i in ipairs(audited.targets) do
+        local same = other.targets[i]
+        if not same or same.status ~= "met" then return false end
+    end
+    -- A closed solve cannot bring in what has no escape, so an import of its
+    -- books within the solve's own tolerance is residue of that solve, not a
+    -- decision. (M.ledger measures residue against the targets; this solve is
+    -- held to a tolerance relative to its caps, which a plan of ten machines
+    -- cut out of five hundred sits far below.)
+    --
+    -- An open solve can buy an import, and the ledger files what it bought
+    -- under traces whenever that is under a hundredth of the material's own
+    -- flow. There a trace beyond the tolerance was bought like any other
+    -- import (see M.improvement).
+    local residue = M.TRACE_FEASIBILITY * (plan.tolerance or 0)
+    for key, m in pairs(other.materials) do
+        if m.role == "intermediate" then
+            if m.status == "import" and (plan.closed == false or not m.trace) then
+                local slack = (plan.closed or m.trace) and residue or 0
+                if -m.net > amount(audited, key, "import") * (1 + M.IMPROVE_REL) + slack then return false end
+            end
+            if m.status == "export" and not m.trace and held[key]
+                and m.net > amount(audited, key, "export") * (1 + M.IMPROVE_REL) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 ---@class AuditTrimmed
 ---@field verdict "unavailable"|"skipped"|"same"|"fewer"
 ---@field machines_from number
@@ -1616,41 +1735,8 @@ function M.trimmed(audited, trimmed, plan, structure)
         result.verdict = "unavailable"
         return result
     end
-    if plan.state ~= "finished" then return unavailable() end
-    local held = {}
-    for i, target in ipairs(audited.targets) do
-        local other = trimmed.targets[i]
-        if not other or other.status ~= "met" then return unavailable() end
-        for key in pairs(target.keys or {}) do held[key] = true end
-    end
+    if not inside_box(audited, trimmed, plan) then return unavailable() end
     local weights = audited.slot_weight
-    local function amount(ledger, key, status)
-        local m = ledger.materials[key]
-        return (m and m.status == status) and math.abs(m.net) or 0
-    end
-    -- A closed solve cannot bring in what has no escape, so an import of its
-    -- books within the solve's own tolerance is residue of that solve, not a
-    -- decision. (M.ledger measures residue against the targets; this solve is
-    -- held to a tolerance relative to its machine caps, which a plan of ten
-    -- machines cut out of five hundred sits far below.)
-    --
-    -- An open solve can buy an import, and the ledger files what it bought
-    -- under traces whenever that is under a hundredth of the material's own
-    -- flow. There a trace beyond the tolerance was bought like any other
-    -- import (see M.improvement).
-    local residue = M.TRACE_FEASIBILITY * (plan.tolerance or 0)
-    for key, m in pairs(trimmed.materials) do
-        if m.role == "intermediate" then
-            if m.status == "import" and (plan.closed == false or not m.trace) then
-                local slack = (plan.closed or m.trace) and residue or 0
-                if -m.net > amount(audited, key, "import") * (1 + M.IMPROVE_REL) + slack then return unavailable() end
-            end
-            if m.status == "export" and not m.trace and held[key]
-                and m.net > amount(audited, key, "export") * (1 + M.IMPROVE_REL) then
-                return unavailable()
-            end
-        end
-    end
     for _, m in ipairs(M.imbalances(audited, "export")) do
         local from, to = m.net, amount(trimmed, m.key, "export")
         if from - to > M.IMPROVE_REL * from then
@@ -1676,6 +1762,50 @@ function M.trimmed(audited, trimmed, plan, structure)
         end
     end
     if trimmed.machines < audited.machines * (1 - M.IMPROVE_REL) - 1e-9 then result.verdict = "fewer" end
+    return result
+end
+
+---@class AuditLeaned
+---@field verdict "unavailable"|"skipped"|"same"|"fewer"
+---@field machines_from number The audited plan's machines.
+---@field machines_to number The fewest machines the audited plan's imports allow: the lean plan's, or the audited plan's own when the lean plan is no smaller.
+---@field raw_from number All the raw input the audited plan draws, slot units.
+---@field raw_to number The lean plan's.
+---@field surplus_from number Avoidable surplus of the audited plan, slot units.
+---@field surplus_to number The lean plan's.
+
+---What the lean plan (M.plan_lean) shows about the audited one: how few
+---machines meet the targets on the audited plan's imports. "fewer": the lean
+---plan is smaller. "same": it is not, so the audited plan is itself as small
+---as its imports allow (both are points of the same problem, and the audited
+---one is then the floor). "skipped": the audited plan misses a target.
+---"unavailable": the solve did not finish or did not keep to the box.
+---@param audited AuditLedger
+---@param leaned AuditLedger The lean plan's books.
+---@param plan AuditPlan The lean plan.
+---@param structure AuditStructure
+---@return AuditLeaned
+function M.leaned(audited, leaned, plan, structure)
+    local function raw(ledger)
+        local total = 0
+        for _, m in ipairs(M.boundary(ledger, "input")) do
+            if m.status == "import" then total = total - m.net / (ledger.slot_weight[m.key] or 1) end
+        end
+        return total
+    end
+    local result = {
+        verdict = "same", machines_from = audited.machines, machines_to = audited.machines,
+        raw_from = raw(audited), surplus_from = M.surplus_units(audited, structure),
+    }
+    result.raw_to, result.surplus_to = result.raw_from, result.surplus_from
+    if plan.state == "skipped" then
+        result.verdict = "skipped"
+    elseif not inside_box(audited, leaned, plan) then
+        result.verdict = "unavailable"
+    elseif leaned.machines < audited.machines * (1 - M.IMPROVE_REL) - 1e-9 then
+        result.verdict, result.machines_to = "fewer", leaned.machines
+        result.raw_to, result.surplus_to = raw(leaned), M.surplus_units(leaned, structure)
+    end
     return result
 end
 

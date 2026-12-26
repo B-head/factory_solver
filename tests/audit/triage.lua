@@ -141,11 +141,13 @@ local function clean(record)
     return usable(record) and #avoidable_imports(record) == 0
 end
 
----`weighed` names what the trim plan showed that a rule looked at and let pass
----(`rework_cheap`, `rework_product`: an excuse of R8 settled it; `trim_scale`:
----the audited plan is out of scale next to its trim plan, but not far out of
----scale). No finding comes of it; tests/audit/make_sample.lua reads it, because
----an `OK` that rests on such a pass is where a wrong `OK` would sit.
+---`weighed` names what the trim or lean plan showed that a rule looked at and
+---let pass (`rework_cheap`, `rework_product`: an excuse of R8 settled it;
+---`trim_scale`: the audited plan is out of scale next to its trim plan, but not
+---far out of scale; `scale_floor`: the excuse of R7 passed a reference plan the
+---audited plan is out of scale next to). No finding comes of it;
+---tests/audit/make_sample.lua reads it, because an `OK` that rests on such a
+---pass is where a wrong `OK` would sit.
 ---@param facts table A facts record (tests/audit/sheet.lua M.facts).
 ---@return { verdict: "OK"|"REVIEW"|"NG", findings: { type: string, verdict: string, detail: string }[], weighed: string[] }
 function M.triage(facts)
@@ -365,24 +367,43 @@ function M.triage(facts)
     -- imports a makeable material is no yardstick for one that runs its loop (a
     -- quality loop legitimately takes a hundred times the machines of importing
     -- its product), so that comparison only counts when it is extreme.
-    local scaled = false
+    --
+    -- The lean plan is the floor: the fewest machines that meet the targets on
+    -- the audited plan's imports. Where the audited plan is not out of scale
+    -- next to that floor, and the floor is itself as far above the reference
+    -- as the rule asks of the audited plan, the machines are what not
+    -- importing costs: every plan on these imports is that large, and the
+    -- reference gets small only by bringing more in. The maintainer's ruling
+    -- of 2026-12-26 passes such a plan (tests/audit/README.md).
+    local lean, floor = facts.lean, nil
+    if lean and facts.targets_ok then
+        if lean.verdict == "same" then floor = facts.machines
+        elseif lean.verdict == "fewer" then floor = lean.machines end
+    end
+    local scaled, excused = false, false
     for _, name in ipairs(REFERENCES) do
         local record = facts[name]
         if usable(record) and not record.same then
             local is_clean = #avoidable_imports(record) == 0
-            if is_clean and larger(facts.machines, record.machines, M.OUT_OF_SCALE) then
-                add("REVIEW", "out_of_scale", "the %s plan meets the targets on %.4g machines instead of %.4g, importing only at loop-makeup positions",
-                    name, record.machines, facts.machines)
-                scaled = true
-                break
-            elseif not is_clean and larger(facts.machines, record.machines, M.EXTREME_SCALE) then
-                add("REVIEW", "scale_vs_import", "the %s plan meets the targets on %.4g machines instead of %.4g by importing a makeable material",
-                    name, record.machines, facts.machines)
-                scaled = true
-                break
+            local factor = is_clean and M.OUT_OF_SCALE or M.EXTREME_SCALE
+            if larger(facts.machines, record.machines, factor) then
+                if floor and not larger(facts.machines, floor, M.OUT_OF_SCALE) and larger(floor, record.machines, factor) then
+                    excused = true
+                elseif is_clean then
+                    add("REVIEW", "out_of_scale", "the %s plan meets the targets on %.4g machines instead of %.4g, importing only at loop-makeup positions",
+                        name, record.machines, facts.machines)
+                    scaled = true
+                    break
+                else
+                    add("REVIEW", "scale_vs_import", "the %s plan meets the targets on %.4g machines instead of %.4g by importing a makeable material",
+                        name, record.machines, facts.machines)
+                    scaled = true
+                    break
+                end
             end
         end
     end
+    if excused and not scaled then weighed[#weighed + 1] = "scale_floor" end
     -- The trim plan is the smallest factory that meets the targets with the
     -- audited plan's recipes: it lets out, unworked, what the other machines
     -- use up or work on. Using a by-product up is what placed recipes are for
@@ -418,7 +439,7 @@ function M.read_of(facts)
     for _, missed in ipairs(facts.missed_targets or {}) do
         if missed.untouched then untouched = true end
     end
-    -- The TIGHTEN and TRIM blocks as tests/audit/sheet.lua prints them.
+    -- The TIGHTEN, TRIM and LEAN blocks as tests/audit/sheet.lua prints them.
     local tighten, trim = facts.tighten, facts.trim
     local tighten_read = "unavailable"
     if tighten and tighten.verdict == "books" then tighten_read = "improved"
@@ -430,6 +451,9 @@ function M.read_of(facts)
     local trim_read = "unavailable"
     if trim and trim.verdict == "same" then trim_read = "nothing_to_switch_off"
     elseif trim and trim.verdict == "fewer" then trim_read = "fewer_machines" end
+    local lean, lean_read = facts.lean, "unavailable"
+    if lean and lean.verdict == "same" then lean_read = "no_smaller_plan"
+    elseif lean and lean.verdict == "fewer" then lean_read = "smaller_plan" end
     -- Clean as the rubric puts it to the reader: printed as a different plan,
     -- too (clean() alone does not ask for that).
     local clean_references = {}
@@ -443,6 +467,7 @@ function M.read_of(facts)
         untouched_target = untouched,
         tighten = tighten_read,
         trim = trim_read,
+        lean = lean_read,
         avoidable_imports = #avoidable_imports(facts),
         import_total = S.shown(facts.import_units),
         clean_references = clean_references,

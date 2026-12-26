@@ -249,7 +249,7 @@ end
 
 -- The fields of a verdict line's `read` block, in the order of tests/audit/JUDGE.md.
 local READ_FIELDS = {
-    "state", "targets", "untouched_target", "tighten", "trim", "avoidable_imports", "import_total", "clean_references", "machines",
+    "state", "targets", "untouched_target", "tighten", "trim", "lean", "avoidable_imports", "import_total", "clean_references", "machines",
 }
 
 ---A value of a `read` block, for a report line.

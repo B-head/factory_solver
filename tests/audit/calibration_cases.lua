@@ -17,8 +17,10 @@
 --
 -- types are all the finding types the rules give, not just the worst one. A case
 -- that is not OK and lists none asks for no type (its note says why).
--- A plan "file:tests/audit/plans/..." is another solver's plan kept as numbers
--- (make_sheets.lua --save-plans), so that the case outlives that solver.
+-- A plan "file:tests/audit/plans/..." is a plan kept as numbers (make_sheets.lua
+-- --save-plans), so that the case outlives the solver that made it: two older
+-- versions of the essential norm ("essential_v1" / "essential_v2"), and the
+-- essential norm as shipped on 2026-12-26 ("essential").
 return {
     { id = "c001", problem = "space-age/seed_27_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h48", plan = "legacy", expect = "NG", types = { "makeup_excess" }, origin = "corpus",
       note = "re-read after the rulings of 2026-12-22: the sparing plan buys 2.7 units/s less makeup (artillery wagons) on fewer machines, for 6.1 units of surplus per unit saved" },
@@ -30,8 +32,8 @@ return {
       note = "the quality-loop cheat: buys the upgraded intermediates instead of running the loop" },
     { id = "c005", problem = "bundle16/Asteroid up cycleing", plan = "legacy", expect = "OK", types = {  }, origin = "approved",
       note = "the plan the maintainer pins as the regression baseline" },
-    { id = "c006", problem = "pyanodon/seed_95_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "REVIEW", types = { "scale_vs_import" }, origin = "corpus",
-      note = "hand-checked reading of the sheet; sampled from the triage class scale_vs_import" },
+    { id = "c006", problem = "pyanodon/seed_95_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
+      note = "re-read after the ruling of 2026-12-26 (it was REVIEW scale_vs_import): x3469 the lax plan, which imports makeable plate, but the lean plan still takes 1569.5 machines (the audited plan x2.21 of it, the lean plan x1570 the lax one): the size is what not importing costs" },
     { id = "c007", problem = "pyanodon/seed_91_cycle_recipe_vex_sex_p1_noq_trecipe_con_h48", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
       note = "hand-checked reading of the sheet; sampled from the triage class OK" },
     { id = "c008", problem = "pyanodon/seed_68_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "NG", types = { "makeup_excess" }, origin = "corpus",
@@ -136,8 +138,8 @@ return {
       note = "the 34-machine regression: the science pack leaves instead of being researched" },
     { id = "c058", problem = "pyanodon/seed_28_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "NG", types = { "target_missed" }, origin = "corpus",
       note = "hand-checked reading of the sheet; sampled from the triage class target_missed" },
-    { id = "c059", problem = "space-age/seed_11_cycle_scc_vex_sex_p1_noq_ttrapdown_coff_h24", plan = "legacy", expect = "REVIEW", types = { "out_of_scale" }, origin = "corpus",
-      note = "hand-checked reading of the sheet; sampled from the triage class out_of_scale" },
+    { id = "c059", problem = "space-age/seed_11_cycle_scc_vex_sex_p1_noq_ttrapdown_coff_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
+      note = "re-read after the ruling of 2026-12-26 (it was REVIEW out_of_scale): x16.6 the strict plan, which buys 4.5 units/s of makeup the audited plan does without; the lean plan is NO SMALLER PLAN, so the size is what not buying it costs" },
     { id = "c060", problem = "pyanodon/seed_14_cycle_recipe_vex_sex_p1_noq_trecipe_con_h48", plan = "legacy", expect = "REVIEW", types = { "scale_vs_import" }, origin = "corpus",
       note = "hand-checked reading of the sheet; sampled from the triage class scale_vs_import" },
     { id = "c061", problem = "bundle16/Oil Processing 1", plan = "legacy+drop:heavy-oil-cracking", expect = "NG", types = { "outsourced", "improvable_with_raw" }, origin = "sabotage",
@@ -247,8 +249,8 @@ return {
       note = "two makeable materials imported on 3.2 machines; doing without takes 1322: x418 and over 300 machines more" },
     { id = "c112", problem = "pyanodon/seed_38_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h48", plan = "legacy", expect = "NG", types = { "outsourced" }, origin = "corpus",
       note = "threshold: the clean plans have x557 and x673 the machines but only 167 and 202 more, so neither is far out of scale and the import is a defect" },
-    { id = "c113", problem = "pyanodon/seed_130_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "REVIEW", types = { "scale_vs_import" }, origin = "corpus",
-      note = "threshold: x495 the machines of a plan that imports a makeable material and 329 more, just over both halves of the test" },
+    { id = "c113", problem = "pyanodon/seed_130_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
+      note = "re-read after the ruling of 2026-12-26 (it was REVIEW scale_vs_import, a threshold case: x495 the machines of a plan that imports a makeable material and 329 more). The lean plan is NO SMALLER PLAN: excused" },
     { id = "c114", problem = "pyanodon/seed_29_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h24", plan = "legacy", expect = "REVIEW", types = { "makeup_vs_scale", "rework_trade" }, origin = "corpus",
       note = "40 units/s of makeup on 45.8 machines; the plan without it takes 8970 machines. Since the rework rule (R8) also: 5.9 machines and 5.8 units/s of raw input turn ore into controllers that leave" },
     { id = "c115", problem = "pyanodon/seed_40_up_recipe_vex_sex_p1_noq_ttrapdown_coff_h96_srnuclear-sample", plan = "legacy", expect = "REVIEW", types = { "makeup_vs_scale" }, origin = "corpus",
@@ -307,4 +309,22 @@ return {
       note = "out of scale next to the strict plan (x12.0 and 269 machines more); next to its trim plan x293.9, just under far out of scale" },
     { id = "c141", problem = "pyanodon/seed_49_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24", plan = "file:tests/audit/plans/pyanodon__seed_49_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24__essential_v1.lua", expect = "REVIEW", types = { "improvable_at_scale" }, origin = "corpus+casebook",
       note = "a makeup import that more raw input lowers by a quarter, but on 331 machines instead of 19: the proof is out of scale" },
+    { id = "c142", problem = "pyanodon/seed_131_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h48", plan = "file:tests/audit/plans/pyanodon__seed_131_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h48__essential.lua", expect = "OK", types = {  }, origin = "corpus",
+      note = "the example of the ruling of 2026-12-22 (16766 machines against 26.3 that import ash, x637.6) under the ruling of 2026-12-26: the lean plan is NO SMALLER PLAN, so the size is what not importing costs" },
+    { id = "c143", problem = "pyanodon/seed_129_cycle_scc_vex_sex_p1_noq_ttrapdown_coff_h24", plan = "file:tests/audit/plans/pyanodon__seed_129_cycle_scc_vex_sex_p1_noq_ttrapdown_coff_h24__essential.lua", expect = "REVIEW", types = { "out_of_scale" }, origin = "corpus+casebook",
+      note = "3362.7 machines to use up the briquettes the target asks for; the references make them and let them leave on 2.7 machines and the same imports. The lean plan shows it (x1230), the trim plan cannot: no excuse" },
+    { id = "c144", problem = "pyanodon/seed_103_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24", plan = "file:tests/audit/plans/pyanodon__seed_103_cycle_recipe_vex_sex_p1_noq_tnetneg_coff_h24__essential.lua", expect = "REVIEW", types = { "out_of_scale" }, origin = "corpus+casebook",
+      note = "threshold: at the floor (x1.52 the lean plan), but the lean plan is x9.27 the strict plan, under the x10 the excuse asks for" },
+    { id = "c145", problem = "pyanodon/seed_1_up_recipe_vex_sex_p1_noq_ttrapdown_coff_h96_srnuclear-sample", plan = "file:tests/audit/plans/pyanodon__seed_1_up_recipe_vex_sex_p1_noq_ttrapdown_coff_h96_srnuclear-sample__essential.lua", expect = "OK", types = {  }, origin = "corpus",
+      note = "threshold: x55.4 the strict plan, which buys a quarter more makeup; the audited plan is x5.05 its lean plan and the lean plan x11.0 the strict one, just over the x10 the excuse asks for" },
+    { id = "c146", problem = "pyanodon/seed_39_cycle_scc_vex_sex_p1_noq_ttrapdown_coff_h24", plan = "file:tests/audit/plans/pyanodon__seed_39_cycle_scc_vex_sex_p1_noq_ttrapdown_coff_h24__essential.lua", expect = "REVIEW", types = { "rework_trade", "scale_vs_import" }, origin = "corpus",
+      note = "threshold: x562.8 the lax plan, which imports a makeable seed; the lean plan is x248.8 the lax one, under the x300 the excuse asks for. Also work that draws 11.3 units of raw input per unit it takes off the surplus" },
+    { id = "c147", problem = "pyanodon/seed_131_cycle_recipe_vex_sex_p1_noq_trecipe_con_h24", plan = "file:tests/audit/plans/pyanodon__seed_131_cycle_recipe_vex_sex_p1_noq_trecipe_con_h24__essential.lua", expect = "OK", types = {  }, origin = "corpus",
+      note = "threshold: x357.2 the lax plan, which imports makeable ash (just over far out of scale), and the lean plan is NO SMALLER PLAN: excused" },
+    { id = "c148", problem = "space-age/seed_7_both_recipe_vin_sin_p1_noq_trecipe_con_h12", plan = "file:tests/audit/plans/space-age__seed_7_both_recipe_vin_sin_p1_noq_trecipe_con_h12__essential.lua", expect = "REVIEW", types = { "out_of_scale" }, origin = "corpus",
+      note = "x43.1 the strict plan; the audited plan is x7.37 its lean plan and the lean plan x5.85 the strict one (7.1 machines more): neither half is out of scale, so no excuse" },
+    { id = "c149", problem = "pyanodon/seed_142_cycle_recipe_vex_sex_p1_noq_trecipe_con_h48", plan = "legacy", expect = "OK", types = {  }, origin = "corpus+casebook",
+      note = "170173 machines, x10741 the lax plan that imports a makeable material; the lean plan still takes 39944 (the audited plan x4.26 of it): excused. REVIEW scale_vs_import before the ruling of 2026-12-26" },
+    { id = "c150", problem = "space-age/seed_12_cycle_recipe_vex_sex_p1_noq_trecipe_con_h48", plan = "legacy", expect = "REVIEW", types = { "out_of_scale" }, origin = "corpus+casebook",
+      note = "x251.4 the strict plan, which buys more makeup; no excuse, because the lean plan meets the target on 1.8 machines with the audited plan's own imports (x147.4)" },
 }

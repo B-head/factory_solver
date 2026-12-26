@@ -1,7 +1,7 @@
 ---@diagnostic disable: undefined-global
 -- Write audit sheets: one text sheet per (problem, plan) plus one facts line.
 --
---   lua tests/audit/make_sheets.lua --out <dir> [--plan <name>[,<name>...]] [--refs tighten,trim,strict,sparing,lax]
+--   lua tests/audit/make_sheets.lua --out <dir> [--plan <name>[,<name>...]] [--refs tighten,trim,lean,strict,sparing,lax]
 --        ( --dump <file> | --dir <dir> | --bundle <file> [--name "<Solution>"] )...
 --        [--corpus <label>] [--shard <i>/<n>]
 --
@@ -10,7 +10,7 @@
 --              "strict", "sparing" or "lax" (the reference formulations themselves), or
 --              "file:<path>" for a Lua file returning { ["<recipe key>"] = machines }.
 --   --refs     reference plans printed next to the audited one (default
---              "tighten,trim,strict,sparing,lax"; "-" for none).
+--              "tighten,trim,lean,strict,sparing,lax"; "-" for none).
 --   --dump     one explorer dump.          --dir   every *.lua dump in a directory.
 --   --bundle   a bundle16-style file ({ [name] = { constraints, lines } }); every
 --              Solution in it, or just --name.
@@ -41,7 +41,7 @@ local function usage(message)
     os.exit(2)
 end
 
-local out_dir, plan_names, ref_names = nil, { "legacy" }, { "tighten", "trim", "strict", "sparing", "lax" }
+local out_dir, plan_names, ref_names = nil, { "legacy" }, { "tighten", "trim", "lean", "strict", "sparing", "lax" }
 local corpus, shard_i, shard_n = nil, 1, 1
 local plans_dir = nil
 ---@type (fun(): AuditProblem)[]
@@ -101,7 +101,7 @@ end
 -- The reference plans that are built from the audited plan's own books.
 local own = {}
 for _, name in ipairs(ref_names) do
-    if name == "tighten" or name == "trim" then own[name] = true end
+    if name == "tighten" or name == "trim" or name == "lean" then own[name] = true end
 end
 if not out_dir then usage("--out is required") end
 if #loaders == 0 then usage("nothing to audit") end
