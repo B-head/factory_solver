@@ -1207,7 +1207,11 @@ Tree: the second solve of `essential` (622e6e1) with R6 as "The decision of
 reference blocks of a sheet. The plans are those of the record below, and so
 are the facts the rules read; only R6 reads them differently. The counts are
 those facts (`essential` of the record below, `legacy` of the one under it)
-read by the new `triage.lua`.
+read by the new `triage.lua`. Every sheet of both norms was then made again
+for the new line (19,624 sheets, none failed): the `essential` sheets read
+exactly the same, and three `legacy` sheets of the quality corpora read
+differently with the totals unchanged (one `OK` to `REVIEW`, one `REVIEW` to
+`OK`, one `NG` with a type less; "Run-to-run noise").
 
 | Problems | `essential` | Before | `legacy` | Before |
 | --- | --- | --- | --- | --- |
