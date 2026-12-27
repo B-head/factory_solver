@@ -766,8 +766,10 @@ end
 function M.forwerd_solve(force_data, solution)
     local bonuses = force_data.research_bonuses
 
-    -- The plan is about to change, so the one it was compared with is stale.
+    -- The plan is about to change, so the one it was compared with is stale,
+    -- and so is what was read off it (manage/report.lua get_idle_reasons).
     solution.surplus_baseline = nil
+    solution.idle_reasons = nil
 
     -- Normalized lines are needed by create_problem on a "ready" rebuild and by
     -- the two-pass diagnose below. Compute lazily and share the result so a tick
