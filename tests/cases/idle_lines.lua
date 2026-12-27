@@ -1,12 +1,20 @@
 -- solver/idle_lines.lua: why a placed line runs no machines, read off the flows
 -- of a plan. Most cases hand the reader a plan (machine counts) directly, so
--- what they pin is the reading, not what the solver happens to choose; the last
--- two read a plan the solver made.
+-- what they pin is the reading, not what the solver happens to choose; two read
+-- a plan the solver made.
+--
+-- The last cases are about what running an idle chain would cost: where a chain
+-- ends and how hard a probe pushes it, the comparison of a forced plan with the
+-- real one (M.compare, on plans written by hand), and the probe as the tick
+-- pump drives it (manage/pre_solve.lua request_idle_probes / idle_probe_need /
+-- settle_idle_probe, manage/report.lua get_idle_reasons / get_idle_cause).
 
 local harness = require "tests/harness"
 local lp = require "solver/linear_programming"
 local cp = require "solver/create_problem"
 local idle_lines = require "solver/idle_lines"
+local pre_solve = require "manage/pre_solve"
+local report = require "manage/report"
 local vk = require "solver/var_key"
 
 local fixture = require "tests/cases/fixture"
@@ -335,6 +343,271 @@ table.insert(cases, {
         local reasons = idle_lines.explain(lines, cp.create_temperature_bridges(lines), problem:filter_result(vars),
             constraints, problem.inactive_recipe_variables)
         harness.assert_true(next(reasons) == nil, "no line is idle")
+    end,
+})
+
+table.insert(cases, {
+    name = "an idle chain names its end, and how hard a probe pushes it",
+    run = function()
+        local lines = chain()
+        local machines = { [recipe("smelt")] = 5, [recipe("press")] = 1e-9, [recipe("carve")] = 0, [recipe("build")] = 0 }
+        local reasons = idle_lines.explain(lines, {}, machines, { constraint("ore", "lower", 5) }, {})
+        harness.assert_eq(reasons[recipe("press")].chain_end.name, "build", "press leads to build")
+        harness.assert_eq(reasons[recipe("carve")].chain_end.name, "build", "carve leads to build")
+        harness.assert_eq(reasons[recipe("build")].chain_end.name, "build", "build is its own end")
+        -- A hundredth of the plan's largest flow (5 a second), over the line's own (1 a machine).
+        harness.assert_near(reasons[recipe("build")].probe_level, 0.05, 1e-9, "build: probe level")
+        harness.assert_near(reasons[recipe("press")].probe_level, 0.025, 1e-9, "press: probe level")
+    end,
+})
+
+table.insert(cases, {
+    name = "idle lines that only lead back to each other share one end",
+    run = function()
+        local lines = {
+            line("forward", { item("b", 1) }, { item("a", 1) }),
+            line("back", { item("a", 1) }, { item("b", 1) }),
+            line("dig", { item("ore", 1) }, {}),
+        }
+        local machines = { [recipe("forward")] = 0, [recipe("back")] = 0, [recipe("dig")] = 4 }
+        local reasons = idle_lines.explain(lines, {}, machines, { constraint("ore", "lower", 4) }, {})
+        harness.assert_eq(reasons[recipe("forward")].chain_end.name, "back", "forward: the line placed last")
+        harness.assert_eq(reasons[recipe("back")].chain_end.name, "back", "back: the same one")
+    end,
+})
+
+-- Ore is crushed into cells (the target: use up the ore). Working a cell up
+-- takes four units of a catalyst, of which the next step gives one back: three
+-- have to be bought for every cell. The sample that comes out can be packed.
+-- (A cell makes ten units of the spent material, so that buying the catalyst
+-- is the cheapest way to run the chain, not buying what comes after it.)
+local function catalyst_chain()
+    return {
+        line("crush", { item("cell", 1) }, { item("ore", 1) }),
+        line("react", { item("spent", 10) }, { item("cell", 1), item("catalyst", 4) }),
+        line("recover", { item("catalyst", 1), item("sample", 1) }, { item("spent", 10) }),
+        line("pack", { item("trophy", 1) }, { item("sample", 1) }),
+    }
+end
+
+---A Problem.primals stand-in.
+---@param entries [string, PrimalKind, string?, number][] key, kind, material, cost
+---@return table<string, Primal>
+local function primals(entries)
+    local map = {}
+    for _, entry in ipairs(entries) do
+        map[entry[1]] = { key = entry[1], kind = entry[2], material = entry[3], cost = entry[4] }
+    end
+    return map
+end
+
+table.insert(cases, {
+    name = "compare: what a forced chain takes more of, against the leftover it works up",
+    run = function()
+        local lines = catalyst_chain()
+        local constraints = { constraint("ore", "lower", 1) }
+        local cell, catalyst, trophy = "item/cell/normal", "item/catalyst/normal", "item/trophy/normal"
+        local function price_list(makeup)
+            return primals({
+                { recipe("crush"), "recipe", nil, 0.5 }, { recipe("react"), "recipe", nil, 0.5 },
+                { recipe("recover"), "recipe", nil, 0.5 }, { recipe("pack"), "recipe", nil, 0.5 },
+                { vk.surplus_sink(cell), "surplus_sink", cell, 1000 },
+                { vk.shortage_source(catalyst), "shortage_source", catalyst, makeup },
+                { vk.final_sink(trophy), "final_sink", trophy, 0 },
+                -- The forcing itself, as the probe's build carries it.
+                { vk.elastic(vk.limit(recipe("pack"))), "elastic", recipe("pack"), 2 ^ 20 },
+            })
+        end
+        local actual = {
+            machines = { [recipe("crush")] = 1 },
+            primals = price_list(60000),
+            x = { [recipe("crush")] = 1, [vk.surplus_sink(cell)] = 1 },
+        }
+        -- The probe ran the chain at a tenth and missed a little of the forcing.
+        -- Its own price list differs; the real plan's is the one that counts.
+        local probe = {
+            machines = { [recipe("crush")] = 1, [recipe("react")] = 0.1, [recipe("recover")] = 0.1, [recipe("pack")] = 0.1 },
+            primals = price_list(7),
+            x = {
+                [recipe("crush")] = 1, [recipe("react")] = 0.1, [recipe("recover")] = 0.1, [recipe("pack")] = 0.1,
+                [vk.surplus_sink(cell)] = 0.9, [vk.shortage_source(catalyst)] = 0.3, [vk.final_sink(trophy)] = 0.1,
+                [vk.elastic(vk.limit(recipe("pack")))] = 0.02,
+            },
+        }
+        local chain_end = lines[4].recipe_typed_name
+        local cause = assert(idle_lines.compare(lines, {}, constraints, actual, probe, chain_end, 0.12))
+        harness.assert_eq(cause.chain_end.name, "pack", "the forced line")
+        harness.assert_eq(cause.saved.typed_name.name, "cell", "works up the cells")
+        harness.assert_near(cause.saved.amount, -0.1, 1e-9, "a tenth of them")
+        harness.assert_near(cause.saved.cost, -100, 1e-6, "at the leftover price")
+        harness.assert_eq(#cause.added, 1, "one thing dear enough to name (the machines are far below)")
+        harness.assert_eq(cause.added[1].kind, "makeup", "bought on top of what the lines make")
+        harness.assert_eq(cause.added[1].typed_name.name, "catalyst", "the catalyst")
+        harness.assert_near(cause.added[1].amount / -cause.saved.amount, 3, 1e-9, "three for every cell")
+        harness.assert_near(cause.added[1].cost, 18000, 1e-6, "at the real plan's price, not the probe's")
+        harness.assert_near(cause.ratio, (18000 + 0.15) / 100, 1e-6, "the forcing it missed is not part of the price")
+        harness.assert_eq(cause.saves_nothing, false, "saves_nothing")
+
+        -- A probe that gave the forcing up says nothing.
+        local still = { machines = { [recipe("crush")] = 1, [recipe("pack")] = 1e-6 }, primals = actual.primals, x = actual.x }
+        harness.assert_eq(idle_lines.compare(lines, {}, constraints, actual, still, chain_end, 0.12), nil, "not moved")
+
+        -- Nothing to work up: only raw input and machines, nothing saved.
+        local plain_lines = chain()
+        local wood = "item/wood/normal"
+        local plain_prices = primals({
+            { recipe("carve"), "recipe", nil, 0.5 },
+            { vk.initial_source(wood), "initial_source", wood, 1 },
+        })
+        local carve = plain_lines[3].recipe_typed_name
+        local idle = { machines = {}, primals = plain_prices, x = {} }
+        local carving = {
+            machines = { [recipe("carve")] = 2 }, primals = plain_prices,
+            x = { [recipe("carve")] = 2, [vk.initial_source(wood)] = 2 },
+        }
+        local plain = assert(idle_lines.compare(plain_lines, {}, {}, idle, carving, carve, 2))
+        harness.assert_eq(plain.saved, nil, "no leftover worked up")
+        harness.assert_eq(plain.saves_nothing, true, "nothing saved at all")
+        harness.assert_eq(plain.added[1].kind, "import", "raw input comes first")
+        harness.assert_eq(plain.added[1].typed_name.name, "wood", "the wood")
+        harness.assert_eq(plain.added[2].kind, "machines", "then the machines")
+    end,
+})
+
+---A solution over fixture lines, as the pump sees one.
+---@param lines NormalizedProductionLine[]
+---@param norm string
+---@return table
+local function new_solution(lines, norm)
+    return {
+        name = "idle-cause",
+        constraints = { constraint("ore", "lower", 1) },
+        production_lines = {},
+        quantity_of_machines_required = {},
+        solver_state = "ready",
+        solver_norm = norm,
+        fixture_lines = lines,
+    }
+end
+
+---Run `body` with the production-line normalizer handing out the fixture lines.
+---@param lines NormalizedProductionLine[]
+---@param body fun()
+local function with_lines(lines, body)
+    local saved = pre_solve.to_normalized_production_lines
+    pre_solve.to_normalized_production_lines = function() return lines end
+    local ok, err = pcall(body)
+    pre_solve.to_normalized_production_lines = saved
+    if not ok then error(err, 0) end
+end
+
+---Call forwerd_solve as the on_tick pump does until the solution settles.
+---@param force_data table
+---@param solution table
+local function pump(force_data, solution)
+    local ticks = 0
+    while solution.solver_state == "ready" or solution.solver_state == "calculating" do
+        pre_solve.forwerd_solve(force_data, solution)
+        ticks = ticks + 1
+        assert(ticks <= 5000, "pump did not settle after " .. ticks .. " ticks (livelock)")
+    end
+    harness.assert_eq(solution.solver_state, "finished", "solver_state")
+end
+
+table.insert(cases, {
+    name = "the probe of an idle chain: asked for by the first reader, solved by the pump, read once",
+    run = function()
+        -- The essential norm prices the catalyst as makeup and leaves the cells;
+        -- the legacy norm takes it for a raw input and runs the chain (no line is
+        -- idle there, so there is nothing to probe).
+        for _, norm in ipairs({ "essential" }) do
+            local lines = catalyst_chain()
+            local solution = new_solution(lines, norm)
+            local force_data = { research_bonuses = nil, solutions = { [solution.name] = solution } }
+            with_lines(lines, function()
+                pump(force_data, solution)
+                harness.assert_near(solution.quantity_of_machines_required[recipe("crush")], 1, 1e-4, norm .. ": the ore is crushed")
+                harness.assert_near(solution.quantity_of_machines_required[recipe("react")], 0, 1e-4, norm .. ": the cells are left")
+                harness.assert_eq(pre_solve.idle_probe_need(solution), nil, norm .. ": nobody asked yet")
+
+                local reasons = assert(report.get_idle_reasons({}, solution))
+                local react = reasons[recipe("react")]
+                harness.assert_eq(react.kind, "no_use", norm .. ": react kind")
+                harness.assert_eq(joined(react.leftover), "cell", norm .. ": the cells are left over at react")
+                harness.assert_eq(react.chain_end.name, "pack", norm .. ": the chain ends at pack")
+                harness.assert_eq(report.get_idle_cause(solution, react), "calculating", norm .. ": the probe is due")
+
+                local probe = assert(pre_solve.idle_probe_need(solution), norm .. ": a probe to solve")
+                harness.assert_eq(probe.idle_probe_end.name, "pack", norm .. ": it forces the end of the chain")
+                harness.assert_eq(#probe.constraints, 2, norm .. ": the forcing is one more constraint")
+                harness.assert_eq(#solution.constraints, 1, norm .. ": ... on a list of its own")
+                harness.assert_true(not pre_solve.settle_idle_probe(force_data, probe), norm .. ": not settled before it is solved")
+                pump(force_data, probe)
+                harness.assert_true(pre_solve.settle_idle_probe(force_data, probe), norm .. ": settled")
+                harness.assert_eq(pre_solve.idle_probe_need(solution), nil, norm .. ": solved once")
+                harness.assert_eq(#solution.idle_probes, 0, norm .. ": the probe itself is not kept")
+
+                -- Every line of the chain reads the same answer.
+                for _, name in ipairs({ "react", "recover", "pack" }) do
+                    local status, cause = report.get_idle_cause(solution, reasons[recipe(name)])
+                    harness.assert_eq(status, "ready", norm .. ": " .. name .. " status")
+                    cause = assert(cause)
+                    harness.assert_eq(cause.saved.typed_name.name, "cell", norm .. ": " .. name .. ": the leftover")
+                    harness.assert_eq(cause.added[1].kind, "makeup", norm .. ": " .. name .. ": what is bought")
+                    harness.assert_eq(cause.added[1].typed_name.name, "catalyst", norm .. ": " .. name .. ": the catalyst")
+                    harness.assert_near(cause.added[1].amount / -cause.saved.amount, 3, 1e-3,
+                        norm .. ": " .. name .. ": three for every cell")
+                    harness.assert_true(cause.ratio > 2.9, norm .. ": " .. name .. ": dearer than the leftover")
+                end
+
+                -- The next solve of the plan drops the answer with the plan.
+                solution.solver_state = "ready"
+                pre_solve.forwerd_solve(force_data, solution)
+                harness.assert_eq(solution.idle_reasons, nil, norm .. ": reasons dropped")
+                harness.assert_eq(solution.idle_probes, nil, norm .. ": probes dropped")
+                harness.assert_eq(solution.idle_causes, nil, norm .. ": causes dropped")
+            end)
+        end
+    end,
+})
+
+table.insert(cases, {
+    name = "the probe of an idle chain: an edit in flight orphans it, a line without a leftover has none",
+    run = function()
+        local lines = catalyst_chain()
+        local solution = new_solution(lines, "essential")
+        local force_data = { research_bonuses = nil, solutions = { [solution.name] = solution } }
+        with_lines(lines, function()
+            pump(force_data, solution)
+            report.get_idle_reasons({}, solution)
+            local probe = assert(pre_solve.idle_probe_need(solution))
+            pre_solve.forwerd_solve(force_data, probe)
+
+            -- The plan is edited while its probe is being solved.
+            solution.solver_state = "ready"
+            pump(force_data, solution)
+            harness.assert_eq(solution.idle_causes, nil, "no answer about the plan of before")
+            pump(force_data, probe)
+            harness.assert_true(pre_solve.settle_idle_probe(force_data, probe), "the orphan settles")
+            harness.assert_eq(solution.idle_causes, nil, "... and leaves nothing behind")
+        end)
+
+        -- A line that stands still because others supply its product has no
+        -- leftover in front of it: no probe.
+        local two = {
+            line("smelt", { item("plate", 1) }, { item("ore", 1) }),
+            line("recast", { item("plate", 1) }, { item("scrap", 3) }),
+            line("press", { item("gear", 1) }, { item("plate", 2) }),
+        }
+        local plain = new_solution(two, "essential")
+        plain.constraints = { constraint("gear", "lower", 5) }
+        with_lines(two, function()
+            pump({ research_bonuses = nil, solutions = {} }, plain)
+            local reasons = assert(report.get_idle_reasons({}, plain))
+            harness.assert_eq(reasons[recipe("recast")].kind, "other_supply", "recast stands still")
+            harness.assert_eq(pre_solve.idle_probe_need(plain), nil, "no probe")
+            harness.assert_eq(report.get_idle_cause(plain, reasons[recipe("recast")]), "none", "no cause to wait for")
+        end)
     end,
 })
 

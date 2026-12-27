@@ -114,9 +114,73 @@ end
 ---The tooltip text for a line that runs no machines (solver/idle_lines.lua):
 ---a heading, then one sentence per line of text. Every sentence is its own
 ---nested LocalisedString, so no level comes near the 20-parameter limit.
----@param reason IdleReason
+---What running the idle chain a line sits in would cost, as the probe of the
+---chain found it (solver/idle_lines.lua M.compare): what it would use up, the
+---dearest things it would take more of, and how the solver weighs the two.
+---One nested LocalisedString, a sentence per line of text.
+---@param cause IdleCause
+---@param is_here boolean The line the text is for is the end of the chain itself.
 ---@return LocalisedString
-local function idle_reason_text(reason)
+local function idle_cause_text(cause, is_here)
+    local saved = cause.saved
+    local end_label = craft_label(cause.chain_end, true)
+    ---@type LocalisedString
+    local text = { "" }
+    if saved then
+        local leftover = craft_label(assert(saved.typed_name), false)
+        text[#text + 1] = is_here and { "factory-solver-idle-cause-leftover-here", leftover }
+            or { "factory-solver-idle-cause-leftover", end_label, leftover }
+    else
+        text[#text + 1] = is_here and { "factory-solver-idle-cause-other-here" }
+            or { "factory-solver-idle-cause-other", end_label }
+    end
+    local has_makeup = false
+    for _, item in ipairs(cause.added) do
+        local typed_name = item.typed_name
+        ---@type LocalisedString
+        local line = nil
+        if item.kind == "machines" then
+            line = { "factory-solver-idle-cause-machines" }
+        elseif typed_name and item.kind == "target" then
+            local is_recipe = typed_name.type == "recipe" or typed_name.type == "virtual_recipe"
+            line = { "factory-solver-idle-cause-target", craft_label(typed_name, is_recipe) }
+        elseif typed_name then
+            -- An amount only where there is a leftover to count it against.
+            ---@type LocalisedString
+            local amount = ""
+            if saved and item.amount > 0 then
+                amount = { "factory-solver-idle-cause-amount",
+                    common.format_compared_number(item.amount / -saved.amount) }
+            end
+            line = { "factory-solver-idle-cause-" .. item.kind, craft_label(typed_name, false), amount }
+            has_makeup = has_makeup or item.kind == "makeup"
+        end
+        if line then
+            text[#text + 1] = "\n"
+            text[#text + 1] = line
+        end
+    end
+    text[#text + 1] = "\n"
+    if saved then
+        text[#text + 1] = { "factory-solver-idle-cause-ratio", common.format_compared_number(assert(cause.ratio)) }
+    elseif cause.saves_nothing then
+        text[#text + 1] = { "factory-solver-idle-cause-nothing" }
+    else
+        text[#text + 1] = { "factory-solver-idle-cause-dearer" }
+    end
+    if has_makeup then
+        text[#text + 1] = "\n"
+        text[#text + 1] = { "factory-solver-idle-cause-makeup-note" }
+    end
+    return text
+end
+
+---@param reason IdleReason
+---@param is_here boolean? The line is the end of its own idle chain.
+---@param status "ready"|"calculating"|"none"? Of the probe of that chain (manage/report.lua get_idle_cause).
+---@param cause IdleCause? What the probe found, on "ready".
+---@return LocalisedString
+local function idle_reason_text(reason, is_here, status, cause)
     ---@type LocalisedString[]
     local sentences = {}
     if reason.kind == "disconnected" then
@@ -148,18 +212,28 @@ local function idle_reason_text(reason)
         if reason.takers and #reason.takers > 0 then
             sentences[#sentences + 1] = { "factory-solver-idle-takers", craft_list(reason.takers, true) }
         end
-        if reason.leftover and #reason.leftover > 0 then
-            sentences[#sentences + 1] = { "factory-solver-idle-leftover", craft_list(reason.leftover, false) }
-        end
         local stops = reason.stops or {}
-        for i = 1, math.min(#stops, idle_list_limit) do
-            sentences[#sentences + 1] = { "factory-solver-idle-stop",
-                craft_label(stops[i].typed_name, false), craft_list(stops[i].lines, true) }
-        end
-        -- Material is at hand and the plan does not work it up: at an optimum
-        -- that is a comparison of costs, and saying so answers "why not?".
-        if (reason.leftover and #reason.leftover > 0) or #stops > 0 then
-            sentences[#sentences + 1] = { "factory-solver-idle-leftover-why" }
+        local has_leftover = (reason.leftover and #reason.leftover > 0) or #stops > 0
+        if status == "ready" and cause then
+            -- The probe says what makes running the chain the dearer choice;
+            -- where the leftover sits is part of that sentence.
+            sentences[#sentences + 1] = idle_cause_text(cause, is_here == true)
+        else
+            if reason.leftover and #reason.leftover > 0 then
+                sentences[#sentences + 1] = { "factory-solver-idle-leftover", craft_list(reason.leftover, false) }
+            end
+            for i = 1, math.min(#stops, idle_list_limit) do
+                sentences[#sentences + 1] = { "factory-solver-idle-stop",
+                    craft_label(stops[i].typed_name, false), craft_list(stops[i].lines, true) }
+            end
+            if status == "calculating" then
+                sentences[#sentences + 1] = { "factory-solver-idle-cause-calculating" }
+            elseif has_leftover then
+                -- Material is at hand and the plan does not work it up: at an
+                -- optimum that is a comparison of costs. All there is to say
+                -- when no probe names the dear part.
+                sentences[#sentences + 1] = { "factory-solver-idle-leftover-why" }
+            end
         end
     end
     if reason.missing and #reason.missing > 0 then
@@ -317,6 +391,9 @@ function handlers.make_production_line_table(event)
                     on_added = handlers.update_machines_required,
                     on_amount_unit_changed = handlers.update_machines_required,
                     on_calculation_changed = handlers.update_machines_required,
+                    -- What a line that runs no machines says arrives in two
+                    -- steps: the reason with the plan, its cause a solve later.
+                    on_idle_cause_settled = handlers.update_machines_required,
                 },
             }
             fs_util.add_gui(elem, def)
@@ -738,7 +815,11 @@ function handlers.update_machines_required(event)
     local reasons = report.get_idle_reasons(save.get_research_bonuses(event.player_index), solution)
     local reason = reasons and reasons[vk.material(result_typed_name)]
     if reason then
-        elem.tooltip = { "", { "factory-solver-required-tooltip" }, "\n\n", idle_reason_text(reason) }
+        local status, cause = report.get_idle_cause(solution, reason)
+        local is_here = reason.chain_end ~= nil
+            and vk.material(reason.chain_end) == vk.material(result_typed_name)
+        elem.tooltip = { "", { "factory-solver-required-tooltip" }, "\n\n",
+            idle_reason_text(reason, is_here, status, cause) }
     else
         elem.tooltip = { "factory-solver-required-tooltip" }
     end

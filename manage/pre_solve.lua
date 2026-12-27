@@ -9,6 +9,7 @@ local mode_compress = require "solver/mode_compress"
 local placement = require "solver/placement"
 local lpneed = require "solver/lpneed"
 local essential_set = require "solver/essential_set"
+local idle_lines = require "solver/idle_lines"
 local vk = require "solver/var_key"
 local tn = require "manage/typed_name"
 
@@ -650,6 +651,34 @@ function M.honors_surplus_allowed(solution)
     return surplus_allowed_norms[solution.solver_norm or "legacy"] == true
 end
 
+---A second Solution over the same lines and constraints as `solution`, ready to
+---be solved cold by the same pump: the start of a plan the solution is set
+---against (M.surplus_baseline_need, M.idle_probe_need). Its constraints and
+---lines are the solution's own tables, which the pump only reads.
+---@param solution Solution
+---@return Solution
+local function shadow_of(solution)
+    ---@type Solution
+    local shadow = {
+        name = solution.name,
+        constraints = solution.constraints,
+        production_lines = solution.production_lines,
+        quantity_of_machines_required = {},
+        solver_state = "ready",
+        solver_norm = solution.solver_norm,
+    }
+    -- The classification depends on the lines alone; the solve cycle's own
+    -- decisions (open / paper) belong to the solution's plan and stay behind.
+    local es = solution.essential
+    if es and not es.job then
+        shadow.essential = {
+            structure = es.structure, sides = es.sides, work = es.work,
+            shortage = es.shortage, surplus = es.surplus, derived = es.derived,
+        }
+    end
+    return shadow
+end
+
 ---The "without the markers" plan a solution still needs solved, or nil. A
 ---solution that allows a surplus or a purchase is compared with the plan it
 ---would have had without (manage/report.lua compare_with_surplus_baseline), so
@@ -674,25 +703,8 @@ function M.surplus_baseline_need(solution)
     end
     local baseline = solution.surplus_baseline
     if not baseline then
-        ---@type Solution
-        baseline = {
-            name = solution.name,
-            constraints = solution.constraints,
-            production_lines = solution.production_lines,
-            quantity_of_machines_required = {},
-            solver_state = "ready",
-            solver_norm = solution.solver_norm,
-            is_surplus_baseline = true,
-        }
-        -- The classification depends on the lines alone; the solve cycle's own
-        -- decisions (open / paper) belong to the marked plan and stay behind.
-        local es = solution.essential
-        if es and not es.job then
-            baseline.essential = {
-                structure = es.structure, sides = es.sides, work = es.work,
-                shortage = es.shortage, surplus = es.surplus, derived = es.derived,
-            }
-        end
+        baseline = shadow_of(solution)
+        baseline.is_surplus_baseline = true
         solution.surplus_baseline = baseline
     end
     if baseline.solver_state == "ready" or baseline.solver_state == "calculating" then
@@ -726,9 +738,111 @@ function M.settle_surplus_baseline(baseline)
     return true
 end
 
----The next solution to advance by one tick: any solution that needs solving,
----and only when there is none, the baseline of a solution that carries a marker
----(M.surplus_baseline_need; `is_surplus_baseline` tells the two apart).
+-- How many idle chains of one plan are probed. Each probe is a whole solve.
+local idle_probe_limit = 3
+
+---Ask for the plans that show what running the idle part of a finished plan
+---would cost (solver/idle_lines.lua): one per line named in `chain_ends`, the
+---same lines and constraints with that line forced to run a little, solved cold
+---by the pump once nothing else needs solving (M.idle_probe_need). The answers
+---land in Solution.idle_causes (M.settle_idle_probe).
+---
+---Called by whoever reads the reasons (manage/report.lua get_idle_reasons), so
+---a plan nobody looks at is never probed. Like the baseline of a marked plan,
+---the probes are dropped by the next forwerd_solve of the solution itself, and
+---so are their answers. A forced line is a recipe constraint added to a copy of
+---the constraint list (the constraints themselves are shared, read-only).
+---@param solution Solution
+---@param chain_ends TypedName[] Recipe names of the lines to force, in the order they matter.
+---@param reasons table<string, IdleReason> What idle_lines.explain said, for the level to force each at.
+function M.request_idle_probes(solution, chain_ends, reasons)
+    if solution.solver_state ~= "finished" or solution.idle_causes then return end
+    solution.idle_causes = {}
+    local probes = {}
+    for _, chain_end in ipairs(chain_ends) do
+        local reason = reasons[vk.material(chain_end)]
+        local level = reason and reason.probe_level
+        if level and #probes < idle_probe_limit then
+            local probe = shadow_of(solution)
+            -- The player's markers are part of the plan that is asked about.
+            probe.surplus_allowed = solution.surplus_allowed
+            probe.purchase_allowed = solution.purchase_allowed
+            probe.idle_probe_end = chain_end
+            probe.idle_probe_level = level
+            local constraints = {}
+            for i, constraint in ipairs(solution.constraints) do constraints[i] = constraint end
+            constraints[#constraints + 1] = {
+                type = chain_end.type, name = chain_end.name, quality = chain_end.quality,
+                limit_type = "lower", limit_amount_per_second = level,
+            }
+            probe.constraints = constraints
+            probes[#probes + 1] = probe
+        end
+    end
+    solution.idle_probes = probes
+end
+
+---The probe of a solution's idle lines that still needs solving, or nil.
+---@param solution Solution
+---@return Solution?
+function M.idle_probe_need(solution)
+    local probes = solution.idle_probes
+    if not probes or solution.solver_state ~= "finished" then return nil end
+    for _, probe in ipairs(probes) do
+        if probe.solver_state == "ready" or probe.solver_state == "calculating" then
+            return probe
+        end
+    end
+    return nil
+end
+
+---Read a probe that has settled and drop it: what forcing its line costs goes
+---to the probed solution's `idle_causes` under the line's recipe key (`false`
+---when the probe has no plan to compare, or gave the forcing up). Only that
+---answer is kept; the probe's Problem and variables go with it.
+---@param force_data ForceLocalData
+---@param probe Solution
+---@return boolean settled False while its solve is still running.
+function M.settle_idle_probe(force_data, probe)
+    if probe.solver_state == "ready" or probe.solver_state == "calculating" then
+        return false
+    end
+    -- The probed solution is the one that lists the probe (not looked up by
+    -- name: a solution can be renamed while its probe is solved). A probe that
+    -- nobody lists is an orphan: its plan was solved again in the meantime.
+    local solution, index = nil, nil
+    for _, candidate in pairs(force_data.solutions) do
+        for i, listed in ipairs(candidate.idle_probes or {}) do
+            if listed == probe then solution, index = candidate, i end
+        end
+    end
+    if not solution or not index then return true end
+    table.remove(solution.idle_probes, index)
+
+    local chain_end = assert(probe.idle_probe_end)
+    local cause = nil
+    if solution.solver_state == "finished" and probe.solver_state == "finished"
+        and solution.problem and solution.raw_variables and probe.problem and probe.raw_variables then
+        local lines = M.to_normalized_production_lines(solution.production_lines, force_data.research_bonuses)
+        cause = idle_lines.compare(lines, create_problem.create_temperature_bridges(lines), solution.constraints, {
+            machines = solution.quantity_of_machines_required,
+            primals = solution.problem.primals, x = solution.raw_variables.x,
+        }, {
+            machines = probe.quantity_of_machines_required,
+            primals = probe.problem.primals, x = probe.raw_variables.x,
+        }, chain_end, assert(probe.idle_probe_level))
+    end
+    local causes = solution.idle_causes or {}
+    causes[vk.material(chain_end)] = cause or false
+    solution.idle_causes = causes
+    return true
+end
+
+---The next solution to advance by one tick: any solution that needs solving;
+---only when there is none, the baseline of a solution that carries a marker
+---(M.surplus_baseline_need; `is_surplus_baseline` tells the two apart); and
+---only when there is none of those either, a probe of a plan's idle lines
+---(M.idle_probe_need; `idle_probe_end` is set on it).
 ---@return ForceLocalData?
 ---@return Solution?
 function M.find_the_need_for_solve()
@@ -757,6 +871,17 @@ function M.find_the_need_for_solve()
             end
         end
     end
+    for _, force in pairs(game.forces) do
+        local force_data = storage.forces[force.index]
+        if force_data then
+            for _, solution in pairs(force_data.solutions) do
+                local probe = M.idle_probe_need(solution)
+                if probe then
+                    return force_data, probe
+                end
+            end
+        end
+    end
     return nil, nil
 end
 
@@ -767,9 +892,12 @@ function M.forwerd_solve(force_data, solution)
     local bonuses = force_data.research_bonuses
 
     -- The plan is about to change, so the one it was compared with is stale,
-    -- and so is what was read off it (manage/report.lua get_idle_reasons).
+    -- and so is what was read off it (manage/report.lua get_idle_reasons) and
+    -- what was being asked about it (M.request_idle_probes).
     solution.surplus_baseline = nil
     solution.idle_reasons = nil
+    solution.idle_probes = nil
+    solution.idle_causes = nil
 
     -- Normalized lines are needed by create_problem on a "ready" rebuild and by
     -- the two-pass diagnose below. Compute lazily and share the result so a tick

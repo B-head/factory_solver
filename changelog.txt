@@ -63,8 +63,13 @@ Date: ????
       constraint holds it at zero; its product is used, but other lines or
       the outside supply it; or nothing that runs uses its products and no
       constraint asks for them. In the last case the tooltip also names the
-      lines that would use them, and where the plan leaves a material over
-      instead of working it up, at this line or earlier in the chain.
+      lines that would use them. Where the plan leaves a material over
+      instead of working it up, it says what makes running on the dearer
+      choice: a moment after the plan, a second plan is computed in which
+      the end of the idle chain is made to run a little, and the tooltip
+      lists what that takes more of for each unit of the leftover used up --
+      materials bought from outside, other leftovers, machines -- and how
+      many times dearer the solver prices that than the leftover itself.
   Changes:
     - New solutions are solved by the "Structural (essential set)" norm
       instead of "Legacy", and so are solutions imported from Factory

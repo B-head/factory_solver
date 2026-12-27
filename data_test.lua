@@ -1353,6 +1353,75 @@ if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2
     })
 end
 
+-- 8e3e. Idle chain behind a leftover -- what the "why does this line run no
+--      machines" tooltip probes (solver/idle_lines.lua M.compare, manage/pre_solve.lua
+--      M.request_idle_probes). Shape:
+--        crush:    1 iron-ore                        -> 1 iron-plate     (the target: use the ore up)
+--        react:    1 iron-plate + 4 copper-plate     -> 10 iron-gear-wheel
+--        recover:  10 iron-gear-wheel                -> 1 copper-plate + 1 iron-stick
+--        pack:     1 iron-stick                      -> 1 copper-cable
+--      `recover` gives back one of the four copper plates `react` takes, so
+--      working an iron plate up means buying three copper plates, which the
+--      essential norm prices as makeup -- far above leaving the iron plate over.
+--      The plan crushes the ore and stops; react, recover and pack run no
+--      machines, and the probe of that chain names the copper plates. Mirrors
+--      tests/cases/idle_lines.lua (catalyst_chain); driven through the GUI by
+--      tests/gui/idle_cause.lua.
+if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"]
+    and raw.item and raw.item["iron-ore"] and raw.item["iron-plate"] and raw.item["copper-plate"]
+    and raw.item["iron-gear-wheel"] and raw.item["iron-stick"] and raw.item["copper-cable"] then
+    local idle_machine = table.deepcopy(raw["assembling-machine"]["assembling-machine-2"])
+    idle_machine.name = "fs-test-idle-machine"
+    idle_machine.localised_name = "fs-test-idle-machine"
+    idle_machine.minable = nil
+    idle_machine.next_upgrade = nil
+    idle_machine.placeable_by = nil
+    idle_machine.crafting_categories = { "fs-test-idle-cat" }
+    extend_test({
+        { type = "recipe-category", name = "fs-test-idle-cat" },
+        idle_machine,
+        with_categories({
+            type = "recipe",
+            name = "fs-test-idle-crush",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-ore", amount = 1 } },
+            results = { { type = "item", name = "iron-plate", amount = 1 } },
+        }, { "fs-test-idle-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-idle-react",
+            enabled = true,
+            energy_required = 1,
+            ingredients = {
+                { type = "item", name = "iron-plate", amount = 1 },
+                { type = "item", name = "copper-plate", amount = 4 },
+            },
+            results = { { type = "item", name = "iron-gear-wheel", amount = 10 } },
+        }, { "fs-test-idle-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-idle-recover",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-gear-wheel", amount = 10 } },
+            results = {
+                { type = "item", name = "copper-plate", amount = 1 },
+                { type = "item", name = "iron-stick", amount = 1 },
+            },
+            main_product = "iron-stick",
+        }, { "fs-test-idle-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-idle-pack",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-stick", amount = 1 } },
+            results = { { type = "item", name = "copper-cable", amount = 1 } },
+        }, { "fs-test-idle-cat" }),
+    })
+end
+
 -- 8e4. Producible-import loop -- the cascade's Vp stage (the producible-import
 --      tier; manage/pre_solve.lua M.cascade_step -> solver/cascade.lua). Shape:
 --        make:  2000 stone        -> 1 electronic-circuit   (M, the intermediate)

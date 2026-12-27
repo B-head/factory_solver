@@ -5,6 +5,7 @@ local save = require "manage/save"
 local tn = require "manage/typed_name"
 local cp = require "solver/create_problem"
 local idle_lines = require "solver/idle_lines"
+local vk = require "solver/var_key"
 
 local M = {}
 
@@ -352,6 +353,11 @@ end
 ---The answer is kept on the solution (Solution.idle_reasons) because every row
 ---of the production table asks for its own line: the first asks for all of
 ---them. pre_solve.forwerd_solve drops it with the plan it was read off.
+---
+---Where the plan lets material out unused in front of idle lines, the flows do
+---not say what makes working it up the dearer choice. The first read therefore
+---also asks for a probe of each such chain (pre_solve.request_idle_probes); the
+---answers arrive later, see M.get_idle_cause.
 ---@param bonuses ResearchBonuses
 ---@param solution Solution
 ---@return table<string, IdleReason>? reasons nil while there is no finished plan.
@@ -365,8 +371,44 @@ function M.get_idle_reasons(bonuses, solution)
         reasons = idle_lines.explain(lines, cp.create_temperature_bridges(lines),
             solution.quantity_of_machines_required, solution.constraints, solution.inactive_recipe_variables)
         solution.idle_reasons = reasons
+
+        -- The ends of the idle chains a leftover sits in front of, in line order.
+        local chain_ends, seen = {}, {}
+        for _, line in ipairs(lines) do
+            local reason = reasons[vk.material(line.recipe_typed_name)]
+            local chain_end = reason and reason.chain_end
+            if reason and chain_end and ((reason.leftover and #reason.leftover > 0)
+                    or (reason.stops and #reason.stops > 0)) then
+                local key = vk.material(chain_end)
+                if not seen[key] then
+                    seen[key] = true
+                    chain_ends[#chain_ends + 1] = chain_end
+                end
+            end
+        end
+        pre_solve.request_idle_probes(solution, chain_ends, reasons)
     end
     return reasons
+end
+
+---What running the idle chain a line belongs to would cost, as the probe of
+---that chain found it (solver/idle_lines.lua M.compare).
+---@param solution Solution
+---@param reason IdleReason The line's own reason, from M.get_idle_reasons.
+---@return "ready"|"calculating"|"none" status "none": the chain is not probed, or its probe gave no answer.
+---@return IdleCause? cause Set on "ready".
+function M.get_idle_cause(solution, reason)
+    local chain_end = reason.chain_end
+    if not chain_end or not solution.idle_causes then return "none", nil end
+    local key = vk.material(chain_end)
+    local cause = solution.idle_causes[key]
+    if cause then return "ready", cause end
+    if cause == nil then
+        for _, probe in ipairs(solution.idle_probes or {}) do
+            if vk.material(probe.idle_probe_end) == key then return "calculating", nil end
+        end
+    end
+    return "none", nil
 end
 
 ---Every material the production lines make, once each in line order: what the

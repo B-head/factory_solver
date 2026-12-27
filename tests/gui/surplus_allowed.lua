@@ -50,6 +50,8 @@ local ok, err = pcall(function()
             local event_name = "on_calculation_changed"
             if next_solution.is_surplus_baseline then
                 event_name = pre_solve.settle_surplus_baseline(next_solution) and "on_surplus_baseline_settled" or nil
+            elseif next_solution.idle_probe_end then
+                event_name = pre_solve.settle_idle_probe(force_data, next_solution) and "on_idle_cause_settled" or nil
             end
             for _, root in pairs({ window, screen.factory_solver_surplus_allowed_picker }) do
                 if event_name then fs_util.dispatch_to_subtree(root, event_name) end

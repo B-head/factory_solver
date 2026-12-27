@@ -35,6 +35,16 @@
 --   missing Its ingredients that do not flow, each with the idle lines that
 --           make it.
 --
+-- None of that says WHY the plan prefers the leftover: the line that would take
+-- a leftover is where the plan stops, not the reason it stops. The reason sits
+-- somewhere down the chain (a material that has to be bought, a by-product
+-- that piles up, machines), and only a second plan shows it. So a "no_use"
+-- line also names its `chain_end`, the idle line its products lead to in the
+-- end, with the level at which a probe should force that line to run
+-- (`probe_level`, on the end's own reason); M.compare then sets the forced plan
+-- against the real one, item by item at the solver's prices. Driving that
+-- second solve is manage/pre_solve.lua's business (M.idle_probe_need).
+--
 -- A material "flows" when a running line makes or takes it, temperature
 -- bridges included. A raw input (no placed line makes it) is always at hand.
 --
@@ -59,6 +69,8 @@ local M = {}
 ---@field leftover TypedName[]? "no_use": ingredients of the line that the plan lets out unused.
 ---@field stops IdleReasonMaterial[]? "no_use": what the plan lets out unused at the idle lines this one waits for.
 ---@field missing IdleReasonMaterial[]? Ingredients of the line that do not flow. nil for "disconnected" and "limited".
+---@field chain_end TypedName? "no_use": recipe name of the idle line the products of this one lead to in the end (itself when nothing idle takes them; for idle lines that only lead back to each other, the one of them placed last).
+---@field probe_level number? "no_use" and "other_supply": the machine count a probe forces on the line, a small share (PROBE_SHARE) of the plan's scale. nil when the plan or the line has no flow to scale by.
 
 -- A flow is noise when it is this share of the plan's largest flow or less
 -- (the interior-point solver leaves a variable that is zero at the optimum at
@@ -66,6 +78,20 @@ local M = {}
 -- the totals use for a material (manage/number_format.lua is_residual_gross
 -- with fs_util.tolerance).
 local RELATIVE_FLOOR = 10 ^ -7
+
+-- A probe forces the end of an idle chain to move this share of the plan's
+-- largest flow: far above the solver's residue (the differences are read to
+-- three digits or more), and small enough that the leftover it works on is
+-- usually not used up, so the plan changes in proportion and nowhere else.
+local PROBE_SHARE = 10 ^ -2
+
+-- An item of a comparison is left out when its cost is this share of the
+-- dearest one or less.
+local COMPARE_SHARE = 10 ^ -2
+
+-- A probe that moved its line by this share of the forced level or less gave
+-- the forcing up (the level is a lower limit it can miss at the target price).
+local PROBE_MOVED = 10 ^ -3
 
 ---@param line NormalizedProductionLine
 ---@return NormalizedAmount[]
@@ -86,7 +112,7 @@ local function ingredients_of(line)
     return list
 end
 
----@param amount NormalizedAmount
+---@param amount NormalizedAmount|Constraint
 ---@return TypedName
 local function to_typed_name(amount)
     return tn.create_typed_name(amount.type, amount.name, amount.quality,
@@ -410,7 +436,242 @@ function M.explain(lines, bridges, machines, constraints, inactive)
 
         ::continue::
     end
+
+    -- Where each "no_use" line leads: down the idle takers to a line that no
+    -- idle line takes from. Breadth first, so the nearest end is the one named.
+    -- Idle lines that only lead back to each other (a loop standing still) have
+    -- no such end; the one of them placed last stands for all, so that every
+    -- line of the loop names the same one.
+    ---@type table<IdleColumn, IdleColumn[]>
+    local down = {}
+    ---@param column IdleColumn
+    ---@return IdleColumn[]
+    local function idle_takers_of(column)
+        local list = down[column]
+        if not list then
+            list = {}
+            local seen = { [column] = true }
+            for _, out in ipairs(column.outs) do
+                for _, taker in ipairs(idle_lines_taking(out.key)) do
+                    local reason = reasons[taker.key]
+                    -- A line the build left out, or one a constraint shuts, cannot be made to run.
+                    if not seen[taker] and reason and reason.kind ~= "disconnected" and reason.kind ~= "limited" then
+                        seen[taker] = true
+                        list[#list + 1] = taker
+                    end
+                end
+            end
+            down[column] = list
+        end
+        return list
+    end
+    ---@type table<IdleColumn, integer>
+    local placed_at = {}
+    for i, column in ipairs(columns) do placed_at[column] = i end
+    for _, column in ipairs(columns) do
+        local reason = reasons[column.key]
+        if reason and reason.kind == "no_use" then
+            local seen, queue = { [column] = true }, { column }
+            local i, chain_end = 1, nil
+            while i <= #queue and not chain_end do
+                local takers_here = idle_takers_of(queue[i])
+                if #takers_here == 0 then chain_end = queue[i] end
+                for _, taker in ipairs(takers_here) do
+                    if not seen[taker] then
+                        seen[taker] = true
+                        queue[#queue + 1] = taker
+                    end
+                end
+                i = i + 1
+            end
+            if not chain_end then
+                chain_end = column
+                for _, reached in ipairs(queue) do
+                    if placed_at[reached] > placed_at[chain_end] then chain_end = reached end
+                end
+            end
+            reason.chain_end = chain_end.line.recipe_typed_name
+        end
+    end
+    -- How hard a probe pushes a line: its largest flow at PROBE_SHARE of the plan's.
+    for _, column in ipairs(columns) do
+        local reason = reasons[column.key]
+        if reason and (reason.kind == "no_use" or reason.kind == "other_supply") then
+            local flow = 0
+            for _, out in ipairs(column.outs) do flow = math.max(flow, out.amount.amount_per_second) end
+            for _, into in ipairs(column.ins) do flow = math.max(flow, into.amount.amount_per_second) end
+            if flow > 0 and largest > 0 then reason.probe_level = PROBE_SHARE * largest / flow end
+        end
+    end
     return reasons
+end
+
+---@class IdlePlan  One solved plan, as M.compare reads it.
+---@field machines table<string, number> Solved amount per recipe key, bridges included.
+---@field primals table<string, Primal> Problem.primals of the solve the plan came out of.
+---@field x table<string, number> Its primal values (PackedVariables.x).
+
+---@class IdleCauseItem
+---@field kind "makeup"|"import"|"surplus"|"machines"|"target" What there is more of: a material the placed lines make, brought in from outside on top ("makeup"); a raw input brought in ("import"); a material let out unused ("surplus"); machines; or a constraint missed ("target").
+---@field typed_name TypedName? The material, or what the missed constraint is on. nil for "machines".
+---@field amount number How much more per second, read off the flows. Negative = less. 0 for "machines" and "target", which are named without a figure.
+---@field cost number What that adds to the plan's price, in the solver's own units. Negative = saves.
+
+---@class IdleCause
+---@field chain_end TypedName Recipe name of the line the probe forced to run.
+---@field saved IdleCauseItem? The leftover the forced plan works up: the "surplus" item it saves most on. nil when its largest saving is something else, or nothing.
+---@field saves_nothing boolean Without `saved`: the forced plan saves nothing to speak of anywhere (COMPARE_SHARE of what it adds, or less). False when it does save on something that is no leftover.
+---@field added IdleCauseItem[] What it costs more for, dearest first, at most three; items far below the dearest are left out.
+---@field ratio number? `saved` only: total added price over total saved price.
+
+---Set a plan in which one idle line was forced to run (the probe) against the
+---plan as it is, and say what running that line costs: which materials have to
+---be brought in, which pile up, whether it takes machines or a target -- each
+---weighed at the price the solver puts on it, since that price is why the plan
+---stands still. Amounts are read off the flows of the two plans; prices are
+---the real plan's own objective terms, applied to both (the two solves can end
+---under different price lists, and one list is what makes them comparable).
+---
+---The forcing itself is a lower limit the probe may miss at a price. What it
+---pays for missing it is no cost of running the line and is left out; a probe
+---that hardly moved the line at all has nothing to say.
+---@param lines NormalizedProductionLine[]
+---@param bridges NormalizedProductionLine[]
+---@param constraints Constraint[] The real plan's.
+---@param actual IdlePlan
+---@param probe IdlePlan
+---@param chain_end TypedName Recipe name of the forced line.
+---@param level number The machine count the probe was to force on it.
+---@return IdleCause? cause nil when the probe says nothing: the line did not move, or the forced plan is no dearer.
+function M.compare(lines, bridges, constraints, actual, probe, chain_end, level)
+    local end_key = vk.material(chain_end)
+    local moved = (probe.machines[end_key] or 0) - (actual.machines[end_key] or 0)
+    if not (moved > PROBE_MOVED * level) then return nil end
+
+    ---@type table<string, TypedName>
+    local typed_names = {}
+    for _, constraint in ipairs(constraints) do
+        typed_names[vk.material(constraint)] = to_typed_name(constraint)
+    end
+
+    -- What each plan takes from and lets out to the outside, per material.
+    ---@param plan IdlePlan
+    ---@return table<string, number> net Made less taken, per material key.
+    ---@return number largest The plan's largest flow.
+    local function flows_of(plan)
+        local net, largest = {}, 0
+        for _, list in ipairs({ lines, bridges }) do
+            for _, line in ipairs(list) do
+                local amount = plan.machines[vk.material(line.recipe_typed_name)] or 0
+                for _, product in ipairs(products_of(line)) do
+                    local key = vk.material(product)
+                    typed_names[key] = typed_names[key] or to_typed_name(product)
+                    net[key] = (net[key] or 0) + amount * product.amount_per_second
+                    largest = math.max(largest, amount * product.amount_per_second)
+                end
+                for _, ingredient in ipairs(ingredients_of(line)) do
+                    local key = vk.material(ingredient)
+                    typed_names[key] = typed_names[key] or to_typed_name(ingredient)
+                    net[key] = (net[key] or 0) - amount * ingredient.amount_per_second
+                    largest = math.max(largest, amount * ingredient.amount_per_second)
+                end
+            end
+        end
+        return net, largest
+    end
+
+    local groups = { "makeup", "import", "surplus", "machines", "target" }
+    local group_of = {
+        shortage_source = "makeup", initial_source = "import",
+        surplus_sink = "surplus", final_sink = "surplus",
+        recipe = "machines", bridge = "machines",
+        elastic = "target", headroom = "target",
+    }
+    -- What each plan pays, per class and material, at the real plan's prices.
+    ---@param plan IdlePlan
+    ---@return table<string, table<string, number>> price By kind of item, then material key ("" for machines).
+    local function prices_of(plan)
+        local price = {}
+        for _, group in ipairs(groups) do price[group] = {} end
+        for key, primal in pairs(plan.primals) do
+            local group = group_of[primal.kind]
+            -- The forcing is the probe's own; missing it is not a cost of running the line.
+            if group and not (group == "target" and primal.material == end_key) then
+                local material = group == "machines" and "" or primal.material or ""
+                local cost = (actual.primals[key] or primal).cost
+                price[group][material] = (price[group][material] or 0) + cost * (plan.x[key] or 0)
+            end
+        end
+        return price
+    end
+
+    local net_a, largest = flows_of(actual)
+    local net_b = flows_of(probe)
+    local price_a, price_b = prices_of(actual), prices_of(probe)
+    local floor = RELATIVE_FLOOR * largest
+
+    ---@type IdleCauseItem[]
+    local items = {}
+    for _, group in ipairs(groups) do
+        local keys, seen = {}, {}
+        for key in pairs(price_a[group]) do
+            seen[key] = true
+            keys[#keys + 1] = key
+        end
+        for key in pairs(price_b[group]) do
+            if not seen[key] then keys[#keys + 1] = key end
+        end
+        table.sort(keys)
+        for _, key in ipairs(keys) do
+            local amount = 0
+            if group == "makeup" or group == "import" then
+                amount = math.max(0, -(net_b[key] or 0)) - math.max(0, -(net_a[key] or 0))
+            elseif group == "surplus" then
+                amount = math.max(0, net_b[key] or 0) - math.max(0, net_a[key] or 0)
+            end
+            items[#items + 1] = {
+                kind = group, typed_name = typed_names[key], amount = amount,
+                cost = (price_b[group][key] or 0) - (price_a[group][key] or 0),
+            }
+        end
+    end
+    -- Dearest first. The order is total (kind and name break ties), so every
+    -- machine reads the same list off the same pair of plans.
+    table.sort(items, function(a, b)
+        if a.cost ~= b.cost then return a.cost > b.cost end
+        if a.kind ~= b.kind then return a.kind < b.kind end
+        local a_key = a.typed_name and vk.material(a.typed_name) or ""
+        local b_key = b.typed_name and vk.material(b.typed_name) or ""
+        return a_key < b_key
+    end)
+
+    local added, saved = 0, 0
+    for _, item in ipairs(items) do
+        if item.cost > 0 then added = added + item.cost else saved = saved - item.cost end
+    end
+    if not (added > saved) then return nil end
+
+    ---@type IdleCause
+    local cause = { chain_end = chain_end, added = {}, saves_nothing = false }
+    local dearest = items[1].cost
+    for _, item in ipairs(items) do
+        -- A material is named only where the flows show the change the price is for.
+        local shown = item.kind == "machines" or item.kind == "target" or item.amount > floor
+        if #cause.added < 3 and shown and item.cost > COMPARE_SHARE * dearest then
+            cause.added[#cause.added + 1] = item
+        end
+    end
+    if #cause.added == 0 then return nil end
+    -- The leftover the chain would work up is as a rule worth far less than
+    -- what working it up costs, so it is told by its flow, not by its share.
+    local cheapest = items[#items]
+    if cheapest.cost < 0 and cheapest.kind == "surplus" and cheapest.amount < -floor then
+        cause.saved = cheapest
+        cause.ratio = added / saved
+    else
+        cause.saves_nothing = saved <= COMPARE_SHARE * added
+    end
+    return cause
 end
 
 return M
