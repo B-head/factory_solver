@@ -5,7 +5,8 @@
 # either interactively (a REPL) or one-shot (-Command). Handy for probing
 # prototype names, inspecting `storage`, trying `remote.call`s, and reading the
 # log, without writing a fixture. It reuses the smoke harness's plumbing:
-# factorioPath from .vscode/settings.json, modsPath from .vscode/launch.json
+# factorioPath from .vscode/settings.json, the mods directory from
+# .vscode/launch.json (factorioArgs' --mod-directory, or the older modsPath)
 # (with the worktree fallback), the per-run run workspace (scratch mods dir +
 # isolated write-data; the shared mod-list.json and %APPDATA%\Factorio are
 # never touched), and the Source RCON client. The boot banner prints the RCON
