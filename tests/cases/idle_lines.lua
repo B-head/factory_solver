@@ -347,6 +347,28 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
+    name = "flows are compared on the solver's scale: heat in joules does not make an item line idle",
+    run = function()
+        -- A reactor line moves a gigajoule a second next to a line that moves
+        -- a quarter of an item; on the raw numbers the second would be noise.
+        local lines = {
+            line("burn", { { type = "virtual_material", name = "<heat>", quality = "normal", amount_per_second = 1e9 } },
+                { item("cell", 0.25) }),
+            line("crush", { item("cell", 0.25) }, { item("ore", 1) }),
+            line("pack", { item("crate", 1) }, { item("cell", 1) }),
+        }
+        local machines = { [recipe("burn")] = 1, [recipe("crush")] = 1, [recipe("pack")] = 0 }
+        local reasons = idle_lines.explain(lines, {}, machines, { constraint("ore", "lower", 1) }, {})
+        harness.assert_true(reasons[recipe("crush")] == nil, "crush runs")
+        harness.assert_true(reasons[recipe("burn")] == nil, "burn runs")
+        harness.assert_eq(reasons[recipe("pack")].kind, "no_use", "pack stands still")
+        -- The probe level is a share of the scale, heat weighed like the solver weighs it:
+        -- 1e9 J/s is 1e4 units, pack moves 1 a machine.
+        harness.assert_near(reasons[recipe("pack")].probe_level, 100, 1e-6, "pack: probe level")
+    end,
+})
+
+table.insert(cases, {
     name = "an idle chain names its end, and how hard a probe pushes it",
     run = function()
         local lines = chain()
@@ -447,6 +469,19 @@ table.insert(cases, {
         harness.assert_near(cause.added[1].cost, 18000, 1e-6, "at the real plan's price, not the probe's")
         harness.assert_near(cause.ratio, (18000 + 0.15) / 100, 1e-6, "the forcing it missed is not part of the price")
         harness.assert_eq(cause.saves_nothing, false, "saves_nothing")
+        harness.assert_eq(cause.exhausted, nil, "nine tenths of the cells are still left")
+
+        -- A probe that pushed hard enough to use the cells up is marked.
+        local hard = {
+            machines = { [recipe("crush")] = 1, [recipe("react")] = 0.95, [recipe("recover")] = 0.95, [recipe("pack")] = 0.95 },
+            primals = actual.primals,
+            x = {
+                [recipe("crush")] = 1, [recipe("react")] = 0.95, [recipe("recover")] = 0.95, [recipe("pack")] = 0.95,
+                [vk.surplus_sink(cell)] = 0.05, [vk.shortage_source(catalyst)] = 2.85, [vk.final_sink(trophy)] = 0.95,
+            },
+        }
+        harness.assert_eq(assert(idle_lines.compare(lines, {}, constraints, actual, hard, chain_end, 0.95)).exhausted, true,
+            "the leftover is used up")
 
         -- A probe that gave the forcing up says nothing.
         local still = { machines = { [recipe("crush")] = 1, [recipe("pack")] = 1e-6 }, primals = actual.primals, x = actual.x }
@@ -568,6 +603,47 @@ table.insert(cases, {
                 harness.assert_eq(solution.idle_causes, nil, norm .. ": causes dropped")
             end)
         end
+    end,
+})
+
+table.insert(cases, {
+    name = "the probe of an idle chain: one that uses the leftover up is repeated at a lower level",
+    run = function()
+        -- Beside the catalyst chain the plan moves a thousand units of mud a
+        -- second, so a hundredth of its scale is ten machines of `pack` -- ten
+        -- times what the leftover cells can feed. Two probes use the cells up;
+        -- the third, at a hundredth of the first, reads true.
+        local lines = catalyst_chain()
+        lines[#lines + 1] = line("pump", { item("slurry", 1000) }, { item("mud", 1000) })
+        local solution = new_solution(lines, "essential")
+        solution.constraints[2] = constraint("mud", "lower", 1000)
+        local force_data = { research_bonuses = nil, solutions = { [solution.name] = solution } }
+        with_lines(lines, function()
+            pump(force_data, solution)
+            local reasons = assert(report.get_idle_reasons({}, solution))
+            harness.assert_near(reasons[recipe("pack")].probe_level, 10, 1e-3, "the first probe forces ten machines")
+            local solved, levels = 0, {}
+            while true do
+                local probe = pre_solve.idle_probe_need(solution)
+                if not probe then break end
+                levels[#levels + 1] = probe.idle_probe_level
+                pump(force_data, probe)
+                pre_solve.settle_idle_probe(force_data, probe)
+                harness.assert_eq(report.get_idle_cause(solution, reasons[recipe("react")]),
+                    pre_solve.idle_probe_need(solution) and "calculating" or "ready", "status after probe " .. #levels)
+                solved = solved + 1
+                assert(solved <= 10, "the probe is repeated without end")
+            end
+            harness.assert_eq(solved, 3, "three probes")
+            harness.assert_near(levels[2], 1, 1e-4, "the second at a tenth")
+            harness.assert_near(levels[3], 0.1, 1e-5, "the third at a hundredth")
+            local status, cause = report.get_idle_cause(solution, reasons[recipe("react")])
+            harness.assert_eq(status, "ready", "status")
+            cause = assert(cause)
+            harness.assert_eq(cause.exhausted, nil, "the last probe left cells over")
+            harness.assert_eq(cause.saved.typed_name.name, "cell", "the leftover")
+            harness.assert_near(cause.added[1].amount / -cause.saved.amount, 3, 1e-3, "three catalysts for every cell")
+        end)
     end,
 })
 

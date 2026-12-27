@@ -51,6 +51,7 @@
 -- Pure: lines, bridges, machine counts and targets in, plain tables out.
 
 local tn = require "manage/typed_name"
+local create_problem = require "solver/create_problem"
 local vk = require "solver/var_key"
 
 local M = {}
@@ -72,7 +73,8 @@ local M = {}
 ---@field chain_end TypedName? "no_use": recipe name of the idle line the products of this one lead to in the end (itself when nothing idle takes them; for idle lines that only lead back to each other, the one of them placed last).
 ---@field probe_level number? "no_use" and "other_supply": the machine count a probe forces on the line, a small share (PROBE_SHARE) of the plan's scale. nil when the plan or the line has no flow to scale by.
 
--- A flow is noise when it is this share of the plan's largest flow or less
+-- A flow is noise when it is this share of the plan's largest flow or less,
+-- both on the solver's scale (rate below)
 -- (the interior-point solver leaves a variable that is zero at the optimum at
 -- about 1e-9 of the scale, never at an exact zero). The same relative floor
 -- the totals use for a material (manage/number_format.lua is_residual_gross
@@ -88,6 +90,9 @@ local PROBE_SHARE = 10 ^ -2
 -- An item of a comparison is left out when its cost is this share of the
 -- dearest one or less.
 local COMPARE_SHARE = 10 ^ -2
+
+-- A probe that used up this share of the leftover or more pushed too hard.
+local PROBE_EXHAUSTED = 0.9
 
 -- A probe that moved its line by this share of the forced level or less gave
 -- the forcing up (the level is a lower limit it can miss at the target price).
@@ -110,6 +115,17 @@ local function ingredients_of(line)
     for _, amount in ipairs(line.ingredients) do list[#list + 1] = amount end
     if line.fuel_ingredient then list[#list + 1] = line.fuel_ingredient end
     return list
+end
+
+---What one machine moves of a material, on the scale the solver weighs every
+---kind of material on (create_problem.amount_weight_of): a unit of a fluid is
+---a tenth of an item's, and heat is counted in joules. Flows of different
+---materials are only ever compared on this scale -- on the raw numbers a
+---running reactor's heat would make every other line of the plan look idle.
+---@param amount NormalizedAmount
+---@return number
+local function rate(amount)
+    return amount.amount_per_second / create_problem.amount_weight_of(amount)
 end
 
 ---@param amount NormalizedAmount|Constraint
@@ -152,11 +168,11 @@ function M.explain(lines, bridges, machines, constraints, inactive)
         local column = { key = key, line = line, amount = amount, outs = {}, ins = {}, is_bridge = is_bridge, runs = false }
         for _, product in ipairs(products_of(line)) do
             column.outs[#column.outs + 1] = { key = vk.material(product), amount = product }
-            largest = math.max(largest, amount * product.amount_per_second)
+            largest = math.max(largest, amount * rate(product))
         end
         for _, ingredient in ipairs(ingredients_of(line)) do
             column.ins[#column.ins + 1] = { key = vk.material(ingredient), amount = ingredient }
-            largest = math.max(largest, amount * ingredient.amount_per_second)
+            largest = math.max(largest, amount * rate(ingredient))
         end
         columns[#columns + 1] = column
     end
@@ -169,8 +185,8 @@ function M.explain(lines, bridges, machines, constraints, inactive)
     local floor = RELATIVE_FLOOR * largest
     for _, column in ipairs(columns) do
         local flow = 0
-        for _, out in ipairs(column.outs) do flow = math.max(flow, column.amount * out.amount.amount_per_second) end
-        for _, into in ipairs(column.ins) do flow = math.max(flow, column.amount * into.amount.amount_per_second) end
+        for _, out in ipairs(column.outs) do flow = math.max(flow, column.amount * rate(out.amount)) end
+        for _, into in ipairs(column.ins) do flow = math.max(flow, column.amount * rate(into.amount)) end
         column.runs = flow > floor
     end
 
@@ -182,12 +198,12 @@ function M.explain(lines, bridges, machines, constraints, inactive)
         for _, out in ipairs(column.outs) do
             makers[out.key] = makers[out.key] or {}
             table.insert(makers[out.key], column)
-            if column.runs then made[out.key] = (made[out.key] or 0) + column.amount * out.amount.amount_per_second end
+            if column.runs then made[out.key] = (made[out.key] or 0) + column.amount * rate(out.amount) end
         end
         for _, into in ipairs(column.ins) do
             takers[into.key] = takers[into.key] or {}
             table.insert(takers[into.key], column)
-            if column.runs then taken[into.key] = (taken[into.key] or 0) + column.amount * into.amount.amount_per_second end
+            if column.runs then taken[into.key] = (taken[into.key] or 0) + column.amount * rate(into.amount) end
         end
     end
 
@@ -498,8 +514,8 @@ function M.explain(lines, bridges, machines, constraints, inactive)
         local reason = reasons[column.key]
         if reason and (reason.kind == "no_use" or reason.kind == "other_supply") then
             local flow = 0
-            for _, out in ipairs(column.outs) do flow = math.max(flow, out.amount.amount_per_second) end
-            for _, into in ipairs(column.ins) do flow = math.max(flow, into.amount.amount_per_second) end
+            for _, out in ipairs(column.outs) do flow = math.max(flow, rate(out.amount)) end
+            for _, into in ipairs(column.ins) do flow = math.max(flow, rate(into.amount)) end
             if flow > 0 and largest > 0 then reason.probe_level = PROBE_SHARE * largest / flow end
         end
     end
@@ -523,6 +539,7 @@ end
 ---@field saves_nothing boolean Without `saved`: the forced plan saves nothing to speak of anywhere (COMPARE_SHARE of what it adds, or less). False when it does save on something that is no leftover.
 ---@field added IdleCauseItem[] What it costs more for, dearest first, at most three; items far below the dearest are left out.
 ---@field ratio number? `saved` only: total added price over total saved price.
+---@field exhausted boolean? `saved` only: the forced plan used the leftover up (PROBE_EXHAUSTED of it or more), so part of what it took is the price of running the chain beyond the leftover, not of working the leftover up. A probe at a lower level reads true.
 
 ---Set a plan in which one idle line was forced to run (the probe) against the
 ---plan as it is, and say what running that line costs: which materials have to
@@ -557,7 +574,7 @@ function M.compare(lines, bridges, constraints, actual, probe, chain_end, level)
     -- What each plan takes from and lets out to the outside, per material.
     ---@param plan IdlePlan
     ---@return table<string, number> net Made less taken, per material key.
-    ---@return number largest The plan's largest flow.
+    ---@return number largest The plan's largest flow, on the solver's scale (rate).
     local function flows_of(plan)
         local net, largest = {}, 0
         for _, list in ipairs({ lines, bridges }) do
@@ -567,13 +584,13 @@ function M.compare(lines, bridges, constraints, actual, probe, chain_end, level)
                     local key = vk.material(product)
                     typed_names[key] = typed_names[key] or to_typed_name(product)
                     net[key] = (net[key] or 0) + amount * product.amount_per_second
-                    largest = math.max(largest, amount * product.amount_per_second)
+                    largest = math.max(largest, amount * rate(product))
                 end
                 for _, ingredient in ipairs(ingredients_of(line)) do
                     local key = vk.material(ingredient)
                     typed_names[key] = typed_names[key] or to_typed_name(ingredient)
                     net[key] = (net[key] or 0) - amount * ingredient.amount_per_second
-                    largest = math.max(largest, amount * ingredient.amount_per_second)
+                    largest = math.max(largest, amount * rate(ingredient))
                 end
             end
         end
@@ -609,6 +626,12 @@ function M.compare(lines, bridges, constraints, actual, probe, chain_end, level)
     local net_b = flows_of(probe)
     local price_a, price_b = prices_of(actual), prices_of(probe)
     local floor = RELATIVE_FLOOR * largest
+    ---An item's change of flow on the solver's scale.
+    ---@param item IdleCauseItem
+    ---@return number
+    local function weighed(item)
+        return item.typed_name and item.amount / create_problem.amount_weight_of(item.typed_name) or 0
+    end
 
     ---@type IdleCauseItem[]
     local items = {}
@@ -656,7 +679,7 @@ function M.compare(lines, bridges, constraints, actual, probe, chain_end, level)
     local dearest = items[1].cost
     for _, item in ipairs(items) do
         -- A material is named only where the flows show the change the price is for.
-        local shown = item.kind == "machines" or item.kind == "target" or item.amount > floor
+        local shown = item.kind == "machines" or item.kind == "target" or weighed(item) > floor
         if #cause.added < 3 and shown and item.cost > COMPARE_SHARE * dearest then
             cause.added[#cause.added + 1] = item
         end
@@ -665,9 +688,11 @@ function M.compare(lines, bridges, constraints, actual, probe, chain_end, level)
     -- The leftover the chain would work up is as a rule worth far less than
     -- what working it up costs, so it is told by its flow, not by its share.
     local cheapest = items[#items]
-    if cheapest.cost < 0 and cheapest.kind == "surplus" and cheapest.amount < -floor then
+    if cheapest.cost < 0 and cheapest.kind == "surplus" and weighed(cheapest) < -floor then
         cause.saved = cheapest
         cause.ratio = added / saved
+        local leftover = math.max(0, net_a[vk.material(assert(cheapest.typed_name))] or 0)
+        cause.exhausted = -cheapest.amount >= PROBE_EXHAUSTED * leftover or nil
     else
         cause.saves_nothing = saved <= COMPARE_SHARE * added
     end

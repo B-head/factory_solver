@@ -740,6 +740,36 @@ end
 
 -- How many idle chains of one plan are probed. Each probe is a whole solve.
 local idle_probe_limit = 3
+-- A probe that used the leftover up is repeated this often, each time at a
+-- tenth of the level before (solver/idle_lines.lua IdleCause.exhausted).
+local idle_probe_retries = 3
+local idle_probe_retry_share = 0.1
+
+---A probe of `solution`: the same lines, markers and constraints, plus one
+---constraint that forces `chain_end` to run `level` machines. The constraint
+---list is a copy (the constraints themselves are shared, read-only).
+---@param solution Solution
+---@param chain_end TypedName Recipe name of the line to force.
+---@param level number
+---@param retry integer How many probes of this chain came before.
+---@return Solution
+local function new_idle_probe(solution, chain_end, level, retry)
+    local probe = shadow_of(solution)
+    -- The player's markers are part of the plan that is asked about.
+    probe.surplus_allowed = solution.surplus_allowed
+    probe.purchase_allowed = solution.purchase_allowed
+    probe.idle_probe_end = chain_end
+    probe.idle_probe_level = level
+    probe.idle_probe_retry = retry
+    local constraints = {}
+    for i, constraint in ipairs(solution.constraints) do constraints[i] = constraint end
+    constraints[#constraints + 1] = {
+        type = chain_end.type, name = chain_end.name, quality = chain_end.quality,
+        limit_type = "lower", limit_amount_per_second = level,
+    }
+    probe.constraints = constraints
+    return probe
+end
 
 ---Ask for the plans that show what running the idle part of a finished plan
 ---would cost (solver/idle_lines.lua): one per line named in `chain_ends`, the
@@ -750,8 +780,7 @@ local idle_probe_limit = 3
 ---Called by whoever reads the reasons (manage/report.lua get_idle_reasons), so
 ---a plan nobody looks at is never probed. Like the baseline of a marked plan,
 ---the probes are dropped by the next forwerd_solve of the solution itself, and
----so are their answers. A forced line is a recipe constraint added to a copy of
----the constraint list (the constraints themselves are shared, read-only).
+---so are their answers.
 ---@param solution Solution
 ---@param chain_ends TypedName[] Recipe names of the lines to force, in the order they matter.
 ---@param reasons table<string, IdleReason> What idle_lines.explain said, for the level to force each at.
@@ -763,20 +792,7 @@ function M.request_idle_probes(solution, chain_ends, reasons)
         local reason = reasons[vk.material(chain_end)]
         local level = reason and reason.probe_level
         if level and #probes < idle_probe_limit then
-            local probe = shadow_of(solution)
-            -- The player's markers are part of the plan that is asked about.
-            probe.surplus_allowed = solution.surplus_allowed
-            probe.purchase_allowed = solution.purchase_allowed
-            probe.idle_probe_end = chain_end
-            probe.idle_probe_level = level
-            local constraints = {}
-            for i, constraint in ipairs(solution.constraints) do constraints[i] = constraint end
-            constraints[#constraints + 1] = {
-                type = chain_end.type, name = chain_end.name, quality = chain_end.quality,
-                limit_type = "lower", limit_amount_per_second = level,
-            }
-            probe.constraints = constraints
-            probes[#probes + 1] = probe
+            probes[#probes + 1] = new_idle_probe(solution, chain_end, level, 0)
         end
     end
     solution.idle_probes = probes
@@ -800,9 +816,14 @@ end
 ---to the probed solution's `idle_causes` under the line's recipe key (`false`
 ---when the probe has no plan to compare, or gave the forcing up). Only that
 ---answer is kept; the probe's Problem and variables go with it.
+---
+---A probe that pushed so hard that it used the leftover up does not answer the
+---question (part of what it took is the price of running beyond the leftover):
+---it is replaced by one at a lower level, a limited number of times, and the
+---chain stays "being computed" meanwhile.
 ---@param force_data ForceLocalData
 ---@param probe Solution
----@return boolean settled False while its solve is still running.
+---@return boolean settled False while its solve is still running, or when another probe took its place.
 function M.settle_idle_probe(force_data, probe)
     if probe.solver_state == "ready" or probe.solver_state == "calculating" then
         return false
@@ -817,7 +838,6 @@ function M.settle_idle_probe(force_data, probe)
         end
     end
     if not solution or not index then return true end
-    table.remove(solution.idle_probes, index)
 
     local chain_end = assert(probe.idle_probe_end)
     local cause = nil
@@ -832,6 +852,13 @@ function M.settle_idle_probe(force_data, probe)
             primals = probe.problem.primals, x = probe.raw_variables.x,
         }, chain_end, assert(probe.idle_probe_level))
     end
+    local retry = probe.idle_probe_retry or 0
+    if cause and cause.exhausted and retry < idle_probe_retries then
+        solution.idle_probes[index] = new_idle_probe(solution, chain_end,
+            probe.idle_probe_level * idle_probe_retry_share, retry + 1)
+        return false
+    end
+    table.remove(solution.idle_probes, index)
     local causes = solution.idle_causes or {}
     causes[vk.material(chain_end)] = cause or false
     solution.idle_causes = causes

@@ -1740,6 +1740,7 @@ end
 -- (target_cost / (elastic_cost * qty)) and its per-material shortage multipliers
 -- against the same constants the LP is priced with, instead of duplicating them.
 M.elastic_cost = elastic_cost
+M.amount_weight_of = amount_weight_of
 M.key_unit_hash = key_unit_hash
 M.target_cost = target_cost
 
