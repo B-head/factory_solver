@@ -15,7 +15,6 @@
 package.path = "./?.lua;" .. package.path
 
 local json_read = require "tests/audit/json_read"
-local triage = require "tests/audit/triage"
 
 local tsv_path, files = nil, {}
 do
@@ -44,10 +43,12 @@ local KINDS = { "trim", "lean", "strict", "sparing", "lax" }
 
 local function field(value) return (value == nil or value == json_read.null) and nil or value end
 
----A plan `to` is out of scale below `from` by the audit's own test (ten times
----and ten machines, triage.OUT_OF_SCALE), on the unrounded numbers.
+local TENFOLD = 10
+
+---A plan `to` is far below `from`: a tenth of the machines or less (ten times
+---and ten machines; it only names a row of the tables), on the unrounded numbers.
 local function tenfold(from, to)
-    return from - to >= triage.OUT_OF_SCALE and from >= triage.OUT_OF_SCALE * to
+    return from - to >= TENFOLD and from >= TENFOLD * to
 end
 
 local function counter() return setmetatable({}, { __index = function() return 0 end }) end

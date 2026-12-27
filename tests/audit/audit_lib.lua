@@ -1971,10 +1971,17 @@ end
 -- unmarked plan's machines (the share the trim and lean verdicts use).
 M.REACH_MOVED = M.IMPROVE_REL
 -- A marked plan has arrived at the smaller plan when it covers this share of
--- the way down, and is "most of the way" from REACH_HALF on. These two only
--- name the rows of a table (tests/audit/marker_reach.lua); no verdict reads them.
+-- the way down, and is "most of the way" from REACH_HALF on. REACH_ARRIVED
+-- decides a verdict (question 3 of the rubric: short of it is a finding);
+-- REACH_HALF only names a row of a table (tests/audit/marker_reach.lua).
 M.REACH_ARRIVED = 0.9
 M.REACH_HALF = 0.5
+-- Question 3 steers toward another plan only when it runs this share fewer
+-- machines than the audited one: the share from which the same books on fewer
+-- machines count as waste (tests/audit/triage.lua WASTE_CUT). Below it the
+-- builder's rounding up of fractional machines hides the difference, and a
+-- marker that does not lead there costs the player nothing.
+M.STEER_CUT = 0.05
 
 ---@class AuditMark One material a player would mark to ask for another plan.
 ---@field key string
@@ -2239,16 +2246,19 @@ function M.steering(prob, structure, norm, ledger, others, prices)
     return toward
 end
 
----The entry of a steering record for the smallest other plan that is smaller
----than the audited one and has something to mark, and whether any other plan
----is smaller at all. The sheet prints this entry and tests/audit/triage.lua decides on it.
+---The entry of a steering record for the smallest other plan that runs at
+---least M.STEER_CUT fewer machines than the audited one and has something to
+---mark, and whether any other plan is that much smaller at all. The sheet
+---prints this entry and tests/audit/triage.lua decides on it.
 ---@param toward table[]
+---@param machines number The audited plan's.
 ---@return table? entry
 ---@return boolean smaller
-function M.steered_toward(toward)
+function M.steered_toward(toward, machines)
     local best, smaller = nil, false
+    local limit = machines * (1 - M.STEER_CUT) * (1 + 1e-9)
     for _, entry in ipairs(toward) do
-        if entry.smaller == true then
+        if entry.smaller == true and type(entry.machines) == "number" and entry.machines <= limit then
             smaller = true
             -- Read back from JSON, a missing value is a table of its own.
             if type(entry.reach) == "string" and (not best or entry.machines < best.machines) then best = entry end
