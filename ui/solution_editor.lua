@@ -4,6 +4,7 @@ local fs_util = require "fs_util"
 local acc = require "manage/accessor"
 local nf = require "manage/number_format"
 local pre_solve = require "manage/pre_solve"
+local report = require "manage/report"
 local save = require "manage/save"
 local tn = require "manage/typed_name"
 local vk = require "solver/var_key"
@@ -32,6 +33,127 @@ local handlers = {}
 -- but tinting the labels makes the disabled state read at a glance.
 local inactive_font_color = { 0.5, 0.5, 0.5 }
 local active_font_color = { 1, 1, 1 }
+
+-- How many names a sentence of the idle-line tooltip lists before it says
+-- "and N more": a tooltip is read at a glance, and a pyanodon material can be
+-- made or taken by a dozen placed lines.
+local idle_list_limit = 3 -- the locale has a list template for 2 and for 3 names
+
+---A material or a recipe as it reads inside a sentence: its icon and its name.
+---@param typed_name TypedName
+---@param is_recipe boolean
+---@return LocalisedString
+local function craft_label(typed_name, is_recipe)
+    -- Virtuals and fluids at a temperature carry their own wording.
+    ---@type LocalisedString?
+    local name = tn.typed_name_to_tooltip(typed_name)
+    if not name then
+        if typed_name.type == "virtual_material" or typed_name.type == "virtual_recipe" then
+            name = typed_name.name
+        elseif is_recipe then
+            name = tn.typed_name_to_recipe(typed_name).localised_name
+        else
+            name = tn.typed_name_to_material(typed_name).localised_name
+        end
+    end
+    local icon = "[img=" .. tn.get_sprite_path(typed_name) .. "] "
+    if typed_name.type ~= "fluid" and typed_name.quality and typed_name.quality ~= "normal" then
+        icon = icon .. "[quality=" .. typed_name.quality .. "] "
+    end
+    return { "", icon, name }
+end
+
+---Up to idle_list_limit names as one list; the list's punctuation is the
+---locale's (a template per length, so no string depends on leading or trailing
+---spaces surviving the .cfg parser).
+---@param typed_names TypedName[]
+---@param is_recipe boolean
+---@return LocalisedString
+local function craft_list(typed_names, is_recipe)
+    local count = #typed_names
+    if count == 1 then
+        return craft_label(typed_names[1], is_recipe)
+    end
+    ---@type LocalisedString
+    local list = { "factory-solver-idle-list-" .. math.min(count, idle_list_limit) }
+    for i = 1, math.min(count, idle_list_limit) do
+        list[#list + 1] = craft_label(typed_names[i], is_recipe)
+    end
+    if count > idle_list_limit then
+        list[1] = "factory-solver-idle-list-more"
+        list[#list + 1] = count - idle_list_limit
+    end
+    return list
+end
+
+---The tooltip text for a line that runs no machines (solver/idle_lines.lua):
+---a heading, then one sentence per line of text. Every sentence is its own
+---nested LocalisedString, so no level comes near the 20-parameter limit.
+---@param reason IdleReason
+---@return LocalisedString
+local function idle_reason_text(reason)
+    ---@type LocalisedString[]
+    local sentences = {}
+    if reason.kind == "disconnected" then
+        sentences[#sentences + 1] = { "factory-solver-idle-disconnected" }
+    elseif reason.kind == "limited" then
+        local limited_by = assert(reason.limited_by)
+        local is_recipe = limited_by.type == "recipe" or limited_by.type == "virtual_recipe"
+        sentences[#sentences + 1] = { "factory-solver-idle-limited", craft_label(limited_by, is_recipe) }
+    elseif reason.kind == "other_supply" then
+        local supplied = assert(reason.supplied)
+        for i = 1, math.min(#supplied, idle_list_limit) do
+            local material = supplied[i]
+            local label = craft_label(material.typed_name, false)
+            if #material.lines > 0 and material.imported then
+                sentences[#sentences + 1] = { "factory-solver-idle-supplied-by-lines-and-outside",
+                    label, craft_list(material.lines, true) }
+            elseif #material.lines > 0 then
+                sentences[#sentences + 1] = { "factory-solver-idle-supplied-by-lines",
+                    label, craft_list(material.lines, true) }
+            elseif material.imported then
+                sentences[#sentences + 1] = { "factory-solver-idle-supplied-from-outside", label }
+            else
+                sentences[#sentences + 1] = { "factory-solver-idle-supplied-unknown", label }
+            end
+        end
+    else
+        sentences[#sentences + 1] = { reason.no_products and "factory-solver-idle-no-products"
+            or "factory-solver-idle-no-use" }
+        if reason.takers and #reason.takers > 0 then
+            sentences[#sentences + 1] = { "factory-solver-idle-takers", craft_list(reason.takers, true) }
+        end
+        if reason.leftover and #reason.leftover > 0 then
+            sentences[#sentences + 1] = { "factory-solver-idle-leftover", craft_list(reason.leftover, false) }
+        end
+        local stops = reason.stops or {}
+        for i = 1, math.min(#stops, idle_list_limit) do
+            sentences[#sentences + 1] = { "factory-solver-idle-stop",
+                craft_label(stops[i].typed_name, false), craft_list(stops[i].lines, true) }
+        end
+        -- Material is at hand and the plan does not work it up: at an optimum
+        -- that is a comparison of costs, and saying so answers "why not?".
+        if (reason.leftover and #reason.leftover > 0) or #stops > 0 then
+            sentences[#sentences + 1] = { "factory-solver-idle-leftover-why" }
+        end
+    end
+    if reason.missing and #reason.missing > 0 then
+        local materials = {}
+        for _, material in ipairs(reason.missing) do materials[#materials + 1] = material.typed_name end
+        sentences[#sentences + 1] = { "factory-solver-idle-missing", craft_list(materials, false) }
+    end
+    if reason.kind == "no_use" and not reason.no_products then
+        sentences[#sentences + 1] = { "factory-solver-idle-no-use-hint" }
+    end
+
+    ---@type LocalisedString
+    local text = { "", { "factory-solver-idle-heading" } }
+    for _, sentence in ipairs(sentences) do
+        text[#text + 1] = "\n"
+        text[#text + 1] = sentence
+    end
+    return text
+end
 
 ---@param solution Solution
 ---@param typed_name TypedName
@@ -586,6 +708,15 @@ function handlers.update_machines_required(event)
     elem.caption = flib_format.number(quantity_of_machines_required, true, 5)
     elem.style.font_color = is_line_inactive(solution, result_typed_name)
         and inactive_font_color or active_font_color
+
+    -- A line that runs no machines says why, below what the number means.
+    local reasons = report.get_idle_reasons(save.get_research_bonuses(event.player_index), solution)
+    local reason = reasons and reasons[vk.material(result_typed_name)]
+    if reason then
+        elem.tooltip = { "", { "factory-solver-required-tooltip" }, "\n\n", idle_reason_text(reason) }
+    else
+        elem.tooltip = { "factory-solver-required-tooltip" }
+    end
 end
 
 ---@param event EventDataTrait

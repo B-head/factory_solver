@@ -330,6 +330,8 @@ function M.reinit_force_data(force_index)
                 tn.typed_name_migration(typed_name)
             end
             solution.surplus_baseline = nil
+            -- Read off the plan before the change, under the names of before.
+            solution.idle_reasons = nil
 
             -- Phase 4 / 5 (fluid temperature dimension) changed the LP variable
             -- name format for fluids. Any cached Problem holds variable keys in

@@ -81,6 +81,7 @@ local case_files = {
     "lp_fluid_constraint",
     "lp_lower_limit",
     "isolated_line",
+    "idle_lines",
     "lp_scale_invariance",
     "lp_tiebreak",
     "lp_recipe_epsilon",

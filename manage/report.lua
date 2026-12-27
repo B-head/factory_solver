@@ -4,6 +4,7 @@ local pre_solve = require "manage/pre_solve"
 local save = require "manage/save"
 local tn = require "manage/typed_name"
 local cp = require "solver/create_problem"
+local idle_lines = require "solver/idle_lines"
 
 local M = {}
 
@@ -341,6 +342,31 @@ function M.compare_with_surplus_baseline(bonuses, solution)
         products = changed_flows(1, save.is_surplus_allowed),
         ingredients = changed_flows(-1, save.is_purchase_allowed),
     }
+end
+
+---Why the lines of a settled plan that run no machines stand still
+---(solver/idle_lines.lua), keyed by the line's recipe key (var_key.material).
+---Read off the finished plan's flows, so there is an answer only for a solution
+---whose solve finished; a line that runs has no entry.
+---
+---The answer is kept on the solution (Solution.idle_reasons) because every row
+---of the production table asks for its own line: the first asks for all of
+---them. pre_solve.forwerd_solve drops it with the plan it was read off.
+---@param bonuses ResearchBonuses
+---@param solution Solution
+---@return table<string, IdleReason>? reasons nil while there is no finished plan.
+function M.get_idle_reasons(bonuses, solution)
+    if solution.solver_state ~= "finished" then
+        return nil
+    end
+    local reasons = solution.idle_reasons
+    if not reasons then
+        local lines = pre_solve.to_normalized_production_lines(solution.production_lines, bonuses)
+        reasons = idle_lines.explain(lines, cp.create_temperature_bridges(lines),
+            solution.quantity_of_machines_required, solution.constraints, solution.inactive_recipe_variables)
+        solution.idle_reasons = reasons
+    end
+    return reasons
 end
 
 ---Every material the production lines make, once each in line order: what the
