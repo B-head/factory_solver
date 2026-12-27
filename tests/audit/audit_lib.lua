@@ -183,7 +183,16 @@ M.each_in, M.each_out = each_in, each_out
 ---@return string
 function M.recipe_key(line) return vname(line.recipe_typed_name) end
 
+---The key the solver and a ledger name a material by.
+---@param typed TypedName
+---@return string
+function M.material_key(typed) return vname(typed) end
+
 -- ---- problems -----------------------------------------------------------------
+
+---@class AuditMarkers The player's markers, as a Solution holds them.
+---@field surplus_allowed TypedName[]? "May be left over".
+---@field purchase_allowed TypedName[]? "May be bought".
 
 ---@class AuditProblem
 ---@field id string Unique id: "<corpus>/<file stem>" or "bundle16/<name>".
@@ -195,6 +204,8 @@ function M.recipe_key(line) return vname(line.recipe_typed_name) end
 ---@field bridges NormalizedProductionLine[] Temperature bridges the solver adds.
 ---@field all_lines NormalizedProductionLine[]
 ---@field meta table?
+---@field surplus_allowed TypedName[]? The player's "may be left over" markers of the problem (Solution.surplus_allowed). nil = none.
+---@field purchase_allowed TypedName[]? The player's "may be bought" markers (Solution.purchase_allowed). nil = none.
 ---@field slot_weight table<string, number>? Physical units per slot unit, per material key (filled on first use).
 
 ---@param id string
@@ -204,19 +215,25 @@ function M.recipe_key(line) return vname(line.recipe_typed_name) end
 ---@param meta table?
 ---@param corpus string
 ---@param group string?
+---@param markers AuditMarkers? The player's markers the problem comes with.
 ---@return AuditProblem
-function M.new_problem(id, title, constraints, lines, meta, corpus, group)
+function M.new_problem(id, title, constraints, lines, meta, corpus, group, markers)
     local bridges = create_problem.create_temperature_bridges(lines)
     local all = {}
     for _, line in ipairs(lines) do all[#all + 1] = line end
     for _, line in ipairs(bridges) do all[#all + 1] = line end
+    local function list(marks) return (marks and #marks > 0) and marks or nil end
     return {
         id = id, corpus = corpus, group = group, title = title, constraints = constraints, lines = lines, bridges = bridges,
         all_lines = all, meta = meta,
+        surplus_allowed = list(markers and markers.surplus_allowed),
+        purchase_allowed = list(markers and markers.purchase_allowed),
     }
 end
 
----Load an explorer dump ({ meta, constraints, normalized_lines }).
+---Load an explorer dump ({ meta, constraints, normalized_lines }). A dump may
+---carry the player's markers as `surplus_allowed` / `purchase_allowed` (lists of
+---TypedName, as on a Solution); the explorer writes none.
 ---@param path string
 ---@param corpus string? Corpus label used in the id (basenames collide between corpora).
 ---@return AuditProblem
@@ -235,17 +252,18 @@ function M.load_dump(path, corpus)
         if stem:sub(1, #prefix) == prefix and #stem > #prefix then group = stem:sub(#prefix + 1) end
     end
     return M.new_problem(corpus .. "/" .. stem, string.format("%s (%s, target %s)", stem, corpus, tostring(label)),
-        prob.constraints, prob.normalized_lines, prob.meta, corpus, group)
+        prob.constraints, prob.normalized_lines, prob.meta, corpus, group, prob)
 end
 
----Load one Solution out of a bundle16-style file ({ [name] = { constraints, lines } }).
+---Load one Solution out of a bundle16-style file ({ [name] = { constraints, lines } };
+---an entry may carry `surplus_allowed` / `purchase_allowed` like a dump).
 ---@param path string
 ---@param name string
 ---@return AuditProblem
 function M.load_bundle(path, name)
     local bundle = assert(loadfile(path))()
     local entry = assert(bundle[name], "no such Solution in the bundle: " .. tostring(name))
-    return M.new_problem("bundle16/" .. name, name .. " (hand-built factory)", entry.constraints, entry.lines, nil, "bundle16", nil)
+    return M.new_problem("bundle16/" .. name, name .. " (hand-built factory)", entry.constraints, entry.lines, nil, "bundle16", nil, entry)
 end
 
 ---Names of the Solutions in a bundle file, sorted.
@@ -822,14 +840,21 @@ function M.plan_lean(prob, audited) return plan_inside(prob, audited, "lean") en
 ---@return AuditPlan
 function M.plan_keep(prob, audited) return plan_inside(prob, audited, "keep") end
 
----A shipped norm, driven through the real pre_solve pump.
+---A shipped norm, driven through the real pre_solve pump, with the player's
+---markers set as the screen sets them (only "legacy" and "essential" act on
+---them, pre_solve.honors_surplus_allowed).
 ---@param prob AuditProblem
 ---@param norm string "legacy" | "l1" | "l2" | "l2_baseline" | "linf" | "batch" | "smart" | ...
+---@param markers AuditMarkers? In place of the problem's own markers; a missing or empty list is no marker of that kind.
 ---@return AuditPlan
-function M.plan_shipped(prob, norm)
+function M.plan_shipped(prob, norm, markers)
+    local surplus_allowed, purchase_allowed = prob.surplus_allowed, prob.purchase_allowed
+    if markers then surplus_allowed, purchase_allowed = markers.surplus_allowed, markers.purchase_allowed end
+    local function list(marks) return (marks and #marks > 0) and marks or nil end
     local solution = {
         name = "audit", constraints = prob.constraints, production_lines = {},
         solver_state = "ready", solver_norm = norm,
+        surplus_allowed = list(surplus_allowed), purchase_allowed = list(purchase_allowed),
     }
     local saved = pre_solve.to_normalized_production_lines
     pre_solve.to_normalized_production_lines = function() return prob.lines end
@@ -1938,6 +1963,126 @@ function M.same_plan(a, b)
         end
     end
     return true
+end
+
+-- ---- the player's markers -------------------------------------------------------
+
+-- A marked plan counts as larger, or as moved at all, beyond this share of the
+-- unmarked plan's machines (the share the trim and lean verdicts use).
+M.REACH_MOVED = M.IMPROVE_REL
+-- A marked plan has arrived at the smaller plan when it covers this share of
+-- the way down, and is "most of the way" from REACH_HALF on. These two only
+-- name the rows of a table (tests/audit/marker_reach.lua); no verdict reads them.
+M.REACH_ARRIVED = 0.9
+M.REACH_HALF = 0.5
+
+---@class AuditMark One material a player would mark to ask for another plan.
+---@field key string
+---@field typed TypedName
+---@field from number Per second in the plan the player has.
+---@field to number Per second in the plan the player wants.
+---@field units number `to - from` in the solver's slot units (an item counts 1, ten fluid units count 1).
+---@field target boolean? A target material.
+---@field unavoidable boolean? `surplus` only: an unavoidable-surplus position.
+
+---@class AuditMarksToward
+---@field markers AuditMarkers What the screen would hold: the two lists, sorted by key.
+---@field surplus AuditMark[] Materials `other` lets out in a larger amount.
+---@field purchase AuditMark[] Intermediates `other` brings in in a larger amount.
+---@field signature string The marked keys as one string: two plans with the same signature ask for the same markers.
+
+---The markers a player would set, starting from the plan `audited`, to ask for
+---the plan `other`: "may be left over" on every intermediate `other` lets out
+---in a larger amount, "may be bought" on every intermediate it brings in in a
+---larger amount. Only the books are read, so `other` can be any plan of the
+---same problem. Traces are not marked, and a difference under M.IMPROVE_REL of
+---the larger amount is none.
+---@param audited AuditLedger
+---@param other AuditLedger
+---@param structure AuditStructure
+---@return AuditMarksToward
+function M.markers_toward(audited, other, structure)
+    local target_key = {}
+    for _, target in ipairs(audited.targets) do
+        for key in pairs(target.keys or {}) do target_key[key] = true end
+    end
+    local function amount_of(ledger, key, status)
+        local m = ledger.materials[key]
+        return (m and m.role == "intermediate" and m.status == status and not m.trace) and math.abs(m.net) or 0
+    end
+    local result = { markers = {}, surplus = {}, purchase = {}, signature = "" }
+    local parts = {}
+    for _, pair in ipairs({ { "export", "surplus", "surplus_allowed" }, { "import", "purchase", "purchase_allowed" } }) do
+        local status, list, field = pair[1], result[pair[2]], pair[3]
+        local keys = {}
+        for _, key in ipairs(other.order) do keys[#keys + 1] = key end
+        table.sort(keys)
+        local typed = {}
+        for _, key in ipairs(keys) do
+            local to, from = amount_of(other, key, status), amount_of(audited, key, status)
+            if to - from > M.IMPROVE_REL * to + 1e-9 then
+                list[#list + 1] = {
+                    key = key, typed = other.materials[key].typed, from = from, to = to,
+                    units = (to - from) / (other.slot_weight[key] or 1),
+                    target = target_key[key] or nil,
+                    unavoidable = (status == "export" and structure.discard[key]) and true or nil,
+                }
+                typed[#typed + 1] = other.materials[key].typed
+                parts[#parts + 1] = pair[2] .. ":" .. key
+            end
+        end
+        result.markers[field] = #typed > 0 and typed or nil
+    end
+    result.signature = table.concat(parts, "|")
+    return result
+end
+
+---What a ledger brings in and lets out of its intermediates when the marked
+---materials are left out of the count, in slot units: the books the player has
+---not waived. Traces aside.
+---@param ledger AuditLedger
+---@param markers AuditMarkers
+---@return number import Intermediates brought in that are not marked "may be bought".
+---@return number surplus Intermediates let out that are not marked "may be left over".
+function M.unmarked_units(ledger, markers)
+    local function keys_of(marks)
+        local set = {}
+        for _, typed in ipairs(marks or {}) do set[vname(typed)] = true end
+        return set
+    end
+    local bought, left = keys_of(markers.purchase_allowed), keys_of(markers.surplus_allowed)
+    local import, surplus = 0, 0
+    for _, m in ipairs(M.imbalances(ledger, "import")) do
+        if not bought[m.key] then import = import - m.net / (ledger.slot_weight[m.key] or 1) end
+    end
+    for _, m in ipairs(M.imbalances(ledger, "export")) do
+        if not left[m.key] then surplus = surplus + m.net / (ledger.slot_weight[m.key] or 1) end
+    end
+    return import, surplus
+end
+
+---How far a marked plan went from the plan without markers toward the smaller
+---plan the markers were read off, by machines.
+---  "broken"     the marked solve gave no plan, or its plan misses a target
+---  "larger"     more machines than without the markers
+---  "unchanged"  the same machines (within M.REACH_MOVED)
+---  "arrived"    M.REACH_ARRIVED of the way down or more (also: past it)
+---  "most"       M.REACH_HALF of the way or more
+---  "part"       less
+---@param from number Machines of the plan without the markers.
+---@param to number Machines of the smaller plan.
+---@param marked number Machines of the marked plan.
+---@param sound boolean The marked plan is finished and meets the targets.
+---@return "broken"|"larger"|"unchanged"|"arrived"|"most"|"part" class
+---@return number? share Of the way down, when the marked plan is sound.
+function M.reach(from, to, marked, sound)
+    if not sound then return "broken", nil end
+    local share = (from - marked) / math.max(from - to, 1e-12)
+    if marked > from * (1 + M.REACH_MOVED) + 1e-9 then return "larger", share end
+    if share >= M.REACH_ARRIVED then return "arrived", share end
+    if marked >= from * (1 - M.REACH_MOVED) - 1e-9 then return "unchanged", share end
+    if share >= M.REACH_HALF then return "most", share end
+    return "part", share
 end
 
 return M

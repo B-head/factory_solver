@@ -649,6 +649,16 @@ function M.render(prob, structure, plan, ledger, references)
     add("id: %s", prob.id)
     add("problem: %s", prob.title)
     add("plan under audit: %s (solver state: %s)", plan.name, plan.state)
+    -- The player's markers, when the problem comes with any. A shipped plan is
+    -- solved with them; the rules of RUBRIC.md do not weigh them yet.
+    for _, pair in ipairs({ { "may be left over", prob.surplus_allowed }, { "may be bought", prob.purchase_allowed } }) do
+        if pair[2] then
+            local labels = {}
+            for _, typed in ipairs(pair[2]) do labels[#labels + 1] = A.material_label(typed) end
+            table.sort(labels)
+            add("marked by the player, %s: %s", pair[1], table.concat(labels, ", "))
+        end
+    end
     add("")
 
     add("== A. TARGETS (what was asked) ==")
@@ -880,6 +890,14 @@ function M.facts(prob, structure, plan, ledger, references)
     local facts = books(structure, ledger)
     facts.id, facts.plan, facts.state = prob.id, plan.name, plan.state
     facts.corpus, facts.group = prob.corpus, prob.group
+    for _, field in ipairs({ "surplus_allowed", "purchase_allowed" }) do
+        if prob[field] then
+            local keys = {}
+            for _, typed in ipairs(prob[field]) do keys[#keys + 1] = A.material_key(typed) end
+            table.sort(keys)
+            facts[field] = keys
+        end
+    end
     facts.recipes = #ledger.rows
     facts.structure_complete = structure.complete
     for _, name in ipairs({ "strict", "sparing", "lax" }) do
