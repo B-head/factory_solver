@@ -2,6 +2,7 @@ local flib_table = require "__flib__/table"
 local flib_format = require "__flib__/format"
 local flib_dictionary = require "__flib__/dictionary"
 local fs_util = require "fs_util"
+local report = require "manage/report"
 local save = require "manage/save"
 local tn = require "manage/typed_name"
 
@@ -350,7 +351,7 @@ function M.op_hints.recipe_clock()
         "\n", { "factory-solver-hint-add-constraint" } }
 end
 
----Product / ingredient / spent-fuel icon: opens the recipe picker for that
+---What every product / ingredient / fuel icon does: opens the recipe picker for that
 ---material, or adds a constraint.
 ---@return LocalisedString
 function M.op_hints.inout()
@@ -364,6 +365,13 @@ end
 function M.op_hints.product()
     return { "", M.op_hints.inout(),
         "\n", { "factory-solver-hint-toggle-surplus-allowed" } }
+end
+
+---Ingredient / fuel icon: like inout, plus the "may be bought" marker.
+---@return LocalisedString
+function M.op_hints.ingredient()
+    return { "", M.op_hints.inout(),
+        "\n", { "factory-solver-hint-toggle-purchase-allowed" } }
 end
 
 ---Filled module slot in machine_setup: pick / clear / copy / paste a module.
@@ -424,36 +432,76 @@ function M.format_compared_number(value)
     return flib_format.number(value, true, 4)
 end
 
----Append the top-right corner mark of a material the player allows to be left
----over (Solution.surplus_allowed). The mark is always there and only shown or
----hidden, so toggling a material repaints the slots that show it without
----rebuilding the table they sit in. Mutates and returns def, like
----append_tooltip_line.
 ---@param def fs.GuiElemDef
 ---@param typed_name TypedName
+---@param name string
+---@param sprite string
+---@param on_refresh fun(event: EventDataTrait)
 ---@return fs.GuiElemDef
-function M.append_surplus_allowed_mark(def, typed_name)
+local function append_corner_mark(def, typed_name, name, sprite, on_refresh)
     table.insert(def.children, {
         type = "sprite",
-        name = "surplus_allowed_mark",
+        name = name,
         style = "factory_solver_slot_image_top_right",
-        sprite = "factory-solver-surplus-allowed-overlay",
+        sprite = sprite,
         visible = false,
         ignored_by_interaction = true,
-        tags = { surplus_typed_name = typed_name },
+        tags = { marked_typed_name = typed_name },
         handler = {
-            on_added = M.on_surplus_allowed_mark_refresh,
-            on_surplus_allowed_changed = M.on_surplus_allowed_mark_refresh,
+            on_added = on_refresh,
+            on_surplus_allowed_changed = on_refresh,
         },
     })
     return def
 end
 
+---Append the top-right corner mark of a material the player allows to be left
+---over (Solution.surplus_allowed). The mark is always there and only shown or
+---hidden, so toggling a material repaints the slots that show it without
+---rebuilding the table they sit in. Mutates and returns def, like
+---append_tooltip_line. For a slot that stands for something made.
+---@param def fs.GuiElemDef
+---@param typed_name TypedName
+---@return fs.GuiElemDef
+function M.append_surplus_allowed_mark(def, typed_name)
+    return append_corner_mark(def, typed_name, "surplus_allowed_mark",
+        "factory-solver-surplus-allowed-overlay", M.on_surplus_allowed_mark_refresh)
+end
+
+---The same for a material the player allows to be bought
+---(Solution.purchase_allowed), on a slot that stands for something taken.
+---@param def fs.GuiElemDef
+---@param typed_name TypedName
+---@return fs.GuiElemDef
+function M.append_purchase_allowed_mark(def, typed_name)
+    return append_corner_mark(def, typed_name, "purchase_allowed_mark",
+        "factory-solver-purchase-allowed-overlay", M.on_purchase_allowed_mark_refresh)
+end
+
 ---@param event EventDataTrait
 function M.on_surplus_allowed_mark_refresh(event)
     local solution = save.get_selected_solution(event.player_index)
-    local typed_name = event.element.tags.surplus_typed_name --[[@as TypedName]]
+    local typed_name = event.element.tags.marked_typed_name --[[@as TypedName]]
     event.element.visible = solution ~= nil and save.is_surplus_allowed(solution, typed_name)
+end
+
+---@param event EventDataTrait
+function M.on_purchase_allowed_mark_refresh(event)
+    local solution = save.get_selected_solution(event.player_index)
+    local typed_name = event.element.tags.marked_typed_name --[[@as TypedName]]
+    event.element.visible = solution ~= nil and save.is_purchase_allowed(solution, typed_name)
+end
+
+---Repaint every slot that shows a marker, after one of the solution's two lists
+---changed.
+---@param player_index integer
+local function dispatch_allowed_changed(player_index)
+    for _, name in ipairs({ "factory_solver_main_window", "factory_solver_surplus_allowed_picker" }) do
+        local window = M.find_root_element(player_index, name)
+        if window then
+            fs_util.dispatch_to_subtree(window, "on_surplus_allowed_changed")
+        end
+    end
 end
 
 ---Allow a material of the selected solution to be left over, or stop allowing
@@ -465,13 +513,46 @@ function M.toggle_surplus_allowed(player_index, typed_name)
     local solution = save.get_selected_solution(player_index)
     if not solution then return end
     save.set_surplus_allowed(solution, typed_name, not save.is_surplus_allowed(solution, typed_name))
+    dispatch_allowed_changed(player_index)
+end
 
-    for _, name in ipairs({ "factory_solver_main_window", "factory_solver_surplus_allowed_picker" }) do
-        local window = M.find_root_element(player_index, name)
-        if window then
-            fs_util.dispatch_to_subtree(window, "on_surplus_allowed_changed")
+---Allow what an ingredient slot takes to be bought, or stop allowing it. The slot
+---may accept a fluid at a range of temperatures that several lines make it at;
+---those are switched together. An ingredient no placed line makes comes from
+---outside anyway: there is nothing to allow, and the player is told so.
+---@param player_index integer
+---@param typed_name TypedName As the slot shows it.
+function M.toggle_purchase_allowed(player_index, typed_name)
+    local solution = save.get_selected_solution(player_index)
+    if not solution then return end
+
+    local allow = not save.is_purchase_allowed(solution, typed_name)
+    ---@type TypedName[]
+    local rows = {}
+    if allow then
+        for _, material in ipairs(report.get_buyable_materials(save.get_research_bonuses(player_index), solution)) do
+            if tn.accepts_typed_name(typed_name, material) then rows[#rows + 1] = material end
+        end
+    else
+        -- Off the list itself, not the lines': a name whose line was removed
+        -- since has to come off too.
+        for _, material in ipairs(solution.purchase_allowed or {}) do
+            if tn.accepts_typed_name(typed_name, material) then rows[#rows + 1] = material end
         end
     end
+    if #rows == 0 then
+        local player = game.players[player_index]
+        player.create_local_flying_text {
+            text = { "factory-solver-purchase-not-needed" },
+            create_at_cursor = true,
+        }
+        player.play_sound { path = "utility/cannot_build" }
+        return
+    end
+    for _, material in ipairs(rows) do
+        save.set_purchase_allowed(solution, material, allow)
+    end
+    dispatch_allowed_changed(player_index)
 end
 
 ---Resolve an ElemID to the prototype that LuaPlayer.open_factoriopedia_gui

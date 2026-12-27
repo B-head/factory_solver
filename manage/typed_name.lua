@@ -151,6 +151,23 @@ function M.equals_typed_name(value1, value2, ignore_quality)
     return true
 end
 
+---Whether a slot that takes `slot` can be fed with `material`: the same material,
+---and for a fluid a temperature inside the slot's range. A slot without a range
+---(a bare fluid) takes every temperature.
+---@param slot TypedName
+---@param material TypedName
+---@return boolean
+function M.accepts_typed_name(slot, material)
+    if slot.type ~= material.type or slot.name ~= material.name or slot.quality ~= material.quality then
+        return false
+    end
+    if slot.minimum_temperature == nil or material.minimum_temperature == nil then
+        return true
+    end
+    return slot.minimum_temperature <= material.minimum_temperature
+        and material.maximum_temperature <= slot.maximum_temperature
+end
+
 ---Whether two TypedNames are "the same kind" for the hover-highlight feature.
 ---Non-fluids match on exact type/name/quality. Fluids match when they share a
 ---name and their temperature ranges overlap, so a slot highlights every other

@@ -46,7 +46,7 @@ param(
     [int] $RconStartupSeconds = 90,
     [string[]] $Fixtures = @("iron_plate", "missing_prototype", "boiler_steam", "reactor_burnt_fuel",
         "spent_fluid", "catalyst_reclassify", "cascade_vp", "cascade_vc", "target_rescue",
-        "l2_compress", "essential_norm", "surplus_allowed",
+        "l2_compress", "essential_norm", "surplus_allowed", "purchase_allowed",
         "migration_legacy_shape", "codec_solution_roundtrip", "codec_frozen_import",
         "codec_fp_roundtrip", "codec_helmod_roundtrip", "codec_helmod_import_order",
         "codec_yafc_roundtrip", "yafc_real_sample", "codec_yafc_virtual", "codec_yafc_spoilage",
@@ -517,6 +517,15 @@ try {
             if ($surplus -notlike "OK*") { $verdict = "FAIL" }
         }
 
+        # Likewise the purchase_allowed fixture and the "allowed purchases" marker:
+        # the lines that waited for a bought input run, and the comparison says so.
+        $purchase = $null
+        if ($verdict -eq "PASS" -and $fixture -eq "purchase_allowed") {
+            $purchase = Invoke-RconCommand -Stream $stream `
+                -Command "/silent-command rcon.print(remote.call('$iface','check_purchase_allowed'))"
+            if ($purchase -notlike "OK*") { $verdict = "FAIL" }
+        }
+
         # Informational: surface which cascade tiers fired for the cascade fixtures
         # (does not affect the verdict). Lets a run show e.g. whether the polish
         # tier fired atop an upper-tier rescue without re-deriving it.
@@ -535,6 +544,7 @@ try {
         if ($l2Compress) { $detail += "; l2_compress=$l2Compress" }
         if ($essential) { $detail += "; essential=$essential" }
         if ($surplus) { $detail += "; surplus=$surplus" }
+        if ($purchase) { $detail += "; purchase=$purchase" }
         if ($cascadeSummary) { $detail += "; [$cascadeSummary]" }
         Write-Host "SMOKE $verdict`: [$fixture] $detail"
         if ($verdict -ne "PASS") { $allPass = $false }

@@ -1225,6 +1225,65 @@ if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2
     })
 end
 
+-- 8e3c2. A line that waits for an input the line set makes too little of -- what
+--      the "allowed purchases" marker (Solution.purchase_allowed) is for. Shape
+--      (1 s each):
+--        1:  1 iron-ore                     -> 1 iron-plate   (the target: use the ore)
+--        2:  1 iron-plate + 2 copper-plate  -> 1 iron-gear-wheel
+--        3:  1 iron-gear-wheel              -> 1 steel-plate + 1 copper-plate
+--      Recipe 3 gives half the copper back, so 2 and 3 cannot run without copper
+--      from outside. Unmarked, the essential norm leaves the iron-plate over
+--      rather than bring that in; with copper-plate marked all three run. Mirrors
+--      solvent_lines() in tests/cases/lp_purchase_allowed.lua; asserted by smoke
+--      check_purchase_allowed (fixture purchase_allowed) and driven through the
+--      GUI by tests/gui/purchase_allowed.lua.
+if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"]
+    and raw.item and raw.item["iron-ore"] and raw.item["iron-plate"] and raw.item["copper-plate"]
+    and raw.item["iron-gear-wheel"] and raw.item["steel-plate"] then
+    local purchase_machine = table.deepcopy(raw["assembling-machine"]["assembling-machine-2"])
+    purchase_machine.name = "fs-test-purchase-machine"
+    purchase_machine.localised_name = "fs-test-purchase-machine"
+    purchase_machine.minable = nil
+    purchase_machine.next_upgrade = nil
+    purchase_machine.placeable_by = nil
+    purchase_machine.crafting_categories = { "fs-test-purchase-cat" }
+    extend_test({
+        { type = "recipe-category", name = "fs-test-purchase-cat" },
+        purchase_machine,
+        with_categories({
+            type = "recipe",
+            name = "fs-test-purchase-1",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-ore", amount = 1 } },
+            results = { { type = "item", name = "iron-plate", amount = 1 } },
+        }, { "fs-test-purchase-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-purchase-2",
+            enabled = true,
+            energy_required = 1,
+            ingredients = {
+                { type = "item", name = "iron-plate", amount = 1 },
+                { type = "item", name = "copper-plate", amount = 2 },
+            },
+            results = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+        }, { "fs-test-purchase-cat" }),
+        with_categories({
+            type = "recipe",
+            name = "fs-test-purchase-3",
+            enabled = true,
+            energy_required = 1,
+            ingredients = { { type = "item", name = "iron-gear-wheel", amount = 1 } },
+            results = {
+                { type = "item", name = "steel-plate", amount = 1 },
+                { type = "item", name = "copper-plate", amount = 1 },
+            },
+            main_product = "steel-plate",
+        }, { "fs-test-purchase-cat" }),
+    })
+end
+
 -- 8e3d. Flat-price second opinion -- a by-product the essential norm works
 --      into four times as much surplus at an unavoidable position
 --      (manage/pre_solve.lua M.essential_plan_step, EssentialState.flat). Shape:

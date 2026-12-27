@@ -862,6 +862,7 @@ end
 ---@field recipe_epsilon number?  Override the flat recipe/bridge cost tier (the futile-loop tie-break; shipped default 2^-6). Used by the cascade stages indirectly (they overwrite recipe costs anyway) and by the machine-polish-vs-plain-epsilon research comparison. The per-key jitter scales as a fraction of this. nil keeps the shipped tier.
 ---@field bridge_jitter number?  Override the width of the temperature bridges' key-hash tie-break (a bridge costs its class base + bridge_jitter * hash in [0, 1)). The essential-set norm's channel (manage/pre_solve.lua ESSENTIAL_BRIDGE_JITTER): its raw input is priced as low as the default width, so the default lets the routing tie-break decide between plans. nil keeps the default, recipe_epsilon * jitter_strength (2^-10 at the shipped tier).
 ---@field hatch_exclude table<string, true>?  Cascade deletion final (solver/cascade.lua, also probe_vp_rescue) and the L2 mode compression (manage/pre_solve.lua M.l2_compress_step): materials whose import hatches (intermediate |initial_source| / |shortage_source|) are omitted from the build entirely. Only sound once a stage solve has PROVEN the material's import can be ~zero (that solution witnesses feasibility, so elastic necessity is not violated) -- the deletion encodes the ~zero face structurally, where a ~zero budget row over live hatch variables is numerically hostile to the IPM interior. (The mode compression relaxes the ~zero form of the witness: it deletes a sibling channel whose group keeps a live channel of the same base material and kind, so the finished baseline witnesses that the flow has a surviving channel to fold onto.) Deficit seeds still count for reachability; only the hatch variables disappear. nil omits nothing.
+---@field supply_costs table<string, number>?  Intermediates that may be brought in like a raw input, with the objective cost of a slot unit (manage/pre_solve.lua apply_purchase_allowed, the player's "may be bought" marker), keyed by material variable name. Each gets an |initial_source| at that cost INSTEAD of the |shortage_source| the gates would give or deny it, and seeds reachability, so under reachability_gating what is made from it counts as reachable. hatch_exclude still wins: a material named in both has no import. nil supplies nothing.
 ---@field sink_exclude table<string, true>?  L2 mode compression (manage/pre_solve.lua M.l2_compress_step, solver/mode_compress.lua): materials whose |surplus_sink| dump escape is omitted from the build -- the dump-side mirror of hatch_exclude, under the same sibling-witness soundness rule. nil omits nothing.
 ---@field import_quad number?  Legacy shorthand for class_quad.shortage_source (below): a diagonal convex quadratic on every |shortage_source| import column, so the material's marginal import cost becomes (linear shortage cost) + import_quad * x -- it RISES with import quantity (project_import_fabricate_convex, the QP route). Folded into class_quad at build time; an explicit class_quad.shortage_source wins. nil / 0 = pure linear (LP) import. (Measured negative for import-vs-fabricate -- the lever is the cost level, not its shape -- but the set_quad/has_quad machinery is a general IPM-native QP capability.)
 ---@field class_cost table<PrimalKind, number>?  Override the base LINEAR objective cost of an entire variable class, keyed by Primal.kind: "recipe" / "bridge" / "initial_source" / "final_sink" / "surplus_sink" / "shortage_source" / "elastic" / "headroom" (see default_class_cost for the defaults this replaces). The value REPLACES that class's base tier; the structural extras still layer on top of it -- the per-recipe jitter and a source line's product source_cost (recipe), and the per-material shortage/surplus mechanisms (soft gate, overrides, callbacks), which now scale the class base rather than the hardcoded tier. `recipe`'s fallback is the recipe_epsilon option; `initial_source`'s is the per-material source_cost_of. The structural slacks ("slack" / "linf_peak") are not steerable and ignore this. nil leaves every default.
@@ -925,6 +926,9 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
     -- hatch_exclude -- materials whose |surplus_sink| escape is omitted so the
     -- L2 spread over sibling dump channels folds onto the group's winner.
     local opt_sink_exclude = options.sink_exclude
+    -- The player's "may be bought" materials: an |initial_source| at the given
+    -- cost, whatever the gates say about the material.
+    local opt_supply_costs = options.supply_costs or {}
     -- Research probe (project_import_fabricate_convex, QP route): a convex
     -- quadratic on every |shortage_source| import column, so its marginal cost
     -- rises with quantity. Set via problem:set_quad; nil/0 = pure linear (LP).
@@ -1025,6 +1029,11 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
             if not pre_reachable[name] then deficits[name] = true end
         end
     end
+
+    -- What the player allows to be bought is an entry point of the line set
+    -- too. Not filtered to unreachable names: the player asked for this one, so
+    -- it gets its import even where the recipes could make it.
+    for name in pairs(opt_supply_costs) do deficits[name] = true end
 
     -- Research-only leave-one-out hole (see CreateProblemOptions): drop the
     -- excluded materials from the seed set before reachability is derived.
@@ -1210,7 +1219,9 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
         elseif deficits[constraint_name] then
             local slack_name = vk.initial_source(constraint_name)
             local w = amount_weight_of(value)
-            problem:add_objective(slack_name, resolve_class_cost(opt_class_cost, "initial_source"), false, "initial_source", constraint_name)
+            local supply_cost = opt_supply_costs[constraint_name]
+                or resolve_class_cost(opt_class_cost, "initial_source")
+            problem:add_objective(slack_name, supply_cost, false, "initial_source", constraint_name)
             problem:add_subject_term(slack_name, constraint_name, w)
             problem:add_subject_term(slack_name, vk.limit(constraint_name), w)
 

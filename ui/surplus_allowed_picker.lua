@@ -7,21 +7,18 @@ local common = require "ui/common"
 
 local handlers = {}
 
----One slot per material the production lines make. The grid is as long as the
----factory makes materials, not as long as the prototype list, so unlike the
----recipe pickers it is built in one go and needs no name filter.
----@param event EventDataTrait
-function handlers.on_make_material_grid(event)
-    local elem = event.element
-    local solution = save.get_selected_solution(event.player_index)
-
-    elem.clear()
-    if not solution then
-        return
-    end
-
-    local relation_to_recipes = save.get_relation_to_recipes(event.player_index)
-    for _, typed_name in ipairs(report.get_made_materials(save.get_research_bonuses(event.player_index), solution)) do
+---One slot per material. The grid is as long as the factory makes materials, not
+---as long as the prototype list, so unlike the recipe pickers it is built in one
+---go and needs no name filter.
+---@param elem LuaGuiElement
+---@param player_index integer
+---@param materials TypedName[]
+---@param append_mark fun(def: fs.GuiElemDef, typed_name: TypedName): fs.GuiElemDef
+---@param hint LocalisedString
+---@param on_click fun(event: EventData.on_gui_click)
+local function fill_grid(elem, player_index, materials, append_mark, hint, on_click)
+    local relation_to_recipes = save.get_relation_to_recipes(player_index)
+    for _, typed_name in ipairs(materials) do
         local craft = tn.typed_name_to_material(typed_name)
         local def = common.create_decorated_sprite_button {
             typed_name = typed_name,
@@ -32,13 +29,45 @@ function handlers.on_make_material_grid(event)
                 typed_name = typed_name,
             },
             handler = {
-                [defines.events.on_gui_click] = handlers.on_material_click,
+                [defines.events.on_gui_click] = on_click,
             },
         }
-        common.append_surplus_allowed_mark(def, typed_name)
-        common.append_tooltip_line(def, { "factory-solver-hint-pick-surplus-allowed" })
+        append_mark(def, typed_name)
+        common.append_tooltip_line(def, hint)
         fs_util.add_gui(elem, def)
     end
+end
+
+---Every material the production lines make: any of them can be left over.
+---@param event EventDataTrait
+function handlers.on_make_material_grid(event)
+    local elem = event.element
+    local solution = save.get_selected_solution(event.player_index)
+
+    elem.clear()
+    if not solution then
+        return
+    end
+    fill_grid(elem, event.player_index,
+        report.get_made_materials(save.get_research_bonuses(event.player_index), solution),
+        common.append_surplus_allowed_mark, { "factory-solver-hint-pick-surplus-allowed" },
+        handlers.on_material_click)
+end
+
+---Of those, the ones a production line also takes: what could be bought instead.
+---@param event EventDataTrait
+function handlers.on_make_purchase_grid(event)
+    local elem = event.element
+    local solution = save.get_selected_solution(event.player_index)
+
+    elem.clear()
+    if not solution then
+        return
+    end
+    fill_grid(elem, event.player_index,
+        report.get_buyable_materials(save.get_research_bonuses(event.player_index), solution),
+        common.append_purchase_allowed_mark, { "factory-solver-hint-pick-purchase-allowed" },
+        handlers.on_purchase_click)
 end
 
 ---Toggle, and stay open: a factory with one by-product to let go often has two.
@@ -47,6 +76,13 @@ function handlers.on_material_click(event)
     if common.try_open_factoriopedia(event) then return end
     if event.button ~= defines.mouse_button_type.left then return end
     common.toggle_surplus_allowed(event.player_index, event.element.tags.typed_name --[[@as TypedName]])
+end
+
+---@param event EventData.on_gui_click
+function handlers.on_purchase_click(event)
+    if common.try_open_factoriopedia(event) then return end
+    if event.button ~= defines.mouse_button_type.left then return end
+    common.toggle_purchase_allowed(event.player_index, event.element.tags.typed_name --[[@as TypedName]])
 end
 
 -- Rows listed per section of the comparison before the rest is only counted. On
@@ -90,8 +126,10 @@ local function format_change(before, after)
     return string.format(math.abs(percent) < 1 and "%+.1f%%" or "%+.0f%%", percent)
 end
 
----Right half of the dialog, filled while the solution allows a surplus: the plan
----as it stands against the plan without the marker, in machines, power, and whatever
+---Right half of the dialog, filled while the solution allows a surplus or a
+---purchase: the plan as it stands against the plan without any marker (one
+---comparison for both lists: they work together, a line often needs its input
+---bought AND its by-product let go), in machines, power, and whatever
 ---enters or leaves the factory in a different amount. It exists because the
 ---marker is not always an improvement -- it can also make the plan larger, or
 ---smaller only by making less -- and neither is visible in one plan alone.
@@ -168,7 +206,9 @@ function handlers.make_surplus_comparison(event)
     local function add_total(caption, before, after, format)
         local change = format_change(before, after)
         local color = nil
-        if change ~= "0%" and math.abs(after - before) > 0.005 * math.abs(before) then
+        -- With a purchase allowed, more machines is mostly the point (lines run
+        -- that stood still), so only a smaller figure is coloured then.
+        if change ~= "0%" and (after < before or not solution.purchase_allowed) and math.abs(after - before) > 0.005 * math.abs(before) then
             color = after > before and comparison_color.worse or comparison_color.better
         end
         fs_util.add_gui(totals, { type = "label", style = "caption_label", caption = caption })
@@ -190,7 +230,8 @@ function handlers.make_surplus_comparison(event)
 
     ---@param caption LocalisedString
     ---@param flows SurplusComparisonFlow[]
-    local function add_flows(caption, flows)
+    ---@param append_mark fun(def: fs.GuiElemDef, typed_name: TypedName): fs.GuiElemDef
+    local function add_flows(caption, flows, append_mark)
         if #flows == 0 then return end
         add_note(caption, comparison_color.muted)
         local rows = add_table()
@@ -199,7 +240,7 @@ function handlers.make_surplus_comparison(event)
             local craft = tn.typed_name_to_material(flow.typed_name)
             local button = common.create_decorated_sprite_button { typed_name = flow.typed_name }
             if flow.is_allowed then
-                common.append_surplus_allowed_mark(button, flow.typed_name)
+                append_mark(button, flow.typed_name)
             end
             fs_util.add_gui(rows, {
                 type = "flow",
@@ -223,11 +264,38 @@ function handlers.make_surplus_comparison(event)
                 comparison_color.muted)
         end
     end
-    add_flows({ "factory-solver-surplus-comparison-ingredients" }, comparison.ingredients)
-    add_flows({ "factory-solver-surplus-comparison-products" }, comparison.products)
+    add_flows({ "factory-solver-surplus-comparison-ingredients" }, comparison.ingredients,
+        common.append_purchase_allowed_mark)
+    add_flows({ "factory-solver-surplus-comparison-products" }, comparison.products,
+        common.append_surplus_allowed_mark)
 end
 
 fs_util.add_handlers(handlers)
+
+---@param name string
+---@param on_added fun(event: EventDataTrait)
+---@return fs.GuiElemDef
+local function make_grid_pane(name, on_added)
+    return {
+        type = "scroll-pane",
+        style = "factory_solver_surplus_material_scroll_pane",
+        horizontal_scroll_policy = "never",
+        vertical_scroll_policy = "auto-and-reserve-space",
+        {
+            type = "frame",
+            style = "factory_solver_surplus_material_background_frame",
+            {
+                type = "table",
+                name = name,
+                style = "filter_slot_table",
+                column_count = 10,
+                handler = {
+                    on_added = on_added,
+                },
+            },
+        },
+    }
+end
 
 ---@type fs.GuiElemDef
 return {
@@ -250,7 +318,7 @@ return {
         {
             type = "label",
             style = "frame_title",
-            caption = { "factory-solver-surplus-allowed" },
+            caption = { "factory-solver-allowances" },
             ignored_by_interaction = true,
         },
         {
@@ -288,24 +356,21 @@ return {
             direction = "vertical",
             style_mods = { top_padding = 12 },
             {
-                type = "scroll-pane",
-                style = "factory_solver_surplus_material_scroll_pane",
-                horizontal_scroll_policy = "never",
-                vertical_scroll_policy = "auto-and-reserve-space",
-                {
-                    type = "frame",
-                    style = "factory_solver_surplus_material_background_frame",
-                    {
-                        type = "table",
-                        name = "material_grid",
-                        style = "filter_slot_table",
-                        column_count = 10,
-                        handler = {
-                            on_added = handlers.on_make_material_grid,
-                        },
-                    },
-                },
+                type = "label",
+                style = "caption_label",
+                caption = { "factory-solver-surplus-allowed" },
+                tooltip = { "factory-solver-surplus-allowed-tooltip" },
+                style_mods = { left_margin = 12 },
             },
+            make_grid_pane("material_grid", handlers.on_make_material_grid),
+            {
+                type = "label",
+                style = "caption_label",
+                caption = { "factory-solver-purchase-allowed" },
+                tooltip = { "factory-solver-purchase-allowed-tooltip" },
+                style_mods = { left_margin = 12 },
+            },
+            make_grid_pane("purchase_grid", handlers.on_make_purchase_grid),
         },
         {
             type = "frame",

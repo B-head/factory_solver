@@ -71,7 +71,7 @@ local ok, err = pcall(function()
         local total, shown = 0, 0
         for e in fs_util.dfs_lower(root) do
             if e.name == "surplus_allowed_mark"
-                and tn.equals_typed_name(e.tags.surplus_typed_name --[[@as TypedName]], copper) then
+                and tn.equals_typed_name(e.tags.marked_typed_name --[[@as TypedName]], copper) then
                 total = total + 1
                 if e.visible then shown = shown + 1 end
             end

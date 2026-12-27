@@ -570,6 +570,54 @@ local function apply_surplus_allowed(solution, options)
     options.surplus_cost_overrides = overrides
 end
 
+-- A material the player allows to be bought (Solution.purchase_allowed): "this
+-- may come from outside, even though a line here makes it". The mirror of the
+-- surplus marker. It takes the place of the prices and refusals the norm has for
+-- that import -- the makeup tier or no hatch at all under "essential", the
+-- reachability gate under "legacy" -- by giving the material an |initial_source|
+-- of its own, like a raw input's (CreateProblemOptions.supply_costs).
+--
+-- The price (per slot unit) says "may", not "must": above what the raw input of
+-- the norm costs, so that the lines that make the material mostly go on making
+-- it, and far below a wasted surplus (1,024), so that a line which waits for the
+-- bought input runs. Under "essential" that is the price of a marked surplus, 1
+-- (sixty-four machines); of 4,240 explorer problems with one made material
+-- marked, 420 stop making it, against 1,752 at the raw price (2^-10). Under
+-- "legacy" raw input itself costs 1 a unit, so at 1 buying beats nearly every
+-- chain that starts from raw (406 of 1,129 stop); at 16 it is 91. Measured in
+-- docs/research/purchase-marker.md.
+--
+-- A table, exported as M.purchase_allowance, only so a research probe can
+-- measure another price; nothing changes it in the game.
+local purchase_allowance = {
+    essential = 1,
+    legacy = 16,
+}
+
+---Open and price the imports the player allows (see purchase_allowance). Works
+---on a copy, like apply_surplus_allowed. One hatch stays shut: a target met on
+---paper only is being solved for the plan that MAKES it
+---(M.essential_plan_step, "make"), and buying it is what that variant rules out.
+---@param solution Solution
+---@param options table The CreateProblemOptions of this build, completed in place.
+local function apply_purchase_allowed(solution, options)
+    local allowed = solution.purchase_allowed
+    if not allowed or #allowed == 0 then return end
+    local paper = solution.essential and solution.essential.paper
+    local shut = paper and paper.mode == "make" and paper.keys or {}
+    local cost = assert(purchase_allowance[solution.solver_norm or "legacy"])
+    local hatch = {}
+    for key in pairs(options.hatch_exclude or {}) do hatch[key] = true end
+    local costs = {}
+    for _, typed_name in ipairs(allowed) do
+        local key = tn.typed_name_to_variable_name(typed_name)
+        costs[key] = cost
+        if not shut[key] then hatch[key] = nil end
+    end
+    options.hatch_exclude = hatch
+    options.supply_costs = costs
+end
+
 -- Proportional row reduction: fold provably surplus-free producer/consumer
 -- doubletons out of the LP before the IPM solves it, then reconstruct the
 -- eliminated variables. The IPM works on the smaller reduced problem; the full
@@ -583,28 +631,33 @@ local M = {}
 M.essential_tuning = essential_tuning
 M.essential_flat = essential_flat
 M.surplus_allowance = surplus_allowance
+M.purchase_allowance = purchase_allowance
 
--- The norms whose plan a marked dump price can reach. The others settle the
--- surpluses before any price is read: l1 / l2_baseline / linf build no dump for
--- a position outside the law5a family, l2 locks every violation at its least
--- amount, batch / smart place their escapes by necessity. Under those a marker
--- changes nothing (tests/cases/lp_surplus_allowed.lua pins which is which).
+-- The norms that act on the player's markers: the ones whose plan a marked dump
+-- price can reach. The others settle the surpluses before any price is read:
+-- l1 / l2_baseline / linf build no dump for a position outside the law5a
+-- family, l2 locks every violation at its least amount, batch / smart place
+-- their escapes by necessity. Under those a surplus marker changes nothing
+-- (tests/cases/lp_surplus_allowed.lua pins which is which). The purchase marker
+-- is held to the same two, so that the player has one rule to know.
 local surplus_allowed_norms = { legacy = true, essential = true }
 
----Whether the solution's norm lets Solution.surplus_allowed have an effect.
+---Whether the solution's norm lets the player's markers (Solution.surplus_allowed
+---and purchase_allowed) have an effect.
 ---@param solution Solution
 ---@return boolean
 function M.honors_surplus_allowed(solution)
     return surplus_allowed_norms[solution.solver_norm or "legacy"] == true
 end
 
----The "without the marker" plan a solution still needs solved, or nil. A
----solution that allows a surplus is compared with the plan it would have had
----without (manage/report.lua compare_with_surplus_baseline), so once it has
----settled, the same constraints and lines are solved once more with
----surplus_allowed left out. That second Solution (Solution.surplus_baseline) is
----driven by the same pump, cold: it is the plan the player gets by not marking
----anything, whatever the marked plan went through before.
+---The "without the markers" plan a solution still needs solved, or nil. A
+---solution that allows a surplus or a purchase is compared with the plan it
+---would have had without (manage/report.lua compare_with_surplus_baseline), so
+---once it has settled, the same constraints and lines are solved once more with
+---surplus_allowed and purchase_allowed both left out. That second Solution
+---(Solution.surplus_baseline) is driven by the same pump, cold: it is the plan
+---the player gets by not marking anything, whatever the marked plan went through
+---before.
 ---
 ---It is created here and dropped by the next forwerd_solve of the solution
 ---itself (any edit re-arms "ready", and a solution that needs solving always
@@ -615,7 +668,7 @@ end
 ---@param solution Solution
 ---@return Solution?
 function M.surplus_baseline_need(solution)
-    if not solution.surplus_allowed or solution.solver_state == "freeze"
+    if not (solution.surplus_allowed or solution.purchase_allowed) or solution.solver_state == "freeze"
         or not M.honors_surplus_allowed(solution) then
         return nil
     end
@@ -674,7 +727,7 @@ function M.settle_surplus_baseline(baseline)
 end
 
 ---The next solution to advance by one tick: any solution that needs solving,
----and only when there is none, the baseline of a solution that allows a surplus
+---and only when there is none, the baseline of a solution that carries a marker
 ---(M.surplus_baseline_need; `is_surplus_baseline` tells the two apart).
 ---@return ForceLocalData?
 ---@return Solution?
@@ -1125,6 +1178,11 @@ function M.forwerd_solve(force_data, solution)
             options = options or {}
             apply_surplus_allowed(solution, options)
         end
+        -- After the norm's own shaping: the marker overrules the hatches it shut.
+        if solution.purchase_allowed and M.honors_surplus_allowed(solution) then
+            options = options or {}
+            apply_purchase_allowed(solution, options)
+        end
 
         solution.problem = create_problem.create_problem(
             solution.name,
@@ -1450,9 +1508,10 @@ end
 
 ---What a finished solve of the essential norm runs, brings in, lets out and
 ---misses, by the build's own variables (machines; slot units), plus what it
----lets out at the positions the classification prices cheap. Summed in key
----order, so the numbers do not depend on the order a table happens to be
----walked in.
+---lets out at the positions the classification prices cheap. What the player
+---allows to be bought is a raw input here (its own |initial_source|), not an
+---import. Summed in key order, so the numbers do not depend on the order a table
+---happens to be walked in.
 ---@param problem Problem
 ---@param x table<string, number>
 ---@param unavoidable table<string, number> EssentialState.surplus: the materials whose dump the classification prices cheap.
