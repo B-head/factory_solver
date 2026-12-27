@@ -290,13 +290,19 @@ script.on_event(defines.events.on_tick, function(event)
 
         -- The baseline of a solution with a marker is not on screen
         -- itself: only the comparison reads it, once it has settled, so its
-        -- ticks rebuild nothing else.
+        -- ticks rebuild nothing else. The same goes for a probe of a plan's
+        -- idle lines, which only the rows that say why they stand still read.
         local event_name = "on_calculation_changed"
         if solution.is_surplus_baseline then
             if not pre_solve.settle_surplus_baseline(solution) then
                 return
             end
             event_name = "on_surplus_baseline_settled"
+        elseif solution.idle_probe_end then
+            if not pre_solve.settle_idle_probe(force_data, solution) then
+                return
+            end
+            event_name = "on_idle_cause_settled"
         end
 
         for _, player in pairs(game.players) do

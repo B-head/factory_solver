@@ -332,6 +332,8 @@ function M.reinit_force_data(force_index)
             solution.surplus_baseline = nil
             -- Read off the plan before the change, under the names of before.
             solution.idle_reasons = nil
+            solution.idle_probes = nil
+            solution.idle_causes = nil
 
             -- Phase 4 / 5 (fluid temperature dimension) changed the LP variable
             -- name format for fluids. Any cached Problem holds variable keys in
@@ -435,6 +437,10 @@ function M.resetup_force_data_metatable(force_data)
             -- pump and can be in flight across a save too.
             if solution.surplus_baseline then
                 resetup_solution_metatable(solution.surplus_baseline)
+            end
+            -- So are the probes of its idle lines.
+            for _, probe in ipairs(solution.idle_probes or {}) do
+                resetup_solution_metatable(probe)
             end
         end
     end

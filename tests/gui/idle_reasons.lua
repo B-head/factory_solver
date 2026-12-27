@@ -60,7 +60,11 @@ local ok, err = pcall(function()
             local force_data, next_solution = pre_solve.find_the_need_for_solve()
             if not (force_data and next_solution) then break end
             pre_solve.forwerd_solve(force_data, next_solution)
-            if not next_solution.is_surplus_baseline then
+            if next_solution.idle_probe_end then
+                if pre_solve.settle_idle_probe(force_data, next_solution) then
+                    fs_util.dispatch_to_subtree(window, "on_idle_cause_settled")
+                end
+            elseif not next_solution.is_surplus_baseline then
                 fs_util.dispatch_to_subtree(window, "on_calculation_changed")
             end
             steps = steps + 1
