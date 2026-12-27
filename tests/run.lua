@@ -120,6 +120,7 @@ local case_files = {
     "lp_paper_targets",
     "lp_surplus_allowed",
     "lp_purchase_allowed",
+    "marker_nuc_sample",
     "lp_mode_compress",
     "lp_cascade",
     "chain_reachability",
