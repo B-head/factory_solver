@@ -31,6 +31,9 @@ By topic:
   surplus costs in machines, and where
 - [purchase-marker.md](purchase-marker.md): what a plan does when the player
   allows a made material to be bought as well, and the price that says "may".
+- [marker-price.md](marker-price.md): the price of a "may be left over" marker
+  on a ladder from 64 machines a unit down to a sixteenth, what each price
+  reaches and what it stops
 - [rework.md](rework.md): plans that work a surplus into as much or more of
   another on more machines, the dump prices that do not help, and the second
   solve the `essential` norm makes instead
