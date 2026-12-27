@@ -57,7 +57,7 @@ do
         elseif a == "--shard" then
             local si, sn = value():match("^(%d+)/(%d+)$")
             if not si then usage("--shard wants i/n") end
-            shard_i, shard_n = tonumber(si), tonumber(sn)
+            shard_i, shard_n = assert(tonumber(si)), assert(tonumber(sn))
         elseif a == "--cost" then
             costs[#costs + 1] = assert(tonumber(value()), "--cost wants a number")
         elseif a == "--dump" then
