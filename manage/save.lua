@@ -163,6 +163,59 @@ function M.init_force_data(force_index)
     end
 end
 
+---Rename the prototypes the solutions of a force refer to, after the game or a
+---mod renamed them. Runs before reinit_force_data, which resolves the names.
+---@param force_index integer
+---@param migrations { [string]: { [string]: string } } ConfigurationChangedData.migrations
+function M.follow_prototype_renames(force_index, migrations)
+    local force_data = storage.forces[force_index]
+    if not force_data then
+        return
+    end
+    ---@param typed_name TypedName?
+    local function follow(typed_name)
+        tn.follow_prototype_rename(typed_name, migrations)
+    end
+    for _, solution in pairs(force_data.solutions) do
+        -- The machine counts are keyed by the recipe, and a frozen solution
+        -- never gets them from a new solve, so they move along.
+        local counts = solution.quantity_of_machines_required
+        local moved = {}
+        for _, line in ipairs(solution.production_lines) do
+            local old_key = tn.typed_name_to_variable_name(line.recipe_typed_name)
+            follow(line.recipe_typed_name)
+            local new_key = tn.typed_name_to_variable_name(line.recipe_typed_name)
+            if new_key ~= old_key then
+                moved[old_key] = new_key
+            end
+            follow(line.machine_typed_name)
+            follow(line.fuel_typed_name)
+            for _, typed_name in pairs(line.module_typed_names or {}) do
+                follow(typed_name)
+            end
+            for _, affected in ipairs(line.affected_by_beacons or {}) do
+                follow(affected.beacon_typed_name)
+                for _, typed_name in pairs(affected.module_typed_names or {}) do
+                    follow(typed_name)
+                end
+            end
+        end
+        if next(moved) then
+            local renamed = {}
+            for key, count in pairs(counts) do
+                renamed[moved[key] or key] = count
+            end
+            solution.quantity_of_machines_required = renamed
+        end
+        for _, constraint in ipairs(solution.constraints) do
+            follow(constraint)
+        end
+        for _, typed_name in ipairs(solution.surplus_allowed or {}) do
+            follow(typed_name)
+        end
+    end
+end
+
 ---comment
 ---@param force_index integer
 function M.reinit_force_data(force_index)

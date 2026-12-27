@@ -72,6 +72,7 @@ local case_files = {
     "quality_decomposition",
     "module_effect_quality_scaling",
     "tower_module_effectivity",
+    "prototype_rename",
     "fs_log",
     "typed_name_format",
     "number_format",
