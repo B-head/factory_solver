@@ -199,6 +199,10 @@ function handlers.make_surplus_comparison(event)
     add_cell(totals, { "factory-solver-surplus-comparison-after" }, comparison_color.muted)
     add_cell(totals, { "factory-solver-surplus-comparison-change" }, comparison_color.muted)
 
+    -- With a purchase allowed, more machines is mostly the point (lines run that
+    -- stood still), so only a smaller figure is coloured then.
+    local is_growth_expected = solution.purchase_allowed ~= nil
+
     ---@param caption LocalisedString
     ---@param before number
     ---@param after number
@@ -206,9 +210,7 @@ function handlers.make_surplus_comparison(event)
     local function add_total(caption, before, after, format)
         local change = format_change(before, after)
         local color = nil
-        -- With a purchase allowed, more machines is mostly the point (lines run
-        -- that stood still), so only a smaller figure is coloured then.
-        if change ~= "0%" and (after < before or not solution.purchase_allowed) and math.abs(after - before) > 0.005 * math.abs(before) then
+        if change ~= "0%" and (after < before or not is_growth_expected) and math.abs(after - before) > 0.005 * math.abs(before) then
             color = after > before and comparison_color.worse or comparison_color.better
         end
         fs_util.add_gui(totals, { type = "label", style = "caption_label", caption = caption })
