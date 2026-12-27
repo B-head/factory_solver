@@ -79,9 +79,10 @@ Date: ????
       it; elsewhere nothing has to be allowed. A constraint on such a recipe
       becomes one on its material, which counts everything the factory makes and
       buys, so its amount goes up by what the old plan made and used besides. A
-      shared string holds no plan, so there the amount stays as it was. Machine
-      counts can differ from before; a chat message says how many solutions were
-      converted.
+      shared string holds no plan to read that from, so there a cap on a material
+      the factory both makes and uses is dropped, unless it is the only limit.
+      Machine counts can differ from before; a chat message says how many
+      solutions were converted.
     - New solutions are solved by the "Structural (essential set)" norm
       instead of "Legacy", and so are solutions imported from Factory
       Planner, Helmod or YAFC. It does not import what the factory's own
