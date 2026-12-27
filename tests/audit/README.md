@@ -141,6 +141,8 @@ apart, and both are `NG`.
 | `sampling.lua` | The arithmetic of that draw: random stream, allocation, the bound on what was not read. |
 | `make_batches.lua` | CLI: packs sheets into batch files, one per reviewer session. |
 | `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers, and the reviewer's reading of each sheet vs. the facts; report and TSV. |
+| `marker_reach.lua` | CLI: per problem, the markers that ask for each smaller reference plan and how far the marked plan goes ("The markers, measured"). |
+| `marker_report.lua` | CLI: the tables of that measurement, and a TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
 | `calibration_cases.lua` | The 159 calibration cases and why each answer is known. |
 | `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
@@ -177,6 +179,13 @@ lua tests/audit/make_batches.lua --sheets out/sa --sheets out/py --sheets out/b1
 # 5. Join everything (--sample only when a sample was read).
 lua tests/audit/aggregate.lua --sheets out/sa --sheets out/py --sheets out/b16 \
     --verdicts sonnet=judge/out --sample judge/sample.tsv --report audit_report.md --tsv audit.tsv
+```
+
+The marker measurement is separate from the verdicts and reads the same inputs:
+
+```sh
+lua tests/audit/marker_reach.lua --out out/reach_py.jsonl --corpus pyanodon --dir <explore_problems> --price 0.0009765625
+lua tests/audit/marker_report.lua --tsv out/reach.tsv out/reach_*.jsonl
 ```
 
 Where the inputs come from:
@@ -969,6 +978,121 @@ out less in all.
   that lets out less in all (four `legacy` sheets of the later sets do, for
   example `pyanodon-new/seed_423 cycle_recipe tnetneg h24`, `x0.84`).
 
+## The markers, measured (2026-12-28)
+
+**Why.** Since 2026-12-28 a player has two markers: "may be left over"
+(`Solution.surplus_allowed`) and "may be bought" (`Solution.purchase_allowed`).
+Several rulings above pass a plan because a smaller one is "a marker away", and
+the rules themselves read neither marker. The maintainer asked how the rules
+would look if the markers were taken as given; the first step chosen was to
+measure, on every problem, whether the markers do reach the smaller plan. No
+rule, threshold or verdict changed with this section.
+
+**What the audit reads now.** A problem can carry the two lists (a dump or a
+bundle entry with `surplus_allowed` / `purchase_allowed`, as a Solution holds
+them). `audit_lib.plan_shipped` solves with them, the sheet prints them in its
+header and the facts record lists their keys. The explorer writes none, so no
+corpus sheet changed. `tests/fixtures/nuc_sample.lua` is the first problem with
+markers: the maintainer's own plan, see below.
+
+**The measurement** (`marker_reach.lua`, counted by `marker_report.lua`). Per
+problem, starting from the shipped `essential` plan:
+
+1. The *other plans* are the reference plans TRIM, LEAN, STRICT, SPARING and
+   LAX. One is taken up when it is finished, meets the targets and runs fewer
+   machines (by more than 1%).
+2. The markers a player would set to ask for it are read off its books
+   (`audit_lib.markers_toward`): "may be left over" on every intermediate it
+   lets out in a larger amount, "may be bought" on every intermediate it brings
+   in in a larger amount. Nothing else of the other plan is used.
+3. The problem is solved again with those markers, through the same pump as the
+   mod (`pre_solve.forwerd_solve`), and the machines of the marked plan are
+   placed between the two (`audit_lib.reach`): *arrives* at 90% of the way down
+   or more, *larger* above 101% of the unmarked plan, *unchanged* within 1% of
+   it, in between otherwise. 90% and 50% only name the columns.
+4. With `--price`, the marked solve is repeated with both markers at another
+   price per unit, to tell "the marker cannot do it" from "the marker costs
+   too much".
+
+**Result**, 9,796 explorer problems and the 16 hand-built factories, no solve
+failed. 6 shipped plans miss their target (the `target_not_met` sheets) and are
+left out. 6,963 problems have a smaller plan among the five, 6,959 of them with
+something to mark. Toward the *smallest* other plan of each problem:
+
+| | Problems | Arrives | 50 to 90% | Under 50% | Unchanged | Larger | No plan |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| All | 6,959 | 3,261 | 374 | 221 | 2,858 | 245 | 0 |
+| The other plan is ten times and ten machines smaller | 1,721 | 1,256 | 101 | 40 | 313 | 11 | 0 |
+| Takes "may be left over" only | 4,519 | 1,007 | 328 | 207 | 2,804 | 173 | 0 |
+| Takes "may be bought" only | 2,143 | 1,989 | 37 | 11 | 50 | 56 | 0 |
+| Takes both | 297 | 265 | 9 | 3 | 4 | 16 | 0 |
+
+For 3,836 problems the markers of at least one of the five arrive. Per kind of
+other plan (smaller / arrives / unchanged / larger): TRIM 5,394 / 1,499 /
+2,897 / 316, LEAN 6,161 / 1,483 / 3,312 / 436, STRICT 1,218 / 915 / 155 / 84,
+SPARING 310 / 239 / 40 / 14, LAX 3,014 / 2,808 / 7 / 114. One marked solve
+toward a LEAN plan misses a target (it is not the smallest plan of its
+problem).
+
+- **"May be bought" does what it says.** 93% of the plans that only need it
+  arrive, 2% stay.
+- **"May be left over" mostly stays put, and the price is why.** A marked
+  surplus costs 1 a unit, 64 machines. 2,839 of the 2,858 unchanged plans save
+  fewer than 64 machines per unit they would let out, so the large plan is
+  still the cheaper one by the mod's own prices. With both markers at 2^-10 a
+  unit, 2,636 of the 2,858 arrive, 117 go part of the way, 97 stay and 8 grow;
+  over all 6,959, 6,436 arrive and 99 stay.
+- **Where the difference is one of scale, the markers reach it more often**:
+  73% of the plans that are ten times and ten machines smaller, against 47% of
+  all.
+- **Larger plans are the declared order at work, with few exceptions.** 231 of
+  the 245 marked plans that grew buy or leave over less of what is *not*
+  marked (by 1% or more); 14 do neither. A marker makes one material cheap,
+  and the solve spends that on getting rid of an unmarked import or surplus,
+  on whatever machines it takes (`pyanodon/seed_58 cycle_recipe vin_sin
+  trecipe_con h24`: three materials marked "may be bought", every surplus
+  gone, 1,663 units a second, by buying 43,076 a second of one of the three;
+  1,111 machines become 1.5 million).
+  Half of the 245 grow by less than 1.8 times, 109 double or more, 30 grow
+  tenfold or more.
+- **The 35 `REVIEW` sheets of `essential`**: 6 are the missed targets. Of the
+  other 29, the markers arrive for 25, go part of the way for 1, change
+  nothing for 1 (both arrive at 2^-10), make 1 larger, and 1 has no smaller
+  plan among the five.
+
+Per corpus (arrives / in between / unchanged / larger): `pyanodon` 728 / 116 /
+322 / 59, `pyanodon-new` 1,256 / 236 / 585 / 95, `space-age` 91 / 14 / 117 /
+11, `space-age-new` 588 / 119 / 731 / 51, `quality` 297 / 75 / 727 / 15,
+`space-age-quality` 165 / 35 / 201 / 14, `vanilla` 132 / 0 / 172 / 0,
+hand-built 4 / 0 / 3 / 0.
+
+**Nuc Sample** (`tests/fixtures/nuc_sample.lua`, pinned by
+`tests/cases/marker_nuc_sample.lua`): 25 lines, one target (use 15 uranium ore
+a second), 20 materials marked "may be left over" by the maintainer. Lines that
+run: 11 without markers, 11 with the 20, 11 with `sb-oxide` and `plastic-bar`
+marked "may be bought" alone, 19 with those two and the 20, and all 25 (149.2
+machines) with those two and "may be left over" on `pu-239` and
+`phosphorous-acid` only. Neither of the last two alone does it. Four markers
+reach the plan the maintainer wanted; the audit's five other plans do not
+contain it, because every one of them stops where the ore is used up.
+
+**What this does not measure.**
+
+- The other plans are the audit's own five. A plan a player wants and none of
+  them produces (Nuc Sample: carry the stream through the lines that were
+  placed) is not looked for.
+- The markers are read off the other plan's books, all at once. A player sees
+  only their own plan; whether the screen tells them which materials to mark
+  was not tested.
+- Reach is by machines only. A marked plan that arrives can still differ from
+  the other plan in what it buys and leaves over.
+- 2^-10 is one alternative price, picked as "nearly free" (a raw input costs
+  as much). It was not searched for a best price and nothing proposes it.
+
+Tree: the tools on 20d2e3a; a sample of 91 problems solved again on 726a1a3
+(the External recipes removed) lands in the same class for every other plan.
+About 50 minutes on four cores with LuaJIT.
+
 ## What the thresholds are
 
 | Constant | Value | Meaning |
@@ -1123,11 +1247,13 @@ maintainer's: the rulings above say where a threshold belongs, not what it is.
   inside the same imports and surpluses. TIGHTEN holds the raw inputs and so
   calls that no improvement, and no rule weighs raw input against machines.
   No `essential` plan is in that position.
-- **The marker is not audited.** The ruling passes large plans because the
-  smaller one is a marker away. Whether it is depends on the price the mod puts
-  on a marked surplus: as shipped, marking what the smaller plan lets out
-  leaves 62 of 489 plans unchanged and brings 315 down ("The ruling of
-  2026-12-27"). No sheet reads `Solution.surplus_allowed`.
+- **The markers are read, not judged.** The ruling passes large plans because
+  the smaller one is a marker away. Whether it is was measured on every
+  problem ("The markers, measured"): at the shipped price the markers reach
+  the smallest other plan for 3,261 of 6,959 problems and leave 2,858 plans as
+  they are. A sheet shows the markers a problem carries and the plan is solved
+  with them, but no rule reads them: a marked surplus still counts as a
+  surplus, a marked import as an import.
 - **LEAN is a floor material by material.** It caps each import of the audited
   plan and allows no other. A reference plan that brings in less in total but
   a different material counts as bringing more in, which is what R4 and the
