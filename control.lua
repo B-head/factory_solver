@@ -147,6 +147,7 @@ script.on_configuration_changed(function(event)
     end
 
     for _, force in pairs(game.forces) do
+        save.follow_prototype_renames(force.index, event.migrations)
         save.reinit_force_data(force.index)
     end
 end)

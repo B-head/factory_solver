@@ -265,6 +265,33 @@ function M.typed_name_migration(typed_name)
     typed_name.quality = quality
 end
 
+---TypedName type -> the engine's IDType naming the same prototypes. Virtual
+---recipes and materials are this mod's own and have no engine counterpart.
+local ID_TYPE_BY_TYPED_NAME_TYPE = {
+    item = "item",
+    fluid = "fluid",
+    recipe = "recipe",
+    machine = "entity",
+}
+
+---Follow a prototype rename (a JSON migration of the game or of a mod), e.g.
+---Factorio 2.1's recipe "molten-iron" -> "iron-ore-melting". The engine renames
+---its own references only, not the names this mod keeps in storage.
+---@param typed_name TypedName?
+---@param migrations { [string]: { [string]: string } } ConfigurationChangedData.migrations
+function M.follow_prototype_rename(typed_name, migrations)
+    if not typed_name then
+        return
+    end
+    local renames = migrations[ID_TYPE_BY_TYPED_NAME_TYPE[typed_name.type]]
+    local new_name = renames and renames[typed_name.name]
+    -- An empty name means the prototype was removed: keep the old one, which
+    -- then shows as an unknown prototype like any other missing one.
+    if new_name and new_name ~= "" then
+        typed_name.name = new_name
+    end
+end
+
 -- The fallback names below (item-unknown, fluid-unknown, recipe-unknown,
 -- entity-unknown) are provided by __core__, not by this mod, so a TypedName
 -- whose prototype is no longer present in any loaded mod still resolves to a
