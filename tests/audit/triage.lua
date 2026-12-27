@@ -570,6 +570,194 @@ function M.triage(facts)
     return { verdict = verdict, findings = findings, weighed = weighed }
 end
 
+-- ---------------------------------------------------------------------------
+-- The three questions (the rework of 2026-12-28, tests/audit/README.md).
+--
+-- M.triage above asks "is this the plan a player wants" and answers from the
+-- structure of the recipe set plus thresholds of scale and balance. Since the
+-- player can say which materials may be bought and which may be left over,
+-- which of two plans is wanted is theirs to say, with a marker. What is left
+-- for an audit to check:
+--
+--   1. Is the plan broken?            (wrong whatever the markers)       -> NG
+--   2. Does it follow the declared order, given the markers?             -> NG
+--   3. Can a player steer it with markers?                               -> REVIEW
+--
+-- The declared order, most important first: (a) the targets are met by running
+-- recipes; (b) no unmarked material is bought, raw inputs apart, beyond what
+-- the targets need; (c) no unmarked material is left over, positions where
+-- something has to leave apart, on whatever machines; (d) the fewest machines.
+-- A marker takes one material out of (b) or (c).
+--
+-- The order is declared with finite rates (tests/audit/audit_lib.lua
+-- RATE_PURCHASE, RATE_SURPLUS, order_worth). A plan that departs from the
+-- strict order by less than these rates pay for is not a defect; it is passed
+-- and named in `weighed`.
+
+---The verdict of the three questions on one plan.
+---
+---Question 3 reads the steering record of the facts (section H of the sheet),
+---or `reach` in its place: a line of tests/audit/marker_reach.lua for the same
+---problem and solver, for facts written before the sheet had a section H.
+---With neither, question 3 is not asked and `weighed` says so
+---(`steering_not_measured`).
+---
+---`weighed` otherwise names what was looked at and passed: `within_rates` (a
+---reference plan buys less, but by less than the declared rates pay for),
+---`purchase_needed` (a makeable material is bought and no reference plan
+---meets the targets on fewer purchases), `larger_in_order` (the markers made
+---the plan larger and it buys or leaves less of what is unmarked),
+---`nothing_to_mark` (a smaller plan exists that differs in no book a marker
+---could name).
+---@param facts table A facts record (tests/audit/sheet.lua M.facts).
+---@param reach table? A marker-reach record for the same problem and solver, in place of facts.steering.
+---@return { verdict: "OK"|"REVIEW"|"NG", findings: { type: string, verdict: string, question: integer, detail: string }[], weighed: string[] }
+function M.questions(facts, reach)
+    local findings = {}
+    ---@type string[]
+    local weighed = {}
+    local function add(question, verdict, kind, detail, ...)
+        findings[#findings + 1] = { type = kind, verdict = verdict, question = question, detail = string.format(detail, ...) }
+    end
+    local tighten = facts.tighten
+
+    -- Question 1. Broken, whatever the markers.
+    if facts.state ~= "finished" and facts.state ~= "given" then
+        add(1, "NG", "not_converged", "solver state %s", tostring(facts.state))
+    end
+    if not facts.targets_ok then
+        local untouched
+        for _, missed in ipairs(facts.missed_targets) do
+            if missed.untouched then untouched = untouched or missed.target end
+        end
+        local shown
+        if tighten and tighten.targets_better and (tighten.verdict == "books" or tighten.verdict == "books_raw") then
+            shown = "tighten"
+        end
+        for _, name in ipairs(REFERENCES) do
+            if not shown and clean(facts[name]) then shown = name end
+        end
+        if untouched then
+            add(1, "NG", "target_missed", "no running recipe makes or uses the target material %s", untouched)
+        elseif shown then
+            add(1, "NG", "target_missed", "a target is not met although the %s plan meets every target", shown)
+        else
+            -- No plan on the sheet meets it either: the problem asks for what
+            -- its recipes cannot do. Not a question about the plan, and no
+            -- marker answers it; kept apart under its own name.
+            add(1, "REVIEW", "target_unreachable", "a target is not met, and no reference plan meets it either")
+        end
+    end
+    local improved = false
+    if tighten then
+        local material = tighten.targets_better
+        for _, entry in ipairs(tighten.lowered) do
+            local free = entry.status == "export" and entry.class == "unavoidable" and not entry.target
+            if not free and cut_by(entry.from, entry.to, M.MATERIAL_CUT) then material = true end
+        end
+        if tighten.verdict == "books_raw" and material then
+            improved = true
+            add(1, "NG", "improvable_with_raw", "a book can be improved by drawing more raw input and nothing else (%d lowered, %.4g machines instead of %.4g)",
+                #tighten.lowered, tighten.machines, facts.machines)
+        elseif tighten.verdict == "machines" and cut_by(facts.machines, tighten.machines, M.WASTE_CUT) then
+            add(1, "NG", "wasted_machines", "the same books run on %.4g machines instead of %.4g", tighten.machines, facts.machines)
+        -- Question 2, the surplus side and the proof of it: an unmarked book
+        -- gets smaller and no other grows. Machines are not asked.
+        elseif tighten.verdict == "books" and material then
+            improved = true
+            add(2, "NG", "improvable", "a book can be improved with nothing made worse (%d lowered, %.4g machines instead of %.4g)",
+                #tighten.lowered, tighten.machines, facts.machines)
+        end
+    end
+
+    -- Question 2, the purchase side. What the targets need is bought at
+    -- loop-makeup positions; a material the recipes can make is never needed.
+    -- So the plans to hold the audited one against are the reference plans
+    -- that buy at loop-makeup positions only: one that buys a makeable
+    -- material itself is small for that reason and proves nothing.
+    --
+    -- (i) A makeable material is bought and such a reference plan meets the
+    -- targets: the purchase was not needed, on whatever machines.
+    -- (ii) Only makeup is bought, and such a reference plan buys less of it.
+    -- Purchases of different materials are added up in the solver's units,
+    -- the one sum the order needs; the declared rates say how much surplus
+    -- and how many machines the saving is worth.
+    local outsourced = avoidable_imports(facts)
+    if #outsourced > 0 then
+        local witness
+        for _, name in ipairs(REFERENCES) do
+            local record = facts[name]
+            if clean(record) and (not witness or record.machines < facts[witness].machines) then witness = name end
+        end
+        if witness then
+            add(2, "NG", "outsourced", "%d makeable material(s) bought (largest %s); the %s plan does without on %.4g machines (audited %.4g)",
+                #outsourced, outsourced[1].material, witness, facts[witness].machines, facts.machines)
+        else
+            weighed[#weighed + 1] = "purchase_needed"
+        end
+    elseif not improved and facts.targets_ok and facts.import_units > 0 then
+        local best, best_worth, cheaper = nil, 0, false
+        for _, name in ipairs(REFERENCES) do
+            local record = facts[name]
+            if clean(record) and not record.same and cut_by(facts.import_units, record.import_units, M.MATERIAL_CUT) then
+                cheaper = true
+                local value = A.order_worth(facts.import_units - record.import_units,
+                    record.surplus_units - facts.surplus_units, record.machines - facts.machines)
+                if value > best_worth then best, best_worth = name, value end
+            end
+        end
+        if best then
+            local record = facts[best]
+            add(2, "NG", "makeup_excess",
+                "the %s plan meets the targets on %.4g units/s of loop-makeup purchases instead of %.4g (avoidable surplus %.4g instead of %.4g units/s, machines %.4g instead of %.4g)",
+                best, record.import_units, facts.import_units, record.surplus_units, facts.surplus_units, record.machines, facts.machines)
+        elseif cheaper then
+            weighed[#weighed + 1] = "within_rates"
+        end
+    end
+
+    -- Question 3. Where another plan is smaller, the materials it buys and
+    -- leaves over were marked and the shipped solver ran again: did the plan
+    -- go there?
+    local steering = reach or facts.steering
+    if type(steering) ~= "table" or type(steering.toward) ~= "table" then
+        weighed[#weighed + 1] = "steering_not_measured"
+    else
+        local other, smaller = A.steered_toward(steering.toward)
+        local marked = other and other.marked
+        if smaller and not other then
+            weighed[#weighed + 1] = "nothing_to_mark"
+        elseif other then
+            local marks = #other.surplus_marks + #other.purchase_marks
+            if other.reach == "broken" then
+                add(3, "NG", "marker_breaks", "with the %d marker(s) that ask for the %s plan, the solver gives no plan that meets the targets (state %s)",
+                    marks, other.name, tostring(marked.state))
+            elseif other.reach == "unchanged" then
+                add(3, "REVIEW", "marker_unmoved", "the %s plan runs %.4g machines instead of %.4g; the %d marker(s) that ask for it change nothing",
+                    other.name, other.machines, facts.machines, marks)
+            elseif other.reach == "part" or other.reach == "most" then
+                add(3, "REVIEW", "marker_short", "the %s plan runs %.4g machines instead of %.4g; the %d marker(s) that ask for it stop at %.4g",
+                    other.name, other.machines, facts.machines, marks, marked.machines)
+            elseif other.reach == "larger" then
+                local leaves = marked.unmarked_surplus < marked.base_unmarked_surplus * (1 - A.REACH_MOVED) - 1e-9
+                local buys = marked.unmarked_import < marked.base_unmarked_import * (1 - A.REACH_MOVED) - 1e-9
+                if leaves or buys then
+                    weighed[#weighed + 1] = "larger_in_order"
+                else
+                    add(3, "REVIEW", "marker_larger", "the %d marker(s) that ask for the %s plan (%.4g machines) give %.4g machines instead of %.4g, and nothing unmarked is bought or left over less",
+                        marks, other.name, other.machines, marked.machines, facts.machines)
+                end
+            end
+        end
+    end
+
+    local verdict = "OK"
+    for _, finding in ipairs(findings) do
+        if RANK[finding.verdict] > RANK[verdict] then verdict = finding.verdict end
+    end
+    return { verdict = verdict, findings = findings, weighed = weighed }
+end
+
 ---What the sheet of a facts record says in the fields of a verdict line's `read`
 ---block (tests/audit/JUDGE.md): the things the rules hang on, which the reviewer
 ---writes down before deciding. tests/audit/aggregate.lua compares the reviewer's

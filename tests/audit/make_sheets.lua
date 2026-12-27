@@ -142,9 +142,9 @@ for index, load in ipairs(loaders) do
             local references = audit.references(prob, structure, ref_names)
             for _, name in ipairs(plan_names) do
                 local plan = references[name] and references[name].plan or A.plan(prob, structure, name)
-                local ledger, shown = audit.books(prob, structure, plan, references, own)
+                local ledger, shown, steering = audit.books(prob, structure, plan, references, own)
                 local stem = audit.file_stem(prob.id) .. "__" .. audit.file_stem(plan.name)
-                audit.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown)
+                audit.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown, steering)
                 if plans_dir then save_plan(plans_dir .. "/" .. stem .. ".lua", prob, plan) end
             end
         end)
