@@ -1401,6 +1401,7 @@ fixtures.surplus_allowed = {
 ---The "allowed purchases" marker end-to-end (Solution.purchase_allowed): the
 ---fs-test-purchase-* chain, whose second and third line stand still until the
 ---copper they need is allowed to be bought. Asserted by check_purchase_allowed.
+---On the essential norm: legacy runs all three lines without the marker as well.
 ---Base game only (data_test.lua).
 fixtures.purchase_allowed = {
     requires = {},
@@ -1428,6 +1429,7 @@ fixtures.purchase_allowed = {
             limit_amount_per_second = 1,
         }
         table.insert(solution.constraints, constraint)
+        solution.solver_norm = "essential"
         save.set_purchase_allowed(solution, tn.create_typed_name("item", "copper-plate"), true)
     end,
 }
