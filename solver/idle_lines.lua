@@ -20,7 +20,7 @@
 --                   whether some of it comes from outside.
 --   "no_use"        No product of the line is in use. Running it would only
 --                   move material nobody asked for. `no_products` marks a
---                   line that makes nothing at all (a sink, a void recipe):
+--                   line that makes nothing at all (a void recipe):
 --                   it can only be of use by taking its ingredients away.
 --
 -- A "no_use" line carries what a player needs to follow the standstill through

@@ -87,5 +87,5 @@ of the marked lines running.
 - The classification is not redone with the marker. What else a loop holds keeps
   its makeup price; it is simply not used while the marked material is cheaper.
 - The marker is not audited (no sheet reads `purchase_allowed`).
-- A fluid is marked at the temperature a line makes it at. Buying it at another
-  temperature takes a source line.
+- A fluid is marked at the temperature a line makes it at. It cannot be
+  bought at another temperature.

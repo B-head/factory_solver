@@ -61,6 +61,7 @@ local save = require "manage/save"
 local solution_codec = require "manage/solution_codec"
 local pre_solve = require "manage/pre_solve"
 local create_problem = require "solver/create_problem"
+local external_recipes = require "manage/external_recipes"
 local tn = require "manage/typed_name"
 -- The 16-Solution codec/reference bundle (a real factory_solver native share
 -- string). require runs at LOAD time only -- never inside an RCON handler -- so
@@ -370,6 +371,112 @@ fixtures.migration_legacy_shape = {
         -- without the field was built by the gated solver and keeps it.
         assert(solution.solver_norm == "legacy",
             "solver_norm not backfilled to the gated solver: " .. tostring(solution.solver_norm))
+    end,
+}
+
+---The External source / sink recipes of versions up to 0.8.2, moved to the
+---allowances by save.reinit_force_data (manage/external_recipes.lua). A solution
+---as such a version left it, with its finished plan: gears for a target of 1 per
+---second, a sink that sent 1 iron plate per second out of the same factory, a
+---source for the ore no line makes, and a source of steam beside a boiler. The
+---migrated solution is then solved, so what the pump hands to the read side is
+---the plan of before. Base game only.
+fixtures.migration_external_recipes = {
+    requires = {},
+    ---@param solution Solution
+    build = function(solution)
+        local machines = solution.quantity_of_machines_required
+
+        ---@param recipe TypedName
+        ---@param machine string
+        ---@param per_second number? Units of the first product (or ingredient) in the old plan.
+        ---@param fuel TypedName?
+        local function add_line(recipe, machine, per_second, fuel)
+            ---@type ProductionLine
+            local line = {
+                recipe_typed_name = recipe,
+                machine_typed_name = tn.create_typed_name("machine", machine),
+                module_typed_names = {},
+                affected_by_beacons = {},
+                fuel_typed_name = fuel,
+            }
+            table.insert(solution.production_lines, line)
+            if per_second then
+                local rate = 1
+                if not external_recipes.parse(recipe) then
+                    rate = acc.normalize_production_line(line, nil).products[1].amount_per_second
+                end
+                machines[tn.typed_name_to_variable_name(recipe)] = per_second / rate
+            end
+        end
+        ---@param name string
+        ---@return TypedName
+        local function external(name) return tn.create_typed_name("virtual_recipe", name) end
+
+        add_line(tn.create_typed_name("recipe", "iron-gear-wheel"), "assembling-machine-2", 1)
+        add_line(tn.create_typed_name("recipe", "iron-plate"), "electric-furnace", 3)
+        add_line(external("<sink>item/iron-plate"), "entity-unknown", 1)
+        add_line(external("<source>item/iron-ore"), "entity-unknown", 3)
+        add_line(tn.create_typed_name("virtual_recipe", "<run>boiler:water"), "boiler", nil,
+            tn.create_typed_name("item", "coal"))
+        add_line(tn.create_typed_name("virtual_recipe", "<run>steam-engine"), "steam-engine", nil,
+            acc.try_get_fixed_fuel(prototypes.entity["steam-engine"]))
+        add_line(external("<source>fluid/steam@165"), "entity-unknown")
+        for _, line in ipairs(solution.production_lines) do
+            assert(external_recipes.parse(line.recipe_typed_name)
+                or storage.virtuals.recipe[line.recipe_typed_name.name]
+                or prototypes.recipe[line.recipe_typed_name.name],
+                "fixture recipe missing: " .. line.recipe_typed_name.name)
+        end
+
+        ---@param typed_name TypedName
+        ---@param limit_type LimitType
+        ---@param amount number
+        local function add_constraint(typed_name, limit_type, amount)
+            table.insert(solution.constraints, {
+                type = typed_name.type, name = typed_name.name, quality = typed_name.quality,
+                limit_type = limit_type, limit_amount_per_second = amount,
+            })
+        end
+        add_constraint(tn.create_typed_name("item", "iron-gear-wheel"), "equal", 1)
+        add_constraint(external("<sink>item/iron-plate"), "upper", 1)
+
+        assert(save.reinit_force_data(FORCE_INDEX) == 1, "the converted solution was not counted")
+        assert(save.reinit_force_data(FORCE_INDEX) == 0, "a second run found something to convert")
+
+        for _, line in ipairs(solution.production_lines) do
+            assert(not external_recipes.parse(line.recipe_typed_name),
+                "line not removed: " .. line.recipe_typed_name.name)
+        end
+        assert(#solution.production_lines == 4, "production lines lost")
+
+        local surplus = solution.surplus_allowed or {}
+        assert(#surplus == 1 and tn.equals_typed_name(surplus[1], tn.create_typed_name("item", "iron-plate")),
+            "surplus_allowed is " .. serpent.line(surplus))
+        -- The boiler's own steam, which the steam engine takes. Not the ore:
+        -- no line makes it, so it is bought without asking.
+        local purchase = solution.purchase_allowed or {}
+        assert(#purchase == 1
+            and tn.equals_typed_name(purchase[1], tn.create_typed_name("fluid", "steam", nil, 165, 165)),
+            "purchase_allowed is " .. serpent.line(purchase))
+
+        -- 1 per second out, on top of the 2 the gears take.
+        local limit = solution.constraints[2]
+        assert(#solution.constraints == 2 and limit.type == "item" and limit.name == "iron-plate"
+            and limit.limit_type == "upper" and math.abs(limit.limit_amount_per_second - 3) < 1e-4,
+            "the limit of the sink became " .. serpent.line(limit))
+
+        -- Solved here as well as by the pump afterwards: the plan is the old one.
+        local old_plates = machines["recipe/iron-plate/normal"]
+        local force_data = storage.forces[FORCE_INDEX]
+        for _ = 1, 5000 do
+            if not save.is_solving(solution) then break end
+            pre_solve.forwerd_solve(force_data, solution)
+        end
+        assert(solution.solver_state == "finished", "the converted solution ends " .. solution.solver_state)
+        local plates = solution.quantity_of_machines_required["recipe/iron-plate/normal"]
+        assert(math.abs(plates / old_plates - 1) < 1e-3,
+            string.format("the furnaces went from %.4g to %.4g", old_plates, plates))
     end,
 }
 
@@ -2080,8 +2187,7 @@ end
 ---machine / fuel presets (manage/preset.lua) and asserts their non-obvious
 ---contracts rather than merely that they don't raise:
 ---  * relation: an item burned as fuel registers its burnt_result as a product
----    of the consuming recipe (the spent-cell credit), and source/sink recipes
----    land in the dedicated External group bucket, not the Virtual one.
+---    of the consuming recipe (the spent-cell credit).
 ---  * preset: create_machine_presets resolves a (validated or sentinel) machine
 ---    for every recipe_category -- the invariant get_machine_preset asserts on
 ---    -- and get_fuel_preset dispatches by energy source: an item/heat/fluid
@@ -2091,7 +2197,7 @@ end
 function M.check_force_caches()
     local ok, err = pcall(function()
         local rel = relation.create_relation_to_recipes(FORCE_INDEX)
-        local groups = relation.create_group_infos(FORCE_INDEX, rel)
+        relation.create_group_infos(FORCE_INDEX, rel)
 
         -- relation (0): recompute_relation_dynamic runs on on_research_finished in
         -- place of a full rebuild, so it must reproduce exactly the research-
@@ -2190,15 +2296,6 @@ function M.check_force_caches()
         end
         log.info("check_force_caches: burnt_result path %s",
             checked_burnt and "exercised" or "absent on this mod set")
-
-        -- relation (2): source/sink recipes are bucketed into External, never
-        -- Virtual. The universal source/sink virtuals are always registered
-        -- (create_source_sink_virtuals), so the External counts must be > 0.
-        local external_total = 0
-        for _, g in pairs(groups.external) do
-            external_total = external_total + g.hidden_count + g.researched_count + g.unresearched_count
-        end
-        assert(external_total > 0, "no source/sink recipes landed in the External bucket")
 
         -- preset (1): every recipe-category *combination* some real recipe
         -- actually has (storage.virtuals.recipe_categories_dictionary -- a

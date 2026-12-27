@@ -141,11 +141,7 @@ function M.create_decorated_sprite_button(data)
     local is_hidden = data.is_hidden or false
     local is_unresearched = data.is_unresearched or false
     -- Fluid TypedNames are range-only, so the slot reads its range from the
-    -- typed_name's min/max. A single point temperature only appears on the raw
-    -- product of an external source recipe (the recipe's typed_name is just a
-    -- name); pull it from there into `temperature` below so source slots show a
-    -- single "T°" while sink slots show their acceptance range.
-    local temperature = nil ---@type number?
+    -- typed_name's min/max.
     local minimum_temperature = typed_name.minimum_temperature
     local maximum_temperature = typed_name.maximum_temperature
     local top_right_sprite = data.top_right_sprite --[[@as string?]]
@@ -156,40 +152,12 @@ function M.create_decorated_sprite_button(data)
                 top_right_sprite = "factory-solver-research-overlay"
             elseif recipe.is_spoilage then
                 top_right_sprite = "factory-solver-spoilage-overlay"
-            elseif recipe.is_source then
-                top_right_sprite = "factory-solver-source-overlay"
-                local product = recipe.products[1]
-                if product and product.type == "fluid" then
-                    temperature = product.temperature
-                end
-            elseif recipe.is_sink then
-                top_right_sprite = "factory-solver-sink-overlay"
-                local ingredient = recipe.ingredients[1]
-                if ingredient and ingredient.type == "fluid" then
-                    minimum_temperature = ingredient.minimum_temperature
-                    maximum_temperature = ingredient.maximum_temperature
-                end
             end
         end
     end
     local children = {}
 
-    if temperature ~= nil then
-        table.insert(children, {
-            type = "flow",
-            direction = "vertical",
-            style = "factory_solver_slot_temperature_flow",
-            ignored_by_interaction = true,
-            children = {
-                {
-                    type = "label",
-                    style = "factory_solver_slot_temperature_label",
-                    caption = { "factory-solver-slot-temperature", tn.format_temperature(temperature) },
-                    ignored_by_interaction = true,
-                },
-            },
-        })
-    elseif minimum_temperature ~= nil then
+    if minimum_temperature ~= nil then
         -- A degenerate range (min == max) is conceptually a single temperature;
         -- render it as "25°" instead of "25°~25°" so it reads identically to the
         -- single-temperature slots it sits alongside.

@@ -124,22 +124,6 @@ data:extend({
         flags = { "gui-icon" },
     },
     {
-        type = "sprite",
-        name = "factory-solver-source-overlay",
-        filename = "__factory_solver__/graphics/external_source.png",
-        width = 32,
-        height = 32,
-        flags = { "gui-icon" },
-    },
-    {
-        type = "sprite",
-        name = "factory-solver-sink-overlay",
-        filename = "__factory_solver__/graphics/external_sink.png",
-        width = 32,
-        height = 32,
-        flags = { "gui-icon" },
-    },
-    {
         -- Corner mark of a material the player allows to be left over.
         type = "sprite",
         name = "factory-solver-surplus-allowed-overlay",

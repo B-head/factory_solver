@@ -47,7 +47,7 @@ param(
     [string[]] $Fixtures = @("iron_plate", "missing_prototype", "boiler_steam", "reactor_burnt_fuel",
         "spent_fluid", "catalyst_reclassify", "cascade_vp", "cascade_vc", "target_rescue",
         "l2_compress", "essential_norm", "surplus_allowed", "purchase_allowed",
-        "migration_legacy_shape", "codec_solution_roundtrip", "codec_frozen_import",
+        "migration_legacy_shape", "migration_external_recipes", "codec_solution_roundtrip", "codec_frozen_import",
         "codec_fp_roundtrip", "codec_helmod_roundtrip", "codec_helmod_import_order",
         "codec_yafc_roundtrip", "yafc_real_sample", "codec_yafc_virtual", "codec_yafc_spoilage",
         "yafc_string_form", "yafc_real_reexport"),

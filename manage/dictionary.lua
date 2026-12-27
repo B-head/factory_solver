@@ -6,9 +6,8 @@ local flib_dictionary = require "__flib__/dictionary"
 -- name) without us touching the low-level on_string_translated plumbing.
 --
 -- Dictionary names mirror the constraint picker's filter types: "item",
--- "fluid", "recipe", and a single "virtual" that covers both the Virtual and
--- External tabs (both are drawn from storage.virtuals, and their names never
--- collide). Keys are the prototype / virtual `name`; values are the raw
+-- "fluid", "recipe", and "virtual" for the Virtual tab (storage.virtuals, whose
+-- names never collide). Keys are the prototype / virtual `name`; values are the raw
 -- LocalisedString. Case folding for the actual comparison happens on the read
 -- side (ui/constraint_adder.lua) via helpers.multilingual_to_lower.
 local M = {}

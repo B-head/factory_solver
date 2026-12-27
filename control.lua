@@ -148,7 +148,10 @@ script.on_configuration_changed(function(event)
 
     for _, force in pairs(game.forces) do
         save.follow_prototype_renames(force.index, event.migrations)
-        save.reinit_force_data(force.index)
+        local external_solution_count = save.reinit_force_data(force.index)
+        if external_solution_count > 0 then
+            force.print({ "factory-solver-external-recipes-replaced", external_solution_count })
+        end
     end
 end)
 

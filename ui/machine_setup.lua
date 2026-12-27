@@ -194,9 +194,7 @@ function handlers.on_hide_for_machineless(event)
     -- raises on access to unknown keys, so probing `recipe.is_spoilage`
     -- on a non-virtual recipe would crash.
     local is_machineless = recipe.object_name == nil
-        and ((recipe --[[@as VirtualRecipe]]).is_spoilage == true
-            or (recipe --[[@as VirtualRecipe]]).is_source == true
-            or (recipe --[[@as VirtualRecipe]]).is_sink == true)
+        and (recipe --[[@as VirtualRecipe]]).is_spoilage == true
     if is_machineless then
         elem.visible = false
     end
@@ -214,9 +212,7 @@ function handlers.on_no_configurable_items_visible(event)
     local recipe_typed_name = dialog.tags.recipe_typed_name --[[@as TypedName]]
     local recipe = tn.typed_name_to_recipe(recipe_typed_name)
     local is_machineless = recipe.object_name == nil
-        and ((recipe --[[@as VirtualRecipe]]).is_spoilage == true
-            or (recipe --[[@as VirtualRecipe]]).is_source == true
-            or (recipe --[[@as VirtualRecipe]]).is_sink == true)
+        and (recipe --[[@as VirtualRecipe]]).is_spoilage == true
     elem.visible = is_machineless
 end
 

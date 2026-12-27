@@ -226,8 +226,6 @@ local function resolve_constraint_value(filter_type, name, is_material)
         return prototypes.recipe[name]
     elseif filter_type == "virtual_recipe" then
         return is_material and storage.virtuals.material[name] or storage.virtuals.recipe[name]
-    elseif filter_type == "external" then
-        return storage.virtuals.recipe[name]
     end
 end
 
@@ -271,8 +269,8 @@ picker_build.register_spec {
         local group = prototypes.item_group[req.group_name]
         local subgroups = group and fs_util.sort_prototypes(group.subgroups) or {}
 
-        -- Bucket storage.virtuals by subgroup once (virtual_recipe / external tabs),
-        -- not per subgroup -- the same O(virtuals) fix as the synchronous path.
+        -- Bucket storage.virtuals by subgroup once (virtual_recipe tab), not
+        -- per subgroup -- the same O(virtuals) fix as the synchronous path.
         local virtuals_by_subgroup
         if filter_type == "virtual_recipe" then
             virtuals_by_subgroup = {}
@@ -282,20 +280,9 @@ picker_build.register_spec {
                 bucket[#bucket + 1] = value
             end
             for _, value in pairs(storage.virtuals.recipe) do
-                if not (value.is_source or value.is_sink) then
-                    local bucket = virtuals_by_subgroup[value.subgroup_name]
-                    if not bucket then bucket = {}; virtuals_by_subgroup[value.subgroup_name] = bucket end
-                    bucket[#bucket + 1] = value
-                end
-            end
-        elseif filter_type == "external" then
-            virtuals_by_subgroup = {}
-            for _, value in pairs(storage.virtuals.recipe) do
-                if value.is_source or value.is_sink then
-                    local bucket = virtuals_by_subgroup[value.subgroup_name]
-                    if not bucket then bucket = {}; virtuals_by_subgroup[value.subgroup_name] = bucket end
-                    bucket[#bucket + 1] = value
-                end
+                local bucket = virtuals_by_subgroup[value.subgroup_name]
+                if not bucket then bucket = {}; virtuals_by_subgroup[value.subgroup_name] = bucket end
+                bucket[#bucket + 1] = value
             end
         end
 
@@ -314,7 +301,7 @@ picker_build.register_spec {
                 candidates = fs_util.to_list(prototypes.get_recipe_filtered {
                     { filter = "subgroup", subgroup = subgroup.name },
                 })
-            else -- virtual_recipe / external
+            else -- virtual_recipe
                 candidates = virtuals_by_subgroup[subgroup.name] or {}
             end
 
@@ -388,7 +375,7 @@ picker_build.register_spec {
             local dict_name = (filter_type == "item" and "item")
                 or (filter_type == "fluid" and "fluid")
                 or (filter_type == "recipe" and "recipe")
-                or "virtual" -- virtual_recipe / external both draw from storage.virtuals
+                or "virtual"
             local dict = flib_dictionary.get(player_index, dict_name)
             -- name is the enumerated craft / entry name (the dictionary key), which
             -- differs from typed_name.name for fluid-temperature virtual materials.
@@ -500,7 +487,6 @@ return {
                     "fluid",
                     "recipe",
                     "virtual_recipe",
-                    "external",
                 },
             },
             handler = {
@@ -595,30 +581,6 @@ return {
                         column_count = 6,
                         tags = {
                             filter_type = "virtual_recipe",
-                        },
-                        handler = {
-                            on_added = handlers.on_make_filter_group,
-                            on_craft_visible_changed = handlers.on_make_filter_group,
-                        },
-                    },
-                },
-            },
-            {
-                tab = {
-                    type = "tab",
-                    style = "factory_solver_filter_group_tab",
-                    caption = { "factory-solver-external" },
-                },
-                content = {
-                    type = "frame",
-                    style = "factory_solver_filter_group_background_frame",
-                    {
-                        type = "table",
-                        name = "external_filter_group",
-                        style = "slot_table",
-                        column_count = 6,
-                        tags = {
-                            filter_type = "external",
                         },
                         handler = {
                             on_added = handlers.on_make_filter_group,

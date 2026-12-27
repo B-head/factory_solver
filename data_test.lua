@@ -169,16 +169,6 @@ if raw.fluid and raw.fluid["water"] then
     uncookable.default_temperature = 200
     uncookable.max_temperature = 200
 
-    -- A fluid with a very large max_temperature: its source/sink virtual range
-    -- ([default, 1e7]) stringifies to a scientific-notation key
-    -- ("fluid/...@[15,1e+07]"), exercising the %g / tonumber round-trip in
-    -- create_source_sink_virtuals and the constraint-picker key decoder.
-    local hot = table.deepcopy(raw.fluid["water"])
-    hot.name = "fs-test-large-temp"
-    hot.localised_name = "fs-test-large-temp"
-    hot.default_temperature = 15
-    hot.max_temperature = 1e7
-
     -- The residue fluid for the §5c spent_fluid machine below (Factorio 2.1.9's
     -- FluidEnergySource::spent_fluid / ::output_fluid_box). A plain fluid
     -- prototype has no 2.1-only fields, so -- unlike the machine that emits it --

@@ -257,7 +257,8 @@ function handlers.on_import_confirm(event)
 
     local player_data = save.get_player_data(event.player_index)
     local solutions = save.get_solutions(event.player_index)
-    local imported_name = save.import_solutions(solutions, filtered)
+    local imported_name, external_solution_count = save.import_solutions(solutions, filtered,
+        save.get_research_bonuses(event.player_index))
     if imported_name then
         player_data.selected_solution = imported_name
     end
@@ -265,6 +266,9 @@ function handlers.on_import_confirm(event)
     local player = game.players[event.player_index]
     if player then
         for _, w in ipairs(warnings) do player.print(w) end
+        if external_solution_count > 0 then
+            player.print({ "factory-solver-external-recipes-replaced", external_solution_count })
+        end
     end
 
     local window = assert(common.find_root_element(event.player_index, "factory_solver_main_window"))

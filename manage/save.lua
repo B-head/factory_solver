@@ -2,6 +2,7 @@ local flib_table = require "__flib__/table"
 local flib_math = require "__flib__/math"
 local fs_util = require "fs_util"
 local acc = require "manage/accessor"
+local external_recipes = require "manage/external_recipes"
 local preset = require "manage/preset"
 local relation = require "manage/relation"
 local tn = require "manage/typed_name"
@@ -34,7 +35,6 @@ function M.init_player_data(player_index)
                 fluid = "",
                 recipe = "",
                 virtual_recipe = "",
-                external = "",
             },
             unresearched_craft_visible = __DebugAdapter ~= nil,
             hidden_craft_visible = __DebugAdapter ~= nil,
@@ -75,6 +75,11 @@ function M.reinit_player_data(player_index)
         if not player_data.build_assistant_mode then
             player_data.build_assistant_mode = "manual"
         end
+        -- The picker's External tab went with its recipes.
+        if player_data.selected_filter_type == "external" then
+            player_data.selected_filter_type = "item"
+        end
+        player_data.selected_filter_group.external = nil
         local presets = player_data.presets
         if presets then
             presets.fuel = preset.create_fuel_presets(presets.fuel)
@@ -155,7 +160,7 @@ function M.init_force_data(force_index)
             relation_to_recipes_needs_updating = true,
             -- nil while no tick-split build is in flight; set by save.advance_relation_builds.
             relation_build = nil,
-            group_infos = { item = {}, fluid = {}, recipe = {}, virtual_recipe = {}, external = {} },
+            group_infos = { item = {}, fluid = {}, recipe = {}, virtual_recipe = {} },
             group_infos_needs_updating = true,
             solutions = {},
             research_bonuses = M.default_research_bonuses(),
@@ -175,6 +180,7 @@ function M.follow_prototype_renames(force_index, migrations)
     ---@param typed_name TypedName?
     local function follow(typed_name)
         tn.follow_prototype_rename(typed_name, migrations)
+        external_recipes.follow_prototype_rename(typed_name, migrations)
     end
     for _, solution in pairs(force_data.solutions) do
         -- The machine counts are keyed by the recipe, and a frozen solution
@@ -221,7 +227,9 @@ end
 
 ---comment
 ---@param force_index integer
+---@return integer external_solution_count  Solutions whose External source / sink recipes became allowances.
 function M.reinit_force_data(force_index)
+    local external_solution_count = 0
     ---@diagnostic disable: undefined-field
     ---@diagnostic disable: inject-field
     local force_data = storage.forces[force_index]
@@ -381,10 +389,16 @@ function M.reinit_force_data(force_index)
             -- field. A "ready" solution ignores solver_iteration until the
             -- solver sets it to 1.
             solution.solver_iteration = nil
+
+            -- Last: it folds the lines, so it needs them in today's shape.
+            if external_recipes.migrate_solution(solution, force_data.research_bonuses) then
+                external_solution_count = external_solution_count + 1
+            end
         end
     else
         M.init_force_data(force_index)
     end
+    return external_solution_count
     ---@diagnostic enable: undefined-field
     ---@diagnostic enable: inject-field
 end
@@ -796,11 +810,14 @@ end
 ---the headless reference solver): those counts are applied verbatim and the
 ---solution starts FROZEN ("freeze"), which the pump skips, so the GUI shows
 ---the external solution instead of re-solving it. Editing re-arms to "ready"
----as usual and replaces the frozen values.
+---as usual and replaces the frozen values. A string from a version that had
+---External source / sink recipes gets allowances in their place.
 ---@param solutions table<string, Solution>
 ---@param payload table
+---@param bonuses ResearchBonuses?
 ---@return string
-function M.import_solution(solutions, payload)
+---@return boolean had_external_recipes
+function M.import_solution(solutions, payload, bonuses)
     local base_name = payload.name
     local new_solution_name = base_name
     local postfix_number = 1
@@ -825,20 +842,27 @@ function M.import_solution(solutions, payload)
     }
     solutions[new_solution_name] = solution
 
-    return new_solution_name
+    return new_solution_name, external_recipes.migrate_solution(solution, bonuses)
 end
 
 ---Import a list of payloads (one per FP Factory) as separate Solutions and
 ---return the name of the last one. The caller selects which to focus.
 ---@param solutions table<string, Solution>
 ---@param payloads table[]
+---@param bonuses ResearchBonuses?
 ---@return string?
-function M.import_solutions(solutions, payloads)
+---@return integer external_solution_count  Solutions whose External source / sink recipes became allowances.
+function M.import_solutions(solutions, payloads, bonuses)
     local last_name = nil
+    local external_solution_count = 0
     for _, payload in ipairs(payloads) do
-        last_name = M.import_solution(solutions, payload)
+        local had_external_recipes
+        last_name, had_external_recipes = M.import_solution(solutions, payload, bonuses)
+        if had_external_recipes then
+            external_solution_count = external_solution_count + 1
+        end
     end
-    return last_name
+    return last_name, external_solution_count
 end
 
 ---comment
