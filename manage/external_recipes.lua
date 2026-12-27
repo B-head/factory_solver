@@ -179,7 +179,8 @@ end
 ---the recipe's counted what crossed the factory's edge, a material's counts all
 ---of it that is made and brought in. So the rest of that total, read off the
 ---plan the solution holds, goes on top of the amount, and the old plan still
----meets the limit exactly. Without a plan the amount stays as it is.
+---meets the limit exactly. Without a plan the amount stays as it is (see
+---needs_plan for the limits that cannot do without one).
 ---@param constraint Constraint
 ---@param line ExternalLine
 ---@param made ExternalMigrationFlow[]
@@ -220,6 +221,19 @@ local function convert_constraint(constraint, line, made, taken, lines)
         limit_type = constraint.limit_type,
         limit_amount_per_second = limit,
     }
+end
+
+---Whether a limit on `line` can only be moved to its material with a plan at
+---hand. Where the factory both makes and takes the material, a cap that leaves
+---out what it makes for itself would hold back the lines that take it, and the
+---solution's other limits with them. "At least" only asks for less that way.
+---@param constraint Constraint
+---@param line ExternalLine
+---@param made ExternalMigrationFlow[]
+---@param taken ExternalMigrationFlow[]
+---@return boolean
+local function needs_plan(constraint, line, made, taken)
+    return constraint.limit_type ~= "lower" and #shared_materials(line, made, taken) > 0
 end
 
 ---Replace the removed recipes in `solution` by its allowances, and re-arm a
@@ -265,9 +279,13 @@ function M.migrate_solution(solution, bonuses)
     end
     if #lines == 0 and not has_constraint then return false end
 
+    -- A share string carries no plan, and neither does an unsolved solution.
+    local has_plan = false
     local made, taken = {}, {} ---@type ExternalMigrationFlow[], ExternalMigrationFlow[]
     for _, n in ipairs(pre_solve.to_normalized_production_lines(kept_lines, bonuses)) do
-        local count = machines[tn.typed_name_to_variable_name(n.recipe_typed_name)] or 0
+        local count = machines[tn.typed_name_to_variable_name(n.recipe_typed_name)]
+        has_plan = has_plan or count ~= nil
+        count = count or 0
         for _, amount in ipairs(n.products) do add_flow(made, amount, count) end
         add_flow(made, n.fuel_burnt_result, count)
         add_flow(made, n.fuel_spent_fluid, count)
@@ -297,6 +315,7 @@ function M.migrate_solution(solution, bonuses)
         end
     end
     local constraints = {} ---@type Constraint[]
+    local unplanned ---@type Constraint?
     for _, constraint in ipairs(solution.constraints) do
         if not M.parse(constraint) then
             constraints[#constraints + 1] = constraint
@@ -305,12 +324,19 @@ function M.migrate_solution(solution, bonuses)
             local line = by_key[tn.typed_name_to_variable_name(constraint)]
             local converted = line and convert_constraint(constraint, line, made, taken, lines)
             local key = converted and tn.typed_name_to_variable_name(converted)
-            if key and not is_limited[key] then
-                is_limited[key] = true
-                constraints[#constraints + 1] = converted
+            if line and key and not is_limited[key] then
+                if not has_plan and needs_plan(constraint, line, made, taken) then
+                    unplanned = unplanned or converted
+                else
+                    is_limited[key] = true
+                    constraints[#constraints + 1] = converted
+                end
             end
         end
     end
+    -- With no other limit there is none to get in the way of, and dropping the
+    -- only one would leave the solution without a size.
+    if #constraints == 0 then constraints[1] = unplanned end
 
     solution.production_lines = kept_lines
     solution.constraints = constraints

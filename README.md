@@ -109,8 +109,10 @@ them, they are converted, and a chat message says how many solutions were:
   allowed surplus, where the factory both makes and uses it.
 - A limit on a source or sink becomes a limit on its material. A material's limit
   counts everything the factory makes and buys of it, so the amount goes up by
-  what the old plan made and used besides. A shared string carries no plan;
-  there the number stays as it was, so check it.
+  what the old plan made and used besides.
+- A shared string carries no plan to read that from. There a cap on a material the
+  factory both makes and uses is dropped, unless it is the only limit; the other
+  limits keep their number.
 
 ## Why does the UI look like Factory Planner?
 

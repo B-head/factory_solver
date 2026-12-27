@@ -234,12 +234,33 @@ table.insert(cases, {
         migrate(solution)
         harness.assert_eq(limits(solution.constraints), "item/gear/normal lower 2", "end product")
 
-        -- No plan to read (a share string).
-        solution = old_solution(gear_lines(), { ["<sink>item/plate"] = 1 }, {},
-            { limit_on(external("<sink>item/plate"), "upper", 1) })
-        solution.quantity_of_machines_required = {}
-        migrate(solution)
-        harness.assert_eq(limits(solution.constraints), "item/plate/normal upper 1", "without a plan")
+    end,
+})
+
+table.insert(cases, {
+    name = "without a plan a cap never holds back what the factory makes for itself",
+    run = function()
+        ---@param constraints Constraint[]
+        local function converted(constraints)
+            local solution = old_solution(gear_lines(),
+                { ["<sink>item/plate"] = 1, ["<source>item/plate"] = 1, ["<source>item/ore"] = 1 }, {}, constraints)
+            solution.quantity_of_machines_required = {}
+            migrate(solution)
+            harness.assert_eq(names(solution.surplus_allowed), "item/plate/normal", "surplus_allowed")
+            return limits(solution.constraints)
+        end
+        local gear = limit_on(typed("gear"), "equal", 1)
+        local plate_sink, plate_source = external("<sink>item/plate"), external("<source>item/plate")
+
+        -- One gear takes two plates: one plate in all would halve it.
+        harness.assert_eq(converted({ gear, limit_on(plate_sink, "upper", 1) }), "item/gear/normal equal 1", "sink")
+        harness.assert_eq(converted({ limit_on(plate_source, "equal", 1), gear }), "item/gear/normal equal 1", "source")
+        harness.assert_eq(converted({ gear, limit_on(plate_sink, "lower", 1) }),
+            "item/gear/normal equal 1; item/plate/normal lower 1", "at least")
+        -- What nothing makes is all brought in, plan or not.
+        harness.assert_eq(converted({ limit_on(external("<source>item/ore"), "upper", 4), limit_on(plate_sink, "upper", 1) }),
+            "item/ore/normal upper 4", "raw input")
+        harness.assert_eq(converted({ limit_on(plate_sink, "upper", 1) }), "item/plate/normal upper 1", "the only limit")
     end,
 })
 
