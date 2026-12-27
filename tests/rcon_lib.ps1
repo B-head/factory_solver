@@ -101,9 +101,11 @@ function Invoke-RconCommandDrain {
 # ---------------------------------------------------------------------------
 # Config resolution
 #
-# Factorio binary from .vscode/settings.json; mods dir from .vscode/launch.json's
-# modsPath (the same value factoriomod-debug uses, so launchers stay in lockstep
-# with the debugger config instead of hardcoding "repo parent"). Both files are
+# Factorio binary from .vscode/settings.json; mods dir from .vscode/launch.json
+# (the same value factoriomod-debug uses, so launchers stay in lockstep with the
+# debugger config instead of hardcoding "repo parent"): the --mod-directory
+# argument in a configuration's factorioArgs, or the older modsPath attribute
+# the extension has since dropped (Resolve-LaunchModsPath). Both files are
 # JSONC: strip // line comments (launch.json) and trailing commas (both) before
 # Windows PowerShell 5.1's ConvertFrom-Json, which rejects them. Throws with a
 # descriptive message on any missing file/field; the caller decides how to exit.
@@ -130,6 +132,31 @@ function Resolve-MainCheckoutRoot {
     } catch { return $RepoRoot }
 }
 
+# The mods directory a parsed launch.json names, unresolved (it may still hold
+# ${workspaceFolder}); $null when no configuration names one. The first
+# configuration that names one wins. Within a configuration the Factorio
+# command line is read first, "--mod-directory", "<path>" or
+# "--mod-directory=<path>" in factorioArgs: that is what the game is really
+# started with, and the only form factoriomod-debug still takes. modsPath is
+# the attribute older versions of the extension used for the same thing.
+function Resolve-LaunchModsPath {
+    param($Launch)
+    foreach ($configuration in @($Launch.configurations)) {
+        if (-not $configuration) { continue }
+        $arguments = @($configuration.factorioArgs)
+        for ($i = 0; $i -lt $arguments.Count; $i++) {
+            $argument = [string]$arguments[$i]
+            if ($argument -eq "--mod-directory") {
+                if ($i + 1 -lt $arguments.Count -and $arguments[$i + 1]) { return [string]$arguments[$i + 1] }
+            } elseif ($argument.StartsWith("--mod-directory=") -and $argument.Length -gt 16) {
+                return $argument.Substring(16)
+            }
+        }
+        if ($configuration.modsPath) { return [string]$configuration.modsPath }
+    }
+    return $null
+}
+
 function Resolve-FactorioConfig {
     param([string] $RepoRoot)
 
@@ -152,11 +179,13 @@ function Resolve-FactorioConfig {
     if (-not (Test-Path $launchPath)) { throw "launch.json not found at $launchPath" }
     $launchNoComments = ((Get-Content $launchPath -Raw) -split "`n" | ForEach-Object { $_ -replace '//.*$', '' }) -join "`n"
     $launch = ($launchNoComments -replace ',(\s*[}\]])', '$1') | ConvertFrom-Json
-    $modsPathRaw = ($launch.configurations | Where-Object { $_.modsPath } | Select-Object -First 1).modsPath
-    if (-not $modsPathRaw) { throw "no configuration with a modsPath in launch.json" }
+    $modsPathRaw = Resolve-LaunchModsPath -Launch $launch
+    if (-not $modsPathRaw) {
+        throw "no configuration in launch.json names the mods directory (factorioArgs `"--mod-directory`", `"<path>`" or modsPath)"
+    }
     # ${workspaceFolder} resolves against the .vscode owner, not $RepoRoot: the
-    # standard layout's modsPath is "${workspaceFolder}\.." (the shared mods
-    # library), which resolved against a worktree under .claude/worktrees/
+    # standard layout's mods directory is "${workspaceFolder}\.." (the shared
+    # mods library), which resolved against a worktree under .claude/worktrees/
     # would point at a directory holding no mods at all.
     $modsDir = (Resolve-Path ($modsPathRaw -replace [regex]::Escape('${workspaceFolder}'), $configRoot)).Path
 

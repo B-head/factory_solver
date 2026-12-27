@@ -22,8 +22,9 @@
 # The shared mods dir's mod-list.json and the user's %APPDATA%\Factorio are
 # never touched, runs work from a git worktree (the checkout's folder name does
 # not matter), and concurrent runs are safe (free RCON port + per-run random
-# password). The shared mods dir comes from .vscode/launch.json's modsPath --
-# the same value the factoriomod-debug extension uses -- read from this
+# password). The shared mods dir comes from .vscode/launch.json (factorioArgs'
+# --mod-directory, or the older modsPath attribute) -- the same value the
+# factoriomod-debug extension launches with -- read from this
 # checkout's .vscode, else the main checkout's. A fixture that reads a mod's
 # prototypes declares it in `requires` and is SKIPped (not failed) when that
 # mod isn't in the set.
