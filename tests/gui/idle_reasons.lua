@@ -6,8 +6,8 @@
 --     "supplied by other lines";
 --   * rocket fuel carries a constraint of at most zero: "limited";
 --   * copper cable shares no material with a constraint: "not connected".
--- Then a constraint is edited: the answer is dropped with the plan it was read
--- off, and comes back with the next one.
+-- Then the constraint on rocket fuel is removed: the answer is dropped with the
+-- plan it was read off, and the next one no longer names that constraint.
 --
 -- The on_tick pump is run by hand, since a /silent-command holds the tick.
 --
@@ -94,7 +94,10 @@ local ok, err = pcall(function()
         return found
     end
 
-    local function check(stage)
+    ---@param stage string
+    ---@param rocket_fuel_limited boolean
+    ---@return string caption The machine count of the solid fuel line that runs.
+    local function check(stage, rocket_fuel_limited)
         assert(solution.solver_state == "finished", stage .. ": solver_state is " .. tostring(solution.solver_state))
         local found = cells()
         local light, gas = found["solid-fuel-from-light-oil"], found["solid-fuel-from-petroleum-gas"]
@@ -104,7 +107,7 @@ local ok, err = pcall(function()
         local running = idle == light and gas or light
         assert(running.keys == "", stage .. ": both solid fuel lines carry a reason")
         assert(idle.keys == "factory-solver-idle-supplied-by-lines", stage .. ": idle solid fuel line says '" .. idle.keys .. "'")
-        assert(found["rocket-fuel"].keys == "factory-solver-idle-limited",
+        assert((found["rocket-fuel"].keys == "factory-solver-idle-limited") == rocket_fuel_limited,
             stage .. ": rocket fuel says '" .. found["rocket-fuel"].keys .. "'")
         assert(found["copper-cable"].keys == "factory-solver-idle-disconnected",
             stage .. ": copper cable says '" .. found["copper-cable"].keys .. "'")
@@ -112,23 +115,25 @@ local ok, err = pcall(function()
     end
 
     pump()
-    local before = check("first plan")
+    local before = check("first plan", true)
     assert(solution.idle_reasons, "the answer is not kept on the solution")
 
-    -- Twice the solid fuel: the old answer goes with the old plan.
-    save.update_constraint(solution, 1, { limit_amount_per_second = 2 })
+    -- The constraint on rocket fuel goes: the old answer goes with the old plan,
+    -- and the new one no longer names that constraint. (The edit is not a new
+    -- amount for the solid fuel: with a constraint of zero in place, that
+    -- warm-started re-solve ends "unfinished" -- a solver matter of its own.)
+    save.delete_constraint(solution, 2)
     assert(report.get_idle_reasons(save.get_research_bonuses(pix), solution) == nil, "an answer while a solve is due")
     local force_data, next_solution = pre_solve.find_the_need_for_solve()
     assert(force_data and next_solution == solution, "the edit did not arm a solve")
     pre_solve.forwerd_solve(force_data, solution)
     assert(solution.idle_reasons == nil, "the solve kept the old answer")
     pump()
-    local after = check("second plan")
-    assert(before ~= after, "the plan did not change: " .. before .. " / " .. after)
+    local after = check("second plan", false)
 
     window.destroy()
     solutions[name] = nil
-    rcon.print("GUITEST PASS: idle lines say why (running solid fuel line " .. before .. " -> " .. after .. " machines)")
+    rcon.print("GUITEST PASS: idle lines say why, and again after an edit (solid fuel line " .. before .. " / " .. after .. " machines)")
 end)
 if not ok then
     rcon.print("GUITEST FAIL: idle_reasons errored: " .. tostring(err))

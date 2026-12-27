@@ -39,17 +39,42 @@ local active_font_color = { 1, 1, 1 }
 -- made or taken by a dozen placed lines.
 local idle_list_limit = 3 -- the locale has a list template for 2 and for 3 names
 
+---The name of what a virtual material / recipe stands for: a virtual has no
+---localised name of its own, but it points at the prototype it was made from
+---through its Factoriopedia card ("<run>nuclear-reactor" at the reactor
+---entity). The kinds are the ones manage/virtual.lua uses for elem_tooltip.
+---@param typed_name TypedName
+---@return LocalisedString
+local function virtual_name(typed_name)
+    local elem_id = tn.typed_name_to_elem_id(typed_name)
+    local prototype = nil
+    if elem_id then
+        if elem_id.type == "entity" then
+            prototype = prototypes.entity[elem_id.name]
+        elseif elem_id.type == "item" then
+            prototype = prototypes.item[elem_id.name]
+        elseif elem_id.type == "fluid" then
+            prototype = prototypes.fluid[elem_id.name]
+        elseif elem_id.type == "recipe" then
+            prototype = prototypes.recipe[elem_id.name]
+        elseif elem_id.type == "tile" then
+            prototype = prototypes.tile[elem_id.name]
+        end
+    end
+    return prototype and prototype.localised_name or typed_name.name
+end
+
 ---A material or a recipe as it reads inside a sentence: its icon and its name.
 ---@param typed_name TypedName
 ---@param is_recipe boolean
 ---@return LocalisedString
 local function craft_label(typed_name, is_recipe)
-    -- Virtuals and fluids at a temperature carry their own wording.
+    -- Virtuals and fluids at a temperature can carry their own wording.
     ---@type LocalisedString?
     local name = tn.typed_name_to_tooltip(typed_name)
     if not name then
         if typed_name.type == "virtual_material" or typed_name.type == "virtual_recipe" then
-            name = typed_name.name
+            name = virtual_name(typed_name)
         elseif is_recipe then
             name = tn.typed_name_to_recipe(typed_name).localised_name
         else
