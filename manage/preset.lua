@@ -112,8 +112,8 @@ function M.create_pump_presets(origin)
         end
 
         local pumps = acc.get_offshore_pumps_for_fluid(fluid_name)
-        -- 0 件のケースも get_default_preset が `unknown-entity` センチネルに倒すので、
-        -- そのまま preset を埋めて get_machine_preset の assert を満たす。
+        -- With zero pumps, get_default_preset falls back to the `unknown-entity`
+        -- sentinel, so fill the preset regardless to satisfy get_machine_preset's assert.
         ret[fluid_name] = M.get_default_preset(pumps, "machine")
         ::continue::
     end
