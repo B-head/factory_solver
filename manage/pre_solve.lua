@@ -524,11 +524,22 @@ local function apply_law5a(solution, get_normalized, options)
 end
 
 -- A surplus the player allows (Solution.surplus_allowed): "this material may be
--- left over". The dump of such a material costs the old source tier (1 per slot
--- unit, sixty-four machines), the price the essential norm puts on a dump the
--- line set cannot avoid: bookkeeping, not a penalty, so a plan is no longer
--- scaled up to use the material, and it is still used where that takes few
--- machines or serves a target. Nothing else about the build changes.
+-- left over". The dump of such a material gets a small price of its own, so a
+-- plan is no longer scaled up to use the material. Nothing else about the build
+-- changes.
+--
+-- The price, per norm. Under "essential" it is the price of a raw input (2^-10
+-- per slot unit, a sixteenth of a machine): the marker says "do not run
+-- machines to use this up", and the material is still used where a line needs
+-- it for a target or for something unmarked. Until 2026-12-28 it was 1 (sixty-
+-- four machines, the price of a dump the line set cannot avoid), which read
+-- "leave this over only where using it up is dear": on the 6,959 corpus
+-- problems where markers ask for a smaller plan, 2,858 plans did not change at
+-- that price and 148 do not at this one; the ladder between the two has no
+-- step (docs/research/marker-price.md). What the low price costs: a line whose
+-- only job is to use a marked material up stops, so a marker on the main path
+-- of a "use this up" target stops what is below it. "legacy" keeps 1: a raw
+-- input costs 1 there, and no other price was measured under it.
 --
 -- The other side of it: the marked dump is also an outlet for the surpluses
 -- that are NOT marked. Where one of those can be turned into the marked
@@ -548,7 +559,8 @@ end
 -- A table, exported as M.surplus_allowance, only so a research probe can
 -- measure another price; nothing changes it in the game.
 local surplus_allowance = {
-    cost = 1,
+    essential = 2 ^ -10,
+    legacy = 1,
 }
 
 ---Price the dumps the player allows (see surplus_allowance). Works on a copy:
@@ -560,7 +572,10 @@ local function apply_surplus_allowed(solution, options)
     local allowed = solution.surplus_allowed
     if not allowed or #allowed == 0 then return end
     local base = options.class_cost and options.class_cost.surplus_sink or create_problem.elastic_cost
-    local mult = surplus_allowance.cost / base
+    -- A norm the marker has no effect under (M.honors_surplus_allowed) still
+    -- passes through here; it keeps the price it always had.
+    local cost = surplus_allowance[solution.solver_norm or "legacy"] or surplus_allowance.legacy
+    local mult = cost / base
     local overrides = {}
     for key, own in pairs(options.surplus_cost_overrides or {}) do overrides[key] = own end
     for _, typed_name in ipairs(allowed) do

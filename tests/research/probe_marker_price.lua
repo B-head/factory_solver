@@ -144,11 +144,11 @@ end
 ---@return table[]
 local function ladder(prob, structure, markers)
     local list = {}
-    local shipped_price = pre_solve.surplus_allowance.cost
+    local shipped_price = pre_solve.surplus_allowance[NORM]
     for _, price in ipairs(prices) do
-        pre_solve.surplus_allowance.cost = price
+        pre_solve.surplus_allowance[NORM] = price
         local ok, plan = pcall(A.plan_shipped, prob, NORM, markers)
-        pre_solve.surplus_allowance.cost = shipped_price
+        pre_solve.surplus_allowance[NORM] = shipped_price
         if not ok then error(plan, 0) end
         local books = read(plan, A.ledger(prob, plan.x, structure), markers)
         books.price = price

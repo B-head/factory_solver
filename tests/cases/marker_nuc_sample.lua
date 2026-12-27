@@ -10,8 +10,13 @@
 --     left over, stopping at the fuel cell leaves the least over;
 --   * both kinds together run the plan down to the first marked material of
 --     the main path (plutonium peroxide), where leaving it is cheap;
---   * with the main path unmarked every line runs, and two "may be left over"
---     markers are enough for that.
+--   * with the main path unmarked, two "may be left over" markers are enough
+--     to run every line;
+--   * a marker stops the line whose only job is to use the marked material up:
+--     with all 15 off the main path marked, the plutonium shuffle that turns
+--     two marked isotopes into others stops, and 24 lines run on about half
+--     the machines (it ran, and all 25 with it, under the marker's price of
+--     before 2026-12-28; docs/research/marker-price.md).
 --
 -- The numbers are the plan's state, not a goal: this file is what the audit's
 -- third question (can a player steer the plan with markers?) is tracked on for
@@ -100,11 +105,11 @@ table.insert(cases, {
         harness.assert_eq((solve(nil, BOUGHT)), 11, "2 may be bought, nothing may be left over")
         harness.assert_eq((solve(all, BOUGHT)), 19, "2 may be bought, 20 may be left over: stops at the marked main path")
         local running, machines = solve(off_main, BOUGHT)
-        harness.assert_eq(running, 25, "2 may be bought, 15 may be left over")
-        harness.assert_near(machines, 149.2, 0.1, "machines of the plan that runs every line")
+        harness.assert_eq(running, 24, "2 may be bought, 15 may be left over: the shuffle of marked isotopes stops")
+        harness.assert_near(machines, 81.6, 0.1, "machines without the shuffle")
         running, machines = solve(two, BOUGHT)
         harness.assert_eq(running, 25, "2 may be bought, 2 may be left over")
-        harness.assert_near(machines, 149.2, 0.1, "the same plan on four markers")
+        harness.assert_near(machines, 149.2, 0.1, "machines of the plan that runs every line")
     end,
 })
 

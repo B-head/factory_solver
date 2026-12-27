@@ -24,8 +24,9 @@
 --      (audit_lib.reach).
 --
 -- --price solves each marker set once more with both markers at that price a
--- unit instead of the shipped one (1 under "essential", which is what 64
--- machines cost; manage/pre_solve.lua surplus_allowance, purchase_allowance),
+-- unit instead of the shipped ones (manage/pre_solve.lua surplus_allowance,
+-- purchase_allowance; both were 1 under "essential", which is what 64 machines
+-- cost, when the README's numbers were taken),
 -- and writes the plan under `priced`: where the shipped marker leaves a plan
 -- alone and a nearly free one moves it, the price is what holds it.
 --
@@ -121,10 +122,10 @@ if not pre_solve.purchase_allowance[norm] then usage("the norm " .. norm .. " do
 ---@param fn fun(): T
 ---@return T
 local function at_price(price, fn)
-    local surplus, purchase = pre_solve.surplus_allowance.cost, pre_solve.purchase_allowance[norm]
-    pre_solve.surplus_allowance.cost, pre_solve.purchase_allowance[norm] = price, price
+    local surplus, purchase = pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm]
+    pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = price, price
     local ok, result = pcall(fn)
-    pre_solve.surplus_allowance.cost, pre_solve.purchase_allowance[norm] = surplus, purchase
+    pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = surplus, purchase
     if not ok then error(result, 0) end
     return result
 end
