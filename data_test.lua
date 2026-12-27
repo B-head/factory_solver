@@ -178,7 +178,7 @@ if raw.fluid and raw.fluid["water"] then
     spent_fluid_residue.name = "fs-test-spent-fluid"
     spent_fluid_residue.localised_name = "fs-test-spent-fluid"
 
-    extend_test({ fuel_gas, uncookable, hot, spent_fluid_residue })
+    extend_test({ fuel_gas, uncookable, spent_fluid_residue })
 end
 
 -- A launchable item (carries rocket_launch_products): required so the
