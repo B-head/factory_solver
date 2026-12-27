@@ -1,5 +1,5 @@
 -- Module / beacon aggregation and effect folding: how a line's machine and
--- beacon module slots combine into a single ModuleEffects (speed / productivity
+-- beacon module slots combine into a single Effect (speed / productivity
 -- / consumption / pollution / quality), masked per source by the recipe∩entity
 -- allowed_effects, plus the effective-vs-ineffective split the UI renders.
 -- Part of the manage/accessor.lua family; reached through the accessor facade.
@@ -61,7 +61,7 @@ local beneficial_effect_sign = {
 ---attempting to reproduce the engine's blend by hand.
 ---@param module LuaItemPrototype
 ---@param quality QualityID
----@return ModuleEffects
+---@return Effect
 local function get_effective_module_effects(module, quality)
     local ok, effects = pcall(function() return module.get_module_effects(quality) end)
     if ok and effects then
@@ -357,7 +357,7 @@ function M.split_total_modules_by_effectiveness(recipe, machine, total_modules)
     return out
 end
 
----Sum every contribution to a line's ModuleEffects: modules in the machine
+---Sum every contribution to a line's Effect: modules in the machine
 ---slots, modules in attached beacon slots, the machine's effect_receiver
 ---base_effect, and research bonuses. Modules are masked by recipe ∩ entity
 ---allowed_effects per source (machine modules against the machine's
@@ -371,9 +371,9 @@ end
 ---@param machine LuaEntityPrototype?
 ---@param bonuses ResearchBonuses?
 ---@param maximum_productivity number?
----@return ModuleEffects
+---@return Effect
 function M.get_total_effectivity(recipe, total_modules, effect_receiver, recipe_typed_name, machine, bonuses, maximum_productivity)
-    ---@type ModuleEffects
+    ---@type Effect
     local ret = {
         speed = 1,
         consumption = 1,

@@ -19,13 +19,13 @@ local M = {}
 ---bare-fluid temperature widening are deliberately NOT applied here — they
 ---are LP-only post-steps owned by pre_solve and would distort UI / totals
 ---views that need the raw per-recipe-quality amounts.
----The companion ModuleEffects is returned so pre_solve can drive
+---The companion Effect is returned so pre_solve can drive
 ---quality_decomposition with effectivity.quality without recomputing.
 ---UI / totals callers that don't need it can drop the second return.
 ---@param line ProductionLine
 ---@param bonuses ResearchBonuses?
 ---@return NormalizedProductionLine
----@return ModuleEffects
+---@return Effect
 function M.normalize_production_line(line, bonuses)
     local recipe = tn.typed_name_to_recipe(line.recipe_typed_name)
     local recipe_quality = line.recipe_typed_name.quality
@@ -53,7 +53,7 @@ function M.normalize_production_line(line, bonuses)
     -- at the source, so every downstream reader (crafting_speed below,
     -- power/fuel, and the callers that consume the second return value --
     -- pre_solve.lua's quality_decomposition, ui/solution_editor.lua's own
-    -- quality_decomposition call, report.lua) sees an honest ModuleEffects
+    -- quality_decomposition call, report.lua) sees an honest Effect
     -- without needing their own is_agricultural_tower guard. Neutral values
     -- match get_total_effectivity's own no-effect defaults (speed/consumption
     -- multiply, so neutral is 1; quality is additive, so neutral is 0) --

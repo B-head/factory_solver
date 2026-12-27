@@ -901,12 +901,12 @@ function M.create_fusion_reactor_virtual(fusion_reactor_prototype)
     return { recipe }
 end
 
----Space Age fusion-generator: consumes hot plasma (input fluidbox carries a
----minimum_temperature, e.g. fusion-plasma ≥1000°C) and emits a spent fluid
+---Space Age fusion-generator: consumes hot plasma (a modded one may carry a
+---minimum_input_temperature) and emits a spent fluid
 ---(output filter at default_temperature) plus electrical power. The power
 ---output is surfaced via acc.is_generator → get_generator_power for the UI
 ---power column; only the fluid conversion enters the LP. Forwarding the
----input box's minimum_temperature on the ingredient steers pre_solve toward
+---machine's input temperature bounds on the ingredient steers pre_solve toward
 ---the hot temperature variant of the input fluid so the fusion-reactor's
 ---hot plasma output binds to it through add_fluid_temperature_virtuals.
 ---@param fusion_generator_prototype LuaEntityPrototype
@@ -918,18 +918,15 @@ function M.create_fusion_generator_virtual(fusion_generator_prototype)
         return {}
     end
 
-    local input_box = fusion_generator_prototype.fluidbox_prototypes[1]
-    local in_min_temp = input_box and input_box.minimum_temperature
-    local in_max_temp = input_box and input_box.maximum_temperature
-    -- Factorio returns the FLT sentinels (±3.4e38) for unset fluidbox temperature
-    -- bounds; left raw they leak into the LP variable name and the slot label
-    -- (flib formats 3.4e38 as a 9-digit "...Q" that overflows the slot). Clamp to
-    -- the input fluid's physical range so the recipe carries a real temperature.
-    if in_min_temp and in_min_temp < input_filter.default_temperature then
-        in_min_temp = input_filter.default_temperature
+    -- An unset bound stays nil on the ingredient; a set one is clamped to the
+    -- input fluid's physical range so the recipe carries a real temperature.
+    local in_min_temp = fusion_generator_prototype.minimum_input_temperature
+    local in_max_temp = fusion_generator_prototype.maximum_input_temperature
+    if in_min_temp then
+        in_min_temp = math.max(in_min_temp, input_filter.default_temperature)
     end
-    if in_max_temp and in_max_temp > input_filter.max_temperature then
-        in_max_temp = input_filter.max_temperature
+    if in_max_temp then
+        in_max_temp = math.min(in_max_temp, input_filter.max_temperature)
     end
 
     -- Per-craft ratio of 1 against acc.get_virtual_recipe_rates(fusion-generator, q)

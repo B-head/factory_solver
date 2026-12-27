@@ -287,6 +287,18 @@ try {
         $allPass = $false
     }
 
+    # A lab uses fewer science packs of a higher quality (their science_capacity).
+    # Solution-independent; needs the quality mod in -Mods to cover more than the
+    # normal pack.
+    $labPack = Invoke-RconCommand -Stream $stream `
+        -Command "/silent-command rcon.print(remote.call('$iface','check_lab_pack_capacity'))"
+    if ($labPack -eq "OK") {
+        Write-Host "SMOKE PASS: [lab_pack_capacity] higher-quality packs last longer in a lab"
+    } else {
+        Write-Host "SMOKE FAIL: [lab_pack_capacity] $labPack"
+        $allPass = $false
+    }
+
     # An offshore-pump's output is its fluid_box filter when set, else the tile's
     # fluid. A filter-pinned, tile-less fluid (lubricant) must surface via a
     # <pump-fluid> recipe served only by that pump, the unfiltered pump must be

@@ -215,7 +215,7 @@ function M.get_fuel_amount_per_second(machine, machine_quality, fuel, fuel_quali
             end
         elseif fuel.object_name == "LuaFluidPrototype" then
             -- burns_fluid=false: extracts (T_in - default_temperature) * heat_capacity per unit.
-            -- The engine caps T_in at FluidEnergySource.maximum_temperature (0 means no cap).
+            -- The engine caps T_in at FluidEnergySource.maximum_temperature (nil means no cap).
             local input_t = fuel.max_temperature
             if fuel_typed_name then
                 input_t = fuel_typed_name.maximum_temperature
@@ -418,6 +418,20 @@ local function normalize_temperature(t)
     return tonumber(string.format("%g", t)) --[[@as number]]
 end
 
+---The temperature range a machine accepts of its filtered input fluid: the
+---machine's own acceptance bounds, falling back to the fluid's physical range
+---where a bound is unset and clamped to it where a bound lies outside.
+---@param filter LuaFluidPrototype
+---@param minimum_input_temperature number?
+---@param maximum_input_temperature number?
+---@return number minimum_temperature
+---@return number maximum_temperature
+function M.resolve_input_temperature_range(filter, minimum_input_temperature, maximum_input_temperature)
+    local min_temp = math.max(minimum_input_temperature or filter.default_temperature, filter.default_temperature)
+    local max_temp = math.min(maximum_input_temperature or filter.max_temperature, filter.max_temperature)
+    return normalize_temperature(min_temp), normalize_temperature(max_temp)
+end
+
 ---comment
 ---@param machine LuaEntityPrototype
 ---@return TypedName?
@@ -426,32 +440,22 @@ function M.try_get_fixed_fuel(machine)
         return tn.create_typed_name("virtual_material", "<heat>")
     elseif machine.fluid_energy_source_prototype then
         local energy = assert(machine.fluid_energy_source_prototype)
-        local fluidbox = energy.fluid_box
-        local filter = fluidbox.filter
+        local filter = energy.fluid_box.filter
         if not filter then
             return nil
         end
-        -- The ACCEPTANCE range is the fuel fluidbox's own temperature filter,
-        -- NOT energy.maximum_temperature. maximum_temperature is only the
+        -- The ACCEPTANCE range is minimum_ / maximum_input_temperature, NOT
+        -- energy.maximum_temperature. maximum_temperature is only the
         -- energy-conversion cap: fluid hotter than it is still accepted, with the
         -- excess heat wasted (get_fuel_amount_per_second applies that cap). Using
         -- it as the acceptance ceiling wrongly bars the machine from taking hotter
         -- fuel (e.g. a Pyanodons nuclear-reactor-mk01, cap 250, accepts uf6 up to
-        -- its physical 10000). Same rule as the generator branch below; tame the
-        -- FLT sentinels Factorio returns for unset fluidbox temperature bounds.
-        local min_temp = fluidbox.minimum_temperature
-        local max_temp = fluidbox.maximum_temperature
-        if not min_temp or min_temp < filter.default_temperature then
-            min_temp = filter.default_temperature
-        end
-        if not max_temp or max_temp > filter.max_temperature then
-            max_temp = filter.max_temperature
-        end
-        return tn.create_typed_name("fluid", filter.name, nil,
-            normalize_temperature(min_temp), normalize_temperature(max_temp))
+        -- its physical 10000). Same rule as the generator branch below.
+        return tn.create_typed_name("fluid", filter.name, nil, M.resolve_input_temperature_range(
+            filter, energy.minimum_input_temperature, energy.maximum_input_temperature))
     elseif machine.type == "generator" then
-        -- The ACCEPTANCE range is the input fluidbox's own temperature filter,
-        -- NOT machine.maximum_temperature. maximum_temperature is only the
+        -- The ACCEPTANCE range is minimum_ / maximum_input_temperature, NOT
+        -- machine.maximum_temperature. maximum_temperature is only the
         -- energy-conversion cap: steam hotter than it is still consumed, with the
         -- excess heat wasted (get_generator_power applies that cap). Using it as
         -- the acceptance ceiling wrongly bars the generator from taking hotter
@@ -462,18 +466,8 @@ function M.try_get_fixed_fuel(machine)
         if not filter then
             return nil
         end
-        -- Fall back to the fluid's physical range and tame the FLT sentinels
-        -- Factorio returns for unset fluidbox temperature bounds.
-        local min_temp = fluidbox.minimum_temperature
-        local max_temp = fluidbox.maximum_temperature
-        if not min_temp or min_temp < filter.default_temperature then
-            min_temp = filter.default_temperature
-        end
-        if not max_temp or max_temp > filter.max_temperature then
-            max_temp = filter.max_temperature
-        end
-        return tn.create_typed_name("fluid", filter.name, nil,
-            normalize_temperature(min_temp), normalize_temperature(max_temp))
+        return tn.create_typed_name("fluid", filter.name, nil, M.resolve_input_temperature_range(
+            filter, machine.minimum_input_temperature, machine.maximum_input_temperature))
     else
         return nil
     end
