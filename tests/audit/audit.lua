@@ -3,6 +3,7 @@
 -- sheet and the facts line. Shared by make_sheets.lua and make_calibration.lua.
 
 local json = require "manage/json"
+local pre_solve = require "manage/pre_solve"
 local A = require "tests/audit/audit_lib"
 local sheet = require "tests/audit/sheet"
 
@@ -52,6 +53,7 @@ end
 ---@param own table<string, boolean> The plans built from the audited plan's own books to add: "tighten", "trim", "lean", "keep".
 ---@return AuditLedger ledger
 ---@return table<string, AuditReference> shown
+---@return AuditSteering? steering See M.steering.
 function M.books(prob, structure, plan, references, own)
     local reference = references[plan.name]
     local ledger = (reference and reference.plan == plan) and reference.ledger or A.ledger(prob, plan.x, structure)
@@ -80,7 +82,41 @@ function M.books(prob, structure, plan, references, own)
         local keep_ledger = A.ledger(prob, keep.x, structure)
         shown.keep = { plan = keep, ledger = keep_ledger, kept = A.leaned(ledger, keep_ledger, keep, structure) }
     end
-    return ledger, shown
+    return ledger, shown, M.steering(prob, structure, plan, ledger, shown)
+end
+
+---@class AuditSteering What the markers do to an audited plan (question 3 of tests/audit/RUBRIC.md).
+---@field norm string The shipped solver that ran again with the markers.
+---@field toward table[] One entry per other plan (tests/audit/audit_lib.lua M.steering).
+
+---Can a player steer the audited plan with markers? Asked only of a plan a
+---shipped solver that reads the markers made, when it is finished and meets
+---its targets; the other plans are the ones shown next to it.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param plan AuditPlan
+---@param ledger AuditLedger
+---@param shown table<string, AuditReference>
+---@return AuditSteering?
+function M.steering(prob, structure, plan, ledger, shown)
+    if not pre_solve.purchase_allowance[plan.name] then return nil end
+    if plan.state ~= "finished" or not A.targets_met(ledger) then return nil end
+    ---@type AuditOtherPlan[]
+    local others = {}
+    for _, name in ipairs({ "trim", "lean", "strict", "sparing", "lax" }) do
+        local reference = shown[name]
+        if reference and reference.plan ~= plan then
+            local other = { name = name, state = reference.plan.state }
+            if name == "trim" then other.verdict = reference.trimmed and reference.trimmed.verdict end
+            if name == "lean" then other.verdict = reference.leaned and reference.leaned.verdict end
+            local inside = not (name == "trim" or name == "lean") or other.verdict == "fewer" or other.verdict == "same"
+            if reference.plan.state == "finished" and inside and A.targets_met(reference.ledger) then
+                other.ledger = reference.ledger
+            end
+            others[#others + 1] = other
+        end
+    end
+    return { norm = plan.name, toward = A.steering(prob, structure, plan.name, ledger, others) }
 end
 
 ---Write `<out_dir>/<stem>.md` and append the facts line.
@@ -92,11 +128,12 @@ end
 ---@param plan AuditPlan
 ---@param ledger AuditLedger
 ---@param shown table<string, AuditReference>
-function M.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown)
+---@param steering AuditSteering?
+function M.write(out_dir, stem, facts_file, prob, structure, plan, ledger, shown, steering)
     local file = assert(io.open(out_dir .. "/" .. stem .. ".md", "w"), "cannot write into " .. out_dir .. " (does it exist?)")
-    file:write(sheet.render(prob, structure, plan, ledger, shown))
+    file:write(sheet.render(prob, structure, plan, ledger, shown, steering))
     file:close()
-    local facts = sheet.facts(prob, structure, plan, ledger, shown)
+    local facts = sheet.facts(prob, structure, plan, ledger, shown, steering)
     facts.sheet = stem .. ".md"
     facts_file:write(json.encode(tag_lists(facts)), "\n")
 end

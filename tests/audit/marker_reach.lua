@@ -116,89 +116,18 @@ if not out_path or #loaders == 0 then
 end
 if not pre_solve.purchase_allowance[norm] then usage("the norm " .. norm .. " does not act on the markers") end
 
----Run `fn` with both markers priced at `price` a slot unit.
----@generic T
----@param price number
----@param fn fun(): T
----@return T
-local function at_price(price, fn)
-    local surplus, purchase = pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm]
-    pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = price, price
-    local ok, result = pcall(fn)
-    pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = surplus, purchase
-    if not ok then error(result, 0) end
-    return result
-end
-
-local function round(value)
-    if value ~= value or value == math.huge or value == -math.huge then return nil end
-    return tonumber(string.format("%.6g", value))
-end
-
----@param ledger AuditLedger
----@return boolean
-local function targets_met(ledger)
-    for _, target in ipairs(ledger.targets) do
-        if target.status ~= "met" then return false end
+---manage/json writes an untagged table as an object, also when it is a list:
+---tag every list of a record (a table with no string key) as an array.
+---@param value any
+---@return any
+local function tag_lists(value)
+    if type(value) ~= "table" then return value end
+    local is_list = true
+    for key, item in pairs(value) do
+        if type(key) ~= "number" then is_list = false end
+        value[key] = tag_lists(item)
     end
-    return true
-end
-
----@param plan AuditPlan
----@param ledger AuditLedger
----@param structure AuditStructure
----@return table
-local function read(plan, ledger, structure)
-    return {
-        state = plan.state, targets_ok = targets_met(ledger), machines = round(ledger.machines),
-        import = round(A.import_units(ledger)), surplus = round(A.export_units(ledger)),
-        avoidable = round(A.surplus_units(ledger, structure)),
-    }
-end
-
----@param marks AuditMark[]
----@return table
-local function marks_record(marks)
-    local list = {}
-    for _, mark in ipairs(marks) do
-        list[#list + 1] = {
-            key = mark.key, from = round(mark.from), to = round(mark.to), units = round(mark.units),
-            target = mark.target, unavoidable = mark.unavoidable,
-        }
-    end
-    return json.array(list)
-end
-
----The plan `name` of a problem and its ledger, or nil when it is not a plan to
----set the shipped one against (not finished, a target missed, or - for the two
----plans built from the audited books - not inside them).
----@param prob AuditProblem
----@param structure AuditStructure
----@param audited AuditLedger
----@param name string
----@return AuditPlan plan
----@return AuditLedger? ledger nil: no plan to compare.
----@return string? verdict Trim / lean: what the audit reads off the plan.
-local function other_plan(prob, structure, audited, name)
-    local plan
-    if name == "trim" then
-        plan = A.plan_trim(prob, audited)
-    elseif name == "lean" then
-        plan = A.plan_lean(prob, audited)
-    else
-        plan = A.plan(prob, structure, name)
-    end
-    if plan.state ~= "finished" then return plan, nil, nil end
-    local ledger = A.ledger(prob, plan.x, structure)
-    local verdict = nil
-    if name == "trim" then
-        verdict = A.trimmed(audited, ledger, plan, structure).verdict
-    elseif name == "lean" then
-        verdict = A.leaned(audited, ledger, plan, structure).verdict
-    end
-    if verdict and verdict ~= "fewer" and verdict ~= "same" then return plan, nil, verdict end
-    if not targets_met(ledger) then return plan, nil, verdict end
-    return plan, ledger, verdict
+    return is_list and json.array(value) or value
 end
 
 local out = assert(io.open(out_path, "w"))
@@ -212,72 +141,12 @@ for index, load in ipairs(loaders) do
             local structure = A.structure(prob)
             local shipped = A.plan_shipped(prob, norm)
             local ledger = A.ledger(prob, shipped.x, structure)
-            record.shipped = read(shipped, ledger, structure)
+            record.shipped = A.steering_books(shipped, ledger, structure)
             record.toward = json.array({})
-            if shipped.state ~= "finished" or not targets_met(ledger) then return end
+            if shipped.state ~= "finished" or not A.targets_met(ledger) then return end
 
-            ---@type table<string, table> Signature of a marker set -> what the marked solve gave.
-            local solved = {}
-            for _, name in ipairs(toward_names) do
-                local plan, other, verdict = other_plan(prob, structure, ledger, name)
-                local entry = { name = name, state = plan.state, verdict = verdict }
-                record.toward[#record.toward + 1] = entry
-                if other then
-                    local books = read(plan, other, structure)
-                    entry.machines, entry.import, entry.surplus, entry.avoidable =
-                        books.machines, books.import, books.surplus, books.avoidable
-                    entry.smaller = other.machines < ledger.machines * (1 - A.REACH_MOVED) - 1e-9
-                end
-                if other and entry.smaller then
-                    local toward = A.markers_toward(ledger, other, structure)
-                    entry.surplus_marks, entry.purchase_marks = marks_record(toward.surplus), marks_record(toward.purchase)
-                    if toward.signature ~= "" then
-                        local marked = solved[toward.signature]
-                        if not marked then
-                            -- The problem's own markers stay; the player adds to them.
-                            local markers = { surplus_allowed = {}, purchase_allowed = {} }
-                            for field, list in pairs(markers) do
-                                for _, typed in ipairs(prob[field] or {}) do list[#list + 1] = typed end
-                                for _, typed in ipairs(toward.markers[field] or {}) do list[#list + 1] = typed end
-                            end
-                            local base_import, base_surplus = A.unmarked_units(ledger, markers)
-                            local function marked_plan()
-                                local plan_marked = A.plan_shipped(prob, norm, markers)
-                                local ledger_marked = A.ledger(prob, plan_marked.x, structure)
-                                local books = read(plan_marked, ledger_marked, structure)
-                                local import, surplus = A.unmarked_units(ledger_marked, markers)
-                                books.unmarked_import, books.unmarked_surplus = round(import), round(surplus)
-                                return books
-                            end
-                            marked = marked_plan()
-                            marked.base_unmarked_import, marked.base_unmarked_surplus = round(base_import), round(base_surplus)
-                            if #prices > 0 then
-                                marked.priced = json.array({})
-                                for _, price in ipairs(prices) do
-                                    local books = at_price(price, marked_plan)
-                                    books.price = price
-                                    marked.priced[#marked.priced + 1] = books
-                                end
-                            end
-                            solved[toward.signature] = marked
-                        end
-                        entry.marked = marked
-                        local function reach_of(books)
-                            local sound = books.state == "finished" and books.targets_ok
-                            local class, share = A.reach(ledger.machines, other.machines, books.machines or 0, sound)
-                            return class, share and round(share) or nil
-                        end
-                        entry.reach, entry.share = reach_of(marked)
-                        if marked.priced then
-                            entry.reach_priced = json.array({})
-                            for _, books in ipairs(marked.priced) do
-                                local class = reach_of(books)
-                                entry.reach_priced[#entry.reach_priced + 1] = class
-                            end
-                        end
-                    end
-                end
-            end
+            local others = A.other_plans(prob, structure, ledger, toward_names)
+            record.toward = tag_lists(A.steering(prob, structure, norm, ledger, others, prices))
         end)
         if ok then
             done = done + 1

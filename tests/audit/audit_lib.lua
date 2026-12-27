@@ -2085,4 +2085,210 @@ function M.reach(from, to, marked, sound)
     return "part", share
 end
 
+-- The declared order of a plan (tests/audit/RUBRIC.md section 2): targets
+-- first, then no unmarked purchase, then no unmarked surplus, then the fewest
+-- machines. It is declared with finite rates, the ones the "essential" norm
+-- prices by: a unit bought weighs as much as RATE_PURCHASE units of avoidable
+-- surplus, a unit of avoidable surplus as much as RATE_SURPLUS machines.
+M.RATE_PURCHASE = 64
+M.RATE_SURPLUS = 65536
+
+---What another plan is worth next to the audited one by the declared rates,
+---in machines: above zero, the order prefers the other plan.
+---@param saved_purchase number Units/s the other plan buys less (raw inputs apart).
+---@param added_surplus number Units/s of avoidable surplus it lets out more.
+---@param added_machines number Machines it runs more.
+---@return number
+function M.order_worth(saved_purchase, added_surplus, added_machines)
+    return (saved_purchase * M.RATE_PURCHASE - added_surplus) * M.RATE_SURPLUS - added_machines
+end
+
+---@class AuditOtherPlan A plan a player might want instead of the audited one.
+---@field name string "trim" | "lean" | "strict" | "sparing" | "lax"
+---@field state string Solver state of the plan.
+---@field ledger AuditLedger? nil: not a plan to set the audited one against (not finished, a target missed, or outside the audited books where it has to be inside).
+---@field verdict string? Trim / lean: what the audit reads off the plan.
+
+---@param value number
+---@return number?
+local function round6(value)
+    if value ~= value or value == math.huge or value == -math.huge then return nil end
+    return tonumber(string.format("%.6g", value))
+end
+
+---@param ledger AuditLedger
+---@return boolean
+function M.targets_met(ledger)
+    for _, target in ipairs(ledger.targets) do
+        if target.status ~= "met" then return false end
+    end
+    return true
+end
+
+---The books of a plan in the few numbers the marker measurement compares.
+---@param plan AuditPlan
+---@param ledger AuditLedger
+---@param structure AuditStructure
+---@return table
+function M.steering_books(plan, ledger, structure)
+    return {
+        state = plan.state, targets_ok = M.targets_met(ledger), machines = round6(ledger.machines),
+        import = round6(M.import_units(ledger)), surplus = round6(M.export_units(ledger)),
+        avoidable = round6(M.surplus_units(ledger, structure)),
+    }
+end
+
+---Can a player steer the audited plan with markers? For every other plan that
+---is smaller, the materials it buys and leaves over are marked
+---(M.markers_toward), the shipped solver runs again (once per distinct set of
+---markers) and M.reach says how far the marked plan went.
+---
+---Each entry of the result: `name`, `state`, `verdict` of the other plan; its
+---books and `smaller` when it is a plan to compare; `surplus_marks` /
+---`purchase_marks`; `marked`, the books of the marked plan, with the books the
+---player has not waived (`unmarked_import`, `unmarked_surplus`) next to those
+---of the audited plan (`base_unmarked_*`); `reach` and `share`. With `prices`,
+---`marked.priced` and `reach_priced` hold the same at other prices of a marked
+---unit (both markers).
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param norm string The shipped norm the audited plan came from ("essential" | "legacy").
+---@param ledger AuditLedger The audited plan's books; it is finished and meets the targets.
+---@param others AuditOtherPlan[]
+---@param prices number[]?
+---@return table[] toward
+function M.steering(prob, structure, norm, ledger, others, prices)
+    local toward = {}
+    ---@type table<string, table> Signature of a marker set -> what the marked solve gave.
+    local solved = {}
+    for _, other in ipairs(others) do
+        local entry = { name = other.name, state = other.state, verdict = other.verdict }
+        toward[#toward + 1] = entry
+        local other_ledger = other.ledger
+        if other_ledger then
+            entry.machines = round6(other_ledger.machines)
+            entry.import, entry.surplus = round6(M.import_units(other_ledger)), round6(M.export_units(other_ledger))
+            entry.avoidable = round6(M.surplus_units(other_ledger, structure))
+            entry.smaller = other_ledger.machines < ledger.machines * (1 - M.REACH_MOVED) - 1e-9
+        end
+        if other_ledger and entry.smaller then
+            local marks = M.markers_toward(ledger, other_ledger, structure)
+            local function listed(list)
+                local out = {}
+                for _, mark in ipairs(list) do
+                    local material = ledger.materials[mark.key] or other_ledger.materials[mark.key]
+                    out[#out + 1] = {
+                        key = mark.key, label = material and material.label or mark.key,
+                        from = round6(mark.from), to = round6(mark.to), units = round6(mark.units),
+                        target = mark.target, unavoidable = mark.unavoidable,
+                    }
+                end
+                return out
+            end
+            entry.surplus_marks, entry.purchase_marks = listed(marks.surplus), listed(marks.purchase)
+            if marks.signature ~= "" then
+                local marked = solved[marks.signature]
+                if not marked then
+                    -- The problem's own markers stay; the player adds to them.
+                    local markers = { surplus_allowed = {}, purchase_allowed = {} }
+                    for field, list in pairs(markers) do
+                        for _, typed in ipairs(prob[field] or {}) do list[#list + 1] = typed end
+                        for _, typed in ipairs(marks.markers[field] or {}) do list[#list + 1] = typed end
+                    end
+                    local base_import, base_surplus = M.unmarked_units(ledger, markers)
+                    local function marked_plan()
+                        local plan = M.plan_shipped(prob, norm, markers)
+                        local plan_ledger = M.ledger(prob, plan.x, structure)
+                        local books = M.steering_books(plan, plan_ledger, structure)
+                        local import, surplus = M.unmarked_units(plan_ledger, markers)
+                        books.unmarked_import, books.unmarked_surplus = round6(import), round6(surplus)
+                        return books
+                    end
+                    marked = marked_plan()
+                    marked.base_unmarked_import, marked.base_unmarked_surplus = round6(base_import), round6(base_surplus)
+                    if prices and #prices > 0 then
+                        marked.priced = {}
+                        local surplus, purchase = pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm]
+                        for _, price in ipairs(prices) do
+                            pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = price, price
+                            local ok, books = pcall(marked_plan)
+                            pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = surplus, purchase
+                            if not ok then error(books, 0) end
+                            books.price = price
+                            marked.priced[#marked.priced + 1] = books
+                        end
+                    end
+                    solved[marks.signature] = marked
+                end
+                entry.marked = marked
+                local function reach_of(books)
+                    local sound = books.state == "finished" and books.targets_ok
+                    local class, share = M.reach(ledger.machines, other_ledger.machines, books.machines or 0, sound)
+                    return class, share and round6(share) or nil
+                end
+                entry.reach, entry.share = reach_of(marked)
+                if marked.priced then
+                    entry.reach_priced = {}
+                    for _, books in ipairs(marked.priced) do
+                        entry.reach_priced[#entry.reach_priced + 1] = (reach_of(books))
+                    end
+                end
+            end
+        end
+    end
+    return toward
+end
+
+---The entry of a steering record for the smallest other plan that is smaller
+---than the audited one and has something to mark, and whether any other plan
+---is smaller at all. The sheet prints this entry and tests/audit/triage.lua decides on it.
+---@param toward table[]
+---@return table? entry
+---@return boolean smaller
+function M.steered_toward(toward)
+    local best, smaller = nil, false
+    for _, entry in ipairs(toward) do
+        if entry.smaller == true then
+            smaller = true
+            -- Read back from JSON, a missing value is a table of its own.
+            if type(entry.reach) == "string" and (not best or entry.machines < best.machines) then best = entry end
+        end
+    end
+    return best, smaller
+end
+
+---The other plans of a problem for M.steering, solved here: the two built from
+---the audited books (trim, lean) and the priced reference plans.
+---@param prob AuditProblem
+---@param structure AuditStructure
+---@param audited AuditLedger
+---@param names string[] Of "trim" | "lean" | "strict" | "sparing" | "lax".
+---@return AuditOtherPlan[]
+function M.other_plans(prob, structure, audited, names)
+    local others = {}
+    for _, name in ipairs(names) do
+        local plan
+        if name == "trim" then
+            plan = M.plan_trim(prob, audited)
+        elseif name == "lean" then
+            plan = M.plan_lean(prob, audited)
+        else
+            plan = M.plan(prob, structure, name)
+        end
+        local other = { name = name, state = plan.state }
+        if plan.state == "finished" then
+            local ledger = M.ledger(prob, plan.x, structure)
+            if name == "trim" then
+                other.verdict = M.trimmed(audited, ledger, plan, structure).verdict
+            elseif name == "lean" then
+                other.verdict = M.leaned(audited, ledger, plan, structure).verdict
+            end
+            local inside = not other.verdict or other.verdict == "fewer" or other.verdict == "same"
+            if inside and M.targets_met(ledger) then other.ledger = ledger end
+        end
+        others[#others + 1] = other
+    end
+    return others
+end
+
 return M

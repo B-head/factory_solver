@@ -616,6 +616,14 @@ local function reference_block(structure, ledger, audited, plan, title, meaning,
     local every, audited_every = A.export_units(ledger), A.export_units(audited)
     out[#out + 1] = string.format("    every surplus, the unavoidable-surplus positions included: %s (the audited plan: %s%s)",
         units(every), units(audited_every), share_note(every, audited_every))
+    -- Whether buying less is worth what it costs, by the rates the order is
+    -- declared with: rule R5 of the rubric asks for it, and no reader should
+    -- have to multiply three rounded numbers.
+    if more < 0 and signed(more) ~= "0" then
+        local value = A.order_worth(-more, surplus - audited_surplus, ledger.machines - audited.machines)
+        out[#out + 1] = string.format("    by the declared rates (1 unit bought = %d units of avoidable surplus, 1 unit of avoidable surplus = %d machines), buying less this way is: %s",
+            A.RATE_PURCHASE, A.RATE_SURPLUS, value > 0 and "WORTH IT" or "NOT WORTH IT")
+    end
     out[#out + 1] = "    imported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "import"), "import", requested)
     out[#out + 1] = "    exported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "export"), "export", requested)
     out[#out + 1] = "    raw inputs drawn: " .. amount_list(A.boundary(ledger, "input"), MAX_REFERENCE_ROWS)
@@ -633,13 +641,79 @@ end
 ---@field kept AuditLeaned? Only on the "keep" reference.
 
 ---Render the sheet.
+-- How the sheet names the classes of tests/audit/audit_lib.lua M.reach.
+local REACH_WORDS = {
+    arrived = "ARRIVES", most = "STOPS SHORT", part = "STOPS SHORT", unchanged = "UNCHANGED",
+    larger = "LARGER", broken = "NO PLAN",
+}
+
+---@param marks table[]
+---@return string
+local function mark_labels(marks)
+    local labels = {}
+    for _, mark in ipairs(marks) do labels[#labels + 1] = mark.label or mark.key end
+    table.sort(labels)
+    return #labels > 0 and table.concat(labels, ", ") or "(none)"
+end
+
+---Section H: what the player's markers do to the audited plan.
+---@param steering AuditSteering?
+---@param ledger AuditLedger The audited plan's books.
+---@return string
+local function steering_block(steering, ledger)
+    local out = {}
+    local function add(...) out[#out + 1] = string.format(...) end
+    add("== H. STEERING WITH MARKERS (can a player who wants another plan get it?) ==")
+    if not steering then
+        add("not measured (the plan is not the finished, target-meeting plan of a solver that reads the markers)")
+        return table.concat(out, "\n")
+    end
+    local best, smaller = A.steered_toward(steering.toward)
+    if not smaller then
+        add("no other plan of section G runs fewer machines: nothing to steer toward")
+        return table.concat(out, "\n")
+    end
+    if not best then
+        add("a smaller plan exists, but it differs in no book a marker could name: nothing to mark")
+        return table.concat(out, "\n")
+    end
+    local marked = best.marked
+    add("smallest other plan: %s, %s machines (audited: %s)", best.name:upper(), num(best.machines), num(ledger.machines))
+    add("markers that ask for it, read off its books: may be left over: %s; may be bought: %s",
+        mark_labels(best.surplus_marks), mark_labels(best.purchase_marks))
+    local word = REACH_WORDS[best.reach] or tostring(best.reach)
+    if best.reach == "broken" then
+        add("the %s solver with these markers: %s (solver state: %s%s)", steering.norm, word, tostring(marked.state),
+            marked.targets_ok == false and ", a target is missed" or "")
+    else
+        add("the %s solver with these markers: %s machines -> %s", steering.norm, num(marked.machines), word)
+        if best.reach == "larger" then
+            local leaves = marked.unmarked_surplus < marked.base_unmarked_surplus * (1 - A.REACH_MOVED) - 1e-9
+            local buys = marked.unmarked_import < marked.base_unmarked_import * (1 - A.REACH_MOVED) - 1e-9
+            add("  of what is NOT marked: left over %s instead of %s, bought %s instead of %s -> %s",
+                units(marked.unmarked_surplus), units(marked.base_unmarked_surplus),
+                units(marked.unmarked_import), units(marked.base_unmarked_import),
+                (leaves or buys) and "LESS of it (the markers were used to clear it)" or "NOT LESS of either")
+        end
+    end
+    local rest = {}
+    for _, entry in ipairs(steering.toward) do
+        if entry ~= best and entry.smaller == true and type(entry.reach) == "string" then
+            rest[#rest + 1] = string.format("%s (%s machines): %s", entry.name:upper(), num(entry.machines), REACH_WORDS[entry.reach] or entry.reach)
+        end
+    end
+    if #rest > 0 then add("other smaller plans, with their own markers: %s", table.concat(rest, "; ")) end
+    return table.concat(out, "\n")
+end
+
 ---@param prob AuditProblem
 ---@param structure AuditStructure
 ---@param plan AuditPlan The plan under audit.
 ---@param ledger AuditLedger Its books.
 ---@param references table<string, AuditReference> Keyed "tighten" / "keep" / "trim" / "lean" / "strict" / "sparing" / "lax"; any may be absent.
+---@param steering AuditSteering? What the markers do to the plan (tests/audit/audit.lua M.steering); nil: not measured.
 ---@return string
-function M.render(prob, structure, plan, ledger, references)
+function M.render(prob, structure, plan, ledger, references, steering)
     local out = {}
     local function add(...) out[#out + 1] = string.format(...) end
     local requested = target_materials(ledger)
@@ -811,6 +885,8 @@ function M.render(prob, structure, plan, ledger, references)
         end
     end
     if not shown then add("(none computed)") end
+    add("")
+    out[#out + 1] = steering_block(steering, ledger)
     return table.concat(out, "\n") .. "\n"
 end
 
@@ -885,8 +961,9 @@ end
 ---@param plan AuditPlan
 ---@param ledger AuditLedger
 ---@param references table<string, AuditReference>
+---@param steering AuditSteering?
 ---@return table
-function M.facts(prob, structure, plan, ledger, references)
+function M.facts(prob, structure, plan, ledger, references, steering)
     local facts = books(structure, ledger)
     facts.id, facts.plan, facts.state = prob.id, plan.name, plan.state
     facts.corpus, facts.group = prob.corpus, prob.group
@@ -978,6 +1055,7 @@ function M.facts(prob, structure, plan, ledger, references)
             solved_machines = keep.ledger.machines,
         }
     end
+    facts.steering = steering
     return facts
 end
 

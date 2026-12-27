@@ -177,14 +177,16 @@ for _, problem_id in ipairs(problems) do
                 or A.plan(prob, structure, base_name)
             local plan = plans[base_name]
             for _, change in ipairs(changes) do plan = spoil(prob, plan, change) end
-            local ledger, shown = audit.books(prob, structure, plan, references, { tighten = true, trim = true, lean = true, keep = true })
+            local ledger, shown, steering = audit.books(prob, structure, plan, references, { tighten = true, trim = true, lean = true, keep = true })
+            -- A plan changed by hand is no solver's plan: nothing to steer.
+            if #changes > 0 then steering = nil end
             -- What the reviewer sees names neither the problem nor the plan.
             local blind_prob = {}
             for key, value in pairs(prob) do blind_prob[key] = value end
             blind_prob.id, blind_prob.title = "calibration/" .. case.id, "(calibration case)"
             blind_prob.corpus, blind_prob.group = "calibration", nil
             local blind_plan = { name = "(withheld)", state = plan.state, x = plan.x }
-            audit.write(out_dir, case.id, facts_file, blind_prob, structure, blind_plan, ledger, shown)
+            audit.write(out_dir, case.id, facts_file, blind_prob, structure, blind_plan, ledger, shown, steering)
             lines_expected[#lines_expected + 1] = table.concat({
                 case.id, case.expect, table.concat(case.types or {}, ","), case.origin or "", case.note or "",
             }, "\t")
