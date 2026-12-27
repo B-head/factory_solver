@@ -34,7 +34,7 @@
 #
 # Usage:
 #   pwsh tests/smoke_rcon.ps1
-#   pwsh tests/smoke_rcon.ps1 -Fixtures iron_plate -Mods base,flib,factory_solver,space-age,quality,elevated-rails
+#   pwsh tests/smoke_rcon.ps1 -Fixtures iron_plate -Mods base,flib,factory_solver,space-age,quality,elevated-rails,recycler
 #   pwsh tests/smoke_rcon.ps1 -KeepRun   # keep the run workspace for inspection
 
 [CmdletBinding()]

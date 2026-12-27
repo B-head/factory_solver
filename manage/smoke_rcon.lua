@@ -3260,7 +3260,7 @@ end
 ---Solution-independent (reads the embedded bundle, not storage.solutions), so the
 ---launcher calls it once up front. SKIPs when Space Age is absent, because most
 ---of the bundle's recipes (asteroid / Fulgora / Gleba / fusion) don't exist on a
----vanilla set -- run with -Mods ...,space-age,quality,elevated-rails to exercise
+---vanilla set -- run with -Mods ...,space-age,quality,elevated-rails,recycler to exercise
 ---it. Returns "OK", "SKIP: <detail>", or "ERROR: <detail>".
 ---@return string
 function M.check_bundle16_codecs()
@@ -3467,7 +3467,7 @@ end
 ---tests/bundle16_make_v060.lua reads it inside a 0.6.0 git worktree and freezes
 ---the per-tier optima into tests/fixtures/bundle16_v060.lua (the baseline the
 ---smoke check_bundle16_v060 guards the live shipping solve against). Run with
----tests/smoke_rcon.ps1 -Mods ...,space-age,quality,elevated-rails -KeepRun.
+---tests/smoke_rcon.ps1 -Mods ...,space-age,quality,elevated-rails,recycler -KeepRun.
 ---Returns "OK", "SKIP", or "ERROR".
 ---@return string
 ---ResearchBonuses with EVERY non-hidden quality unlocked. The smoke force has no

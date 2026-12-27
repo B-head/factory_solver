@@ -15,7 +15,7 @@ A powerful solver based on interior-point methods for linear programming allows 
   thrusters, agricultural towers, and item spoilage as virtual recipes.
 - Accepts upper, lower, or equal bound constraints on machines and
   ingredients.
-- Supports Factorio 2.0 / Space Age (quality tiers).
+- Supports Factorio 2.1 / Space Age (quality tiers).
 - Splits per-fluid recipes by temperature and bridges them automatically.
 - Includes a Build assistant that works as a build to-do list: every machine
   and beacon to place, with a pipette to grab each one and a Done/TODO column
