@@ -51,8 +51,6 @@ M.SURPLUS_BALANCE = 10
 -- draws: up to this many units of raw input per unit of avoidable surplus it
 -- removes.
 M.RAW_BALANCE = 1
--- Research switch (docs/research/rework.md); see the surplus rule below.
-M.TOTAL_WEIGHED = false
 
 local RANK = { OK = 0, REVIEW = 1, NG = 2 }
 -- The priced reference plans of a facts record, in the order they are consulted.
@@ -163,7 +161,9 @@ end
 ---`surplus_less`: the second excuse of R7 passed a scale finding, or took a
 ---`rework_trade` off, because the audited plan lets out less than the smaller
 ---plans on its imports -- nothing they do not let out too, or something else
----but less in all). No finding comes of it;
+---but less in all; `surplus_moved`: R6 passed a reference plan that does without
+---an avoidable surplus of the audited plan, because it runs more machines and
+---lets out as much in all or more). No finding comes of it;
 ---tests/audit/make_sample.lua reads it, because an `OK` that rests on such a
 ---pass is where a wrong `OK` would sit.
 ---@param facts table A facts record (tests/audit/sheet.lua M.facts).
@@ -317,32 +317,42 @@ function M.triage(facts)
     end
 
     -- The mirror on the surplus side: an avoidable surplus that a reference plan
-    -- does without, importing no more. The reference gets there by letting more
-    -- out at unavoidable-surplus positions, on more machines; the cases measured
-    -- so far do not show whether that is the better plan: a question, never a
-    -- defect. Only when nothing above fired, like the makeup rule.
+    -- does without, importing no more. Where the reference is the smaller plan,
+    -- or lets out less in all, the cases measured so far do not show which of
+    -- the two is the better plan: a question, never a defect. Where it runs
+    -- more machines and lets out as much in all or more, it has only worked the
+    -- surplus over into one at an unavoidable-surplus position, and the audited
+    -- plan is the one to show (the maintainer's decision of 2026-12-27,
+    -- tests/audit/README.md): no finding, `surplus_moved` in `weighed`. Only
+    -- when nothing above fired, like the makeup rule.
     if not improved and not excess and facts.targets_ok and #outsourced == 0 and facts.surplus_units > 0 then
+        local moved_only = false
         for _, name in ipairs(REFERENCES) do
             local record = facts[name]
             -- "No more imports" as the sheet prints the difference: zero within
             -- the noise of two solves, and never a real amount (a reference that
             -- buys makeup to use the surplus up is the trade the rubric forbids).
             local more = clean(record) and A.total_difference(record.import_units, facts.import_units)
-            -- TOTAL_WEIGHED (research switch, off): the reference only moves
-            -- the surplus to an unavoidable-surplus position when it runs more
-            -- machines and lets out as much in all or more.
-            local moved = M.TOTAL_WEIGHED and more and record.machines > facts.machines
-                and not below(record.export_units, facts.export_units)
-            if more and not record.same and not moved
+            if more and not record.same
                 and within(record.surplus_units, facts.surplus_units, 1 - M.EXCESS_CUT)
                 and (more <= 0 or S.signed(more) == "0")
                 and not larger(record.machines, facts.machines, M.EXTREME_SCALE) then
-                add("REVIEW", "surplus_trade",
-                    "the %s plan meets the targets with %.4g units/s of avoidable surplus instead of %.4g and no more imports (%.4g, audited %.4g units/s), on %.4g machines instead of %.4g",
-                    name, record.surplus_units, facts.surplus_units, record.import_units, facts.import_units, record.machines, facts.machines)
-                break
+                -- As the sheet prints the two: "this plan is larger" on the
+                -- machines line (counts that print alike are "the same size"),
+                -- and no factor under 1.00 on the every-surplus line.
+                local moved = record.machines > facts.machines and S.num(record.machines) ~= S.num(facts.machines)
+                    and not below(record.export_units, facts.export_units)
+                if not moved then
+                    moved_only = false
+                    add("REVIEW", "surplus_trade",
+                        "the %s plan meets the targets with %.4g units/s of avoidable surplus instead of %.4g and no more imports (%.4g, audited %.4g units/s), on %.4g machines instead of %.4g",
+                        name, record.surplus_units, facts.surplus_units, record.import_units, facts.import_units, record.machines, facts.machines)
+                    break
+                end
+                moved_only = true
             end
         end
+        if moved_only then weighed[#weighed + 1] = "surplus_moved" end
     end
 
     -- What not letting a surplus out costs. The maintainer's ruling of

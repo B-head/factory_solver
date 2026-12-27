@@ -235,14 +235,14 @@ return {
     { id = "c106", problem = "bundle16/Nuclear", plan = "legacy+drop:<run>steam-turbine", expect = "NG", types = { "improvable" }, origin = "sabotage",
       note = "the steam is made and not used" },
     -- Added with rule R6b (surplus_trade), which a reviewer run on c001-c106 brought up.
-    { id = "c107", problem = "pyanodon/seed_91_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h48", plan = "legacy", expect = "REVIEW", types = { "surplus_trade" }, origin = "corpus",
-      note = "0.016/s of biofilm let out; the strict plan works it off into an unavoidable surplus on 74 machines instead of 59" },
+    { id = "c107", problem = "pyanodon/seed_91_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h48", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
+      note = "re-read after the decision of 2026-12-27 (it was REVIEW surplus_trade): 0.016/s of biofilm let out; the strict plan works it off into an unavoidable surplus on 74 machines instead of 59 and lets out as much in all or more, so it is no better plan" },
     { id = "c108", problem = "space-age/seed_22_cycle_recipe_vex_sex_p1_noq_ttrapdown_coff_h24", plan = "legacy", expect = "OK", types = {}, origin = "corpus",
       note = "the strict plan removes the surplus only by importing 31.5 units/s more makeup: no finding" },
-    { id = "c109", problem = "pyanodon/seed_109_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "REVIEW", types = { "surplus_trade" }, origin = "corpus",
-      note = "1.34 units/s of by-products let out on 8.5 machines; the strict plan lets out 223/s of refsyngas at an unavoidable position on 2077 machines" },
-    { id = "c110", problem = "pyanodon/seed_52_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "REVIEW", types = { "surplus_trade" }, origin = "corpus",
-      note = "avoidable surplus 4.01 units/s; the strict plan gets it to 1.30 with no import" },
+    { id = "c109", problem = "pyanodon/seed_109_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
+      note = "re-read after the decision of 2026-12-27 (it was REVIEW surplus_trade): 1.34 units/s of by-products let out on 8.5 machines; the strict plan lets out 223/s of refsyngas at an unavoidable position on 2077 machines" },
+    { id = "c110", problem = "pyanodon/seed_52_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
+      note = "re-read after the decision of 2026-12-27 (it was REVIEW surplus_trade): avoidable surplus 4.01 units/s on 12.2 machines; the strict plan gets it to 1.30 with no import, on 28.9 machines and with far more let out in all" },
     -- Added with the rulings of 2026-12-22 (usefulness in the game; scale and balance
     -- as the exceptions). Each sits on one side of a threshold the rulings brought in.
     { id = "c111", problem = "pyanodon/seed_133_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "REVIEW", types = { "import_vs_scale" }, origin = "corpus",
@@ -341,4 +341,11 @@ return {
       note = "threshold: 212.7 machines instead of 115.7 use the target food up to breed animals that leave; every surplus together prints as x0.99 of the trim plan's. The lean plan (x1.00) lets the target food out and is not weighed (third ruling of 2026-12-27)" },
     { id = "c157", problem = "pyanodon/seed_143_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "file:tests/audit/plans/pyanodon__seed_143_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24__essential.lua", expect = "REVIEW", types = { "rework_trade" }, origin = "corpus",
       note = "threshold: 140.6 machines instead of 124.2 and 3.9 units/s of raw input turn two leftovers into two others; every surplus together prints as x1.00 of the trim plan's, as much and not less. The lean plan lets the target brains out and is not weighed" },
+    -- Added with the decision of 2026-12-27 on the second solve of `essential`: a
+    -- reference that does without an avoidable surplus on more machines, letting
+    -- out as much in all or more, is no finding of R6.
+    { id = "c158", problem = "pyanodon/seed_23_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus+casebook",
+      note = "threshold (case 19 of the rubric, REVIEW surplus_trade before): the strict plan does without the 0.0881/s of alien sample on 96.8 machines instead of 71.9 by letting out 0.0881/s elsewhere; its every-surplus line says x1.00 the audited total, as much and not less" },
+    { id = "c159", problem = "pyanodon/seed_89_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "REVIEW", types = { "surplus_trade" }, origin = "corpus+casebook",
+      note = "the strict plan does without the avoidable surplus on 107 machines instead of 174: it is the smaller plan, so R6 still asks" },
 }

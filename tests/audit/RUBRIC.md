@@ -345,6 +345,12 @@ Things that follow and surprise people:
       when the two totals are the same; a small one is printed and counts like
       any other. When the reference saves import and adds surplus, the line
       ends with `surplus added per unit of import saved: R` (R = E / -D).
+    - `every surplus, the unavoidable-surplus positions included: X (the
+      audited plan: Y; xK the audited total)`: everything the reference lets
+      out of its intermediates, next to everything the audited plan lets out.
+      K is the reference's total as a factor of the audited plan's (`x1.00` is
+      as much, a K under 1.00 is less; it is left out where either total is
+      0). R6 reads it.
     - its imported and exported intermediates, each with a tag.
   - A reference is **clean** when it is printed as `A DIFFERENT PLAN`, its targets
     line shows no target short / over / unfilled, and every one of its imported
@@ -457,13 +463,27 @@ avoidable import, and its `avoidable surplus total` (section B) is above 0. A
 clean reference that is not far out of scale, has an import total no larger than
 the audited plan's (its `import total` line says `difference 0` or a negative
 difference) and an avoidable surplus total of at most half the audited plan's
-(`x0.50 the audited total` or less, or 0): REVIEW `surplus_trade`. On paper the
-reference is the better plan (it uses up what the recipes can use and buys
-nothing for it), but it gets there by letting more out at `[UNAVOIDABLE]`
-positions, usually on more machines, and the cases measured so far do not show
-which of the two a player wants. Never NG. A reference that removes the surplus
-by importing more (a positive difference, however small) is no finding: that is
-the trade section 2 forbids.
+(`x0.50 the audited total` or less, or 0) is a reference that *does without the
+surplus*. Take the references in the order STRICT, SPARING, LAX; the first one
+that does without the surplus and is not excused below gives REVIEW
+`surplus_trade`. Never NG. A reference that removes the surplus by importing
+more (a positive difference, however small) is no finding: that is the trade
+section 2 forbids.
+
+*The excuse: the reference has only moved the surplus.* A reference that does
+without the surplus is passed over when both hold:
+- its machines line says `this plan is larger` (not `the same size`, not `the
+  audited plan is larger`);
+- its `every surplus` line says `x1.00 the audited total` or more (no factor
+  under 1.00, and its total is not 0).
+
+Such a reference runs more machines and lets out as much in all or more: it has
+worked the avoidable surplus over into one at an `[UNAVOIDABLE]` position and
+gained nothing a player can use. The audited plan, which lets the surplus out
+where it arises, is the plan to show (the maintainer's decision of 2026-12-27).
+What stays a question is a reference that is the smaller plan or the same size,
+and a larger one that lets out less in all (`x0.99 the audited total` or
+under): there the sheet does not show which of the two a player wants.
 
 **R7 - scale of the audited plan.** For each of STRICT, SPARING and LAX that is `A
 DIFFERENT PLAN` meeting every target:
@@ -829,18 +849,23 @@ instead of buying it takes under 39944 machines, so the size belongs to the
 recipes, not to the plan. Before the ruling of 2026-12-26 this was REVIEW
 `scale_vs_import`.
 
-**Case 19 - a surplus that a reference moves to an unavoidable position (REVIEW
-`surplus_trade`).** Target: exactly 1/s of `bio-sample`, MET. 71.87 machines, no
+**Case 19 - a surplus that a reference only moves to an unavoidable position
+(OK).** Target: exactly 1/s of `bio-sample`, MET. 71.87 machines, no
 import; one export, `alien-sample-02` 0.0881/s, labelled `CONSUMABLE ONCE A
 SURPLUS LEAVES DOWNSTREAM`; avoidable surplus total 0.0881. TIGHTEN: `NO
 IMPROVEMENT`. STRICT and SPARING: targets all met, "machines 96.81 (the audited
 plan: 71.87; this plan is larger, x1.35 the machines and 24.94 more)", "import
 total: 0 units/s (the audited plan: 0 units/s; difference 0) | avoidable surplus
-total: 0 units/s (the audited plan: 0.0881 units/s; difference -0.0881)",
-exporting `zungror-mk03` 0.0881/s `[UNAVOIDABLE]`. LAX: `SAME PLAN`. R6: clean,
-not far out of scale, D = 0, and 0 is at most half of 0.0881: REVIEW. The
-reference works the surplus off into a material that has to leave anyway, on a
-third more machines; the audited plan lets it out where it arises.
+total: 0 units/s (the audited plan: 0.0881 units/s; difference -0.0881)", "every
+surplus, the unavoidable-surplus positions included: 0.0881 units/s (the audited
+plan: 0.0881 units/s; x1.00 the audited total)", exporting `zungror-mk03`
+0.0881/s `[UNAVOIDABLE]`. LAX: `SAME PLAN`. R6: clean, not far out of scale, D
+= 0, and 0 is at most half of 0.0881, so both references do without the
+surplus. But each says `this plan is larger` and `x1.00 the audited total`: as
+much let out, not less, on a third more machines. The excuse holds for both; no
+finding. The reference works the surplus off into a material that has to leave
+anyway; the audited plan lets it out where it arises. Before the decision of
+2026-12-27 this was REVIEW `surplus_trade`.
 
 **Case 20 - less makeup at a steep price in surplus (REVIEW
 `makeup_vs_surplus`).** Target: exactly 1/s of `quantum-processor`, MET, at a
@@ -1117,6 +1142,25 @@ x275.7 the machines to let out about half as much (x0.52). No ruling was given
 on a plan weighed against such a reference, and C reads the plain form only. (SPARING is the same plan as STRICT; LAX is
 not clean and x96.6 is not far out of scale. R8: 1-3 hold and the product
 excuse holds, so R8 gives no finding; the scale rule does.)
+
+**Case 35 - a smaller plan does without the surplus (REVIEW
+`surplus_trade`).** Target: one machine of `hydrogen-chloride-2`, MET. 174.3
+machines, 93.74 of them `bhodos-ur-3`; no import; two exports, `chitin`
+0.1743/s `CONSUMABLE ONCE A SURPLUS LEAVES DOWNSTREAM` and `bacteria-2`
+0.08717/s at an unavoidable-surplus position; avoidable surplus total 0.1743.
+TIGHTEN: `NO IMPROVEMENT`. STRICT and SPARING: targets all met, "machines 107.2
+(the audited plan: 174.3; the audited plan is larger, x1.63 the machines and
+67.11 more)", "import total: 0 units/s (the audited plan: 0 units/s; difference
+0) | avoidable surplus total: 0 units/s (the audited plan: 0.1743 units/s;
+difference -0.1743)", "every surplus, the unavoidable-surplus positions
+included: 0.5682 units/s (the audited plan: 0.1831 units/s; x3.10 the audited
+total)", exporting `bacteria-2` 5.682/s `[UNAVOIDABLE]`. LAX: `SAME PLAN`. R6:
+clean, not far out of scale, D = 0, and 0 is at most half of 0.1743: STRICT does
+without the surplus. The excuse fails on its first half: the machines line says
+`the audited plan is larger`. REVIEW. The reference lets three times as much
+out in all, but it is the smaller plan by 67 machines, and the sheet does not
+show which a player wants: less let out, or fewer machines. (The excuse is for
+a reference that pays machines to move a surplus; this one saves them.)
 
 ## 7. Verdict format
 

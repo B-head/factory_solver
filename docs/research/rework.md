@@ -159,10 +159,13 @@ machines, 70.71 units left over) is `REVIEW`, and so is the second plan (12.2
 machines, 13.56 units), because a reference on 28.86 machines holds the
 avoidable surplus at 1.301 units instead of 4.014.
 
-`triage.TOTAL_WEIGHED` (off) is the narrower reading of R6 that removes the
-contradiction: no `surplus_trade` against a reference that runs more machines
-and lets out as much in all or more. It changes no verdict of the shipped
-plans. It narrows a ruling, so it stays a switch until the maintainer decides.
+`triage.TOTAL_WEIGHED` (a research switch, off while this was measured) is the
+narrower reading of R6 that removes the contradiction: no `surplus_trade`
+against a reference that runs more machines and lets out as much in all or
+more. It changes no verdict of the shipped plans. It narrows a ruling, so it
+was put to the maintainer, who chose the second solve with the narrowed rule
+(2026-12-27). The switch is gone and the reading is R6 itself
+(`tests/audit/README.md`, "The decision of 2026-12-27 on moved surpluses").
 
 With the switch the second solve leaves 35 `REVIEW`: `out_of_scale` 12,
 `import_trade` 7, `target_not_met` 6, `rework_trade` 6, `surplus_trade` 2,
