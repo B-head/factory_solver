@@ -142,7 +142,7 @@ apart, and both are `NG`.
 | `make_batches.lua` | CLI: packs sheets into batch files, one per reviewer session. |
 | `aggregate.lua` | CLI: triage vs. reviewer runs vs. known answers, and the reviewer's reading of each sheet vs. the facts; report and TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
-| `calibration_cases.lua` | The 157 calibration cases and why each answer is known. |
+| `calibration_cases.lua` | The 159 calibration cases and why each answer is known. |
 | `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
 | `json_read.lua` | Small JSON reader for facts and verdict lines. |
 | `RUBRIC.md`, `JUDGE.md` | What the reviewer reads. |
@@ -236,7 +236,7 @@ layer its number of sheets:
 | `always` | A corpus named with `--always` (the hand-built factories). | all of them |
 | `changed` | With `--previous <tsv of an earlier aggregate run>`: the triage reads the problem differently than it did then. This is what a change to the solver did. | 60 |
 | `flagged` | The triage says `NG` or `REVIEW`. | 60 |
-| `ok_differs` | `OK`, but a priced reference plan is another plan, TIGHTEN found something, or TRIM showed work that a rule looked at and let pass (an excuse of R8 settled it, or the plan is out of scale next to its trim plan without being far out of scale), or LEAN excused a reference the plan is out of scale next to (R7): the triage weighed a difference, which is where a wrong `OK` would sit. | 60 |
+| `ok_differs` | `OK`, but a priced reference plan is another plan, TIGHTEN found something, or TRIM showed work that a rule looked at and let pass (an excuse of R8 settled it, or the plan is out of scale next to its trim plan without being far out of scale), or LEAN excused a reference the plan is out of scale next to (R7), or R6 passed over a reference that only moved a surplus: the triage weighed a difference, which is where a wrong `OK` would sit. | 60 |
 | `ok_same` | `OK`, and nothing of that kind. | 40 |
 
 **Strata.** A layer is split into strata, and each stratum is a simple random
@@ -285,7 +285,7 @@ lua tests/audit/aggregate.lua --sheets cal --verdicts sonnet=judge_cal/out --exp
 ```
 
 The sheets are blind (`calibration/c017`: no problem name, no plan name) and
-shuffled. `calibration_cases.lua` holds 157 cases; the `origin` of each says why
+shuffled. `calibration_cases.lua` holds 159 cases; the `origin` of each says why
 its answer is known:
 
 | Origin | Cases | Why the answer is known |
@@ -295,7 +295,7 @@ its answer is known:
 | `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
 | `sabotage` | 18 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve). 17 `NG`; one corpus plan at half scale is `REVIEW` (nothing on its sheet meets the target without importing a makeable material). |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
-| `corpus` | 102 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all". 51 `OK`, 32 `NG`, 19 `REVIEW`. |
+| `corpus` | 104 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all", and 2 added with the decision of that day on R6: a larger reference that lets out exactly as much, and a smaller one that does without the surplus. 55 `OK`, 32 `NG`, 17 `REVIEW`. |
 
 The answers of the `corpus`, `deviation`, `sabotage` and `threshold` cases are the
 rubric's own: they say what the rules give when read by hand, and move when a rule
@@ -338,7 +338,7 @@ can be built and one who values knowing that it is unrealistic.
 | Up to what machine factor is importing a makeable material a defect? | "Exactly the exception." Under a threshold one way, otherwise `REVIEW`. | R4 and R7 use *far out of scale* (x300 and 300 machines more) in place of x1000: up to there the plan that makes the material is `OK` and the plan that imports it is `NG`; beyond, both are `REVIEW`. |
 | Is buying more loop makeup to remove a surplus a defect? | A surplus is normally tolerated; more makeup has to be made in another factory unless there is an endless supply. Basically `NG`; a matter of balance, so there may be exceptions. | R5: `NG makeup_excess` whenever a clean reference needs at most half the makeup, also when it lets more surplus out than it saves. Exceptions, both `REVIEW`: more than 10 units of surplus per unit saved (`makeup_vs_surplus`), or the leaner plan is out of scale (`makeup_vs_scale`, new). |
 | Is an import or surplus that more raw input removes a defect? | The tool does not tell raw inputs from makeup by kind; a player who leaves a material without a maker presumably wants it used. `NG`. | R3 `improvable_with_raw` stays `NG`. |
-| A surplus that a reference moves to an unavoidable position? | Not judged well by the measurements so far: `REVIEW`. | R6 `surplus_trade` stays `REVIEW`. |
+| A surplus that a reference moves to an unavoidable position? | Not judged well by the measurements so far: `REVIEW`. | R6 `surplus_trade` stays `REVIEW`. Narrowed on 2026-12-27 ("The decision of 2026-12-27 on moved surpluses"): not against a reference that runs more machines and lets out as much in all or more. |
 | A target at a loop-makeup position? | A player does not want a plan that neither makes nor consumes the target at all: always `NG`. | R2: a missed material target that no running recipe makes or uses is `NG target_missed` with no reference needed. `target_vs_makeup` is gone. Target material that is brought in and *used* by running recipes is makeup like any other, so `paper_target` and `paper_target_trade` went into R5. |
 | A plan with orders of magnitude more machines? | Also the exception: under a threshold `OK`, otherwise `REVIEW`. | R7 `out_of_scale` unchanged (x10 and 10 machines more than a clean reference). |
 
@@ -925,6 +925,50 @@ the first run of the day, read again.
   alone and makes 25 larger; nearly free, 377, 23, 0 and 18.
 
 
+## The decision of 2026-12-27 on moved surpluses
+
+**The question.** The 54 `essential` sheets that the two further rulings left
+as "the same total or more" turned out to be the price table at work
+(`docs/research/rework.md`): a dump at an unavoidable-surplus position costs 1,
+a waste dump 1,024, so the solve works an avoidable surplus over into an
+unavoidable one whenever the recipes allow it, on whatever machines that takes.
+The second solve of `essential` puts the smaller plan back where it leaves no
+more over. Audited by the rules as they were, that made things *worse* on
+paper: 45 of the smaller plans read `REVIEW surplus_trade`, because R6 held
+against each the very plan it had replaced - a reference that does without the
+avoidable surplus by moving it. For 28 problems both the old plan and the new
+one read `REVIEW`, under different rules. The maintainer was shown both counts
+and three options (build the second solve and narrow R6; one flat dump price
+and narrow R6; leave both as they are) and chose the first. Its text on the
+card (in translation): "169 plans become smaller and none larger. The audit's
+'a traded surplus is a question' is no longer used for a trade in which the
+total does not fall."
+
+**The rule.** R6 passes over a reference that does without an avoidable surplus
+of the audited plan when the reference runs more machines (its machines line
+says `this plan is larger`) and lets out as much in all or more (its `every
+surplus` line says `x1.00 the audited total` or more). Such a reference has
+moved the surplus and gained nothing. `weighed: surplus_moved` marks a sheet
+where every reference that does without the surplus was passed over, so the
+sample of `OK` sheets takes it up. What stays `REVIEW surplus_trade`: a
+reference that is the smaller plan or the same size, and a larger one that lets
+out less in all.
+
+- The condition on machines is narrower than the card's sentence. Of the 15
+  `legacy` sheets that keep the finding, 9 are held against a *smaller*
+  reference that lets out as much in all or more; no `essential` sheet is. The
+  measurement shown to the maintainer had the condition, so it is kept.
+- The reference block of a sheet prints a new line for it, `every surplus, the
+  unavoidable-surplus positions included: X (the audited plan: Y; xK the
+  audited total)`. The facts files already carried the number
+  (`export_units`); the sheets were made again so that a reviewer can read it.
+- Casebook: case 19 (the example of R6 since the first version) is `OK` now and
+  shows the excuse at its edge, `x1.00`; case 35 is new, a smaller reference,
+  `REVIEW`. Calibration: c107, c109 and c110 move to `OK`; c158 and c159 are
+  the two cases. No case in the two calibration corpora has a larger reference
+  that lets out less in all (four `legacy` sheets of the later sets do, for
+  example `pyanodon-new/seed_423 cycle_recipe tnetneg h24`, `x0.84`).
+
 ## What the thresholds are
 
 | Constant | Value | Meaning |
@@ -1156,6 +1200,45 @@ sheets, and a difference between two audits there has to be held against the
 references' states in the facts files (`state` and `targets_ok` of `strict`,
 `sparing`, `lax`) before it is read as the effect of a change.
 
+## Record (2026-12-27, R6 narrowed)
+
+Tree: the second solve of `essential` (622e6e1) with R6 as "The decision of
+2026-12-27 on moved surpluses" has it, and the `every surplus` line on the
+reference blocks of a sheet. The plans are those of the record below, and so
+are the facts the rules read; only R6 reads them differently. The counts are
+those facts (`essential` of the record below, `legacy` of the one under it)
+read by the new `triage.lua`.
+
+| Problems | `essential` | Before | `legacy` | Before |
+| --- | --- | --- | --- | --- |
+| Older explorer corpus, 2,038 | 2,031 / 7 / 0 | 2,006 / 32 / 0 | 1,482 / 32 / 524 | 1,461 / 53 / 524 |
+| Second explorer set, 3,623 | 3,612 / 11 / 0 | 3,585 / 38 / 0 | 2,777 / 72 / 774 | 2,753 / 96 / 774 |
+| Third explorer set, 4,135 | 4,118 / 17 / 0 | 4,097 / 38 / 0 | 3,254 / 97 / 784 | 3,236 / 115 / 784 |
+| All, 9,796 | 9,761 / 35 / 0 | 9,688 / 108 / 0 | 7,513 / 201 / 2,082 | 7,450 / 264 / 2,082 |
+| Hand-built factories, 16 | 16 / 0 / 0 | 16 / 0 / 0 | 16 / 0 / 0 | 16 / 0 / 0 |
+
+Every change is a `REVIEW surplus_trade` that became `OK`: 73 `essential`
+sheets and 63 `legacy` ones, each marked `weighed: surplus_moved`. No sheet
+moves the other way and no other finding type changes. Against the plans the
+norm made before its second solve (9,714 / 82 / 0), 47 `essential` sheets are
+`OK` that were `REVIEW` and none is worse; 46 of the 54 sheets "same total or
+more" are among them. The 8 that stay: 4 whose total is 0.1 to 0.4% less and
+prints as `x1.00`, and 4 where the plan at one flat dump price is the larger
+one.
+
+The 35 `essential` sheets left: `out_of_scale` 12, `import_trade` 7,
+`rework_trade` 6, `target_not_met` 6, `surplus_trade` 2 (both against a
+reference that is a machine or less smaller and lets nothing out),
+`makeup_vs_surplus` 1, `scale_vs_surplus` 1. Of the 201 `legacy` sheets, 15 keep `surplus_trade`: 9
+against a smaller reference that lets out as much in all or more, 2 against a
+smaller one that lets out less, 4 against a larger one that lets out less.
+
+Calibration: 159 of 159 cases with the expected finding types (c107, c109, c110
+to `OK`; c158 and c159 new). The language server reports nothing new. The
+headless suite does not reach `tests/audit` and was not run again (335 of 335
+at 48c2eec). No reviewer has read a sheet with the new line or under the
+narrowed rule.
+
 ## Record (2026-12-27, the second solve of `essential`)
 
 Tree: 622e6e1, which is a893dc3 plus the second solve of the `essential` norm
@@ -1190,16 +1273,12 @@ replaced -- a reference that moves the surplus to an unavoidable-surplus
 position on more machines, which the ruling of 2026-12-22 left a question.
 Which of the two plans is the better one has no ruling yet.
 
-`triage.TOTAL_WEIGHED` (off; a research switch, not a rule) reads R6 the way the
-rulings of 2026-12-27 weigh a surplus, by the total over every position: no
-`surplus_trade` against a reference that runs more machines and lets out as
-much in all or more. With it the same sheets read 9,761 / 35 / 0 (47 `REVIEW`
-to `OK`, none the other way; `out_of_scale` 12, `import_trade` 7,
-`rework_trade` 6, `target_not_met` 6, `surplus_trade` 2, `makeup_vs_surplus` 1,
-`scale_vs_surplus` 1), and the sheets of the record below read as they do
-without it. It would also move three of the four calibration cases that were
-written for R6 (c107, c109, c110) to `OK`, so it narrows the ruling of
-2026-12-22 and is the maintainer's to decide.
+A research switch in `triage.lua` (`TOTAL_WEIGHED`, off at this tree and gone
+since) read R6 by the total over every position: no `surplus_trade` against a
+reference that runs more machines and lets out as much in all or more. With it
+the same sheets read 9,761 / 35 / 0, and the sheets of the record below read as
+they do without it. It narrows the ruling of 2026-12-22, so it was put to the
+maintainer; it is the rule of the record above.
 
 Calibration: 157 of 157 cases with the expected finding types (the `essential`
 plans of the set are kept as numbers, so the change does not reach them).

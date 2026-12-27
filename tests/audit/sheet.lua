@@ -610,6 +610,12 @@ local function reference_block(structure, ledger, audited, plan, title, meaning,
         gap > 0 and string.format(", plus the %s of target it does not supply", units(gap)) or "",
         signed(more), gap > 0 and "" or share_note(imports, audited_imports),
         units(surplus), units(audited_surplus), signed(added), share_note(surplus, audited_surplus), balance)
+    -- Everything the plan lets out, next to everything the audited plan lets
+    -- out: rule R6 of the rubric asks whether a larger reference lets out less
+    -- in all, and the avoidable total alone does not show that.
+    local every, audited_every = A.export_units(ledger), A.export_units(audited)
+    out[#out + 1] = string.format("    every surplus, the unavoidable-surplus positions included: %s (the audited plan: %s%s)",
+        units(every), units(audited_every), share_note(every, audited_every))
     out[#out + 1] = "    imported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "import"), "import", requested)
     out[#out + 1] = "    exported intermediates: " .. tagged_list(structure, A.imbalances(ledger, "export"), "export", requested)
     out[#out + 1] = "    raw inputs drawn: " .. amount_list(A.boundary(ledger, "input"), MAX_REFERENCE_ROWS)
