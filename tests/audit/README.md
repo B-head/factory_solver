@@ -980,6 +980,10 @@ out less in all.
 
 ## The markers, measured (2026-12-28)
 
+> Taken while a "may be left over" marker cost 1 a unit under `essential`.
+> Since the same day it costs 2^-10; what that changes is the last row of the
+> ladder in [docs/research/marker-price.md](../../docs/research/marker-price.md).
+
 **Why.** Since 2026-12-28 a player has two markers: "may be left over"
 (`Solution.surplus_allowed`) and "may be bought" (`Solution.purchase_allowed`).
 Several rulings above pass a plan because a smaller one is "a marker away", and

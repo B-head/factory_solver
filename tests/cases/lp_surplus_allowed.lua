@@ -5,12 +5,14 @@
 -- What the marker is for (docs/research/surplus-vs-machines.md): the essential
 -- norm prices an avoidable surplus at 65,536 machines a unit, so a plan grows
 -- by any factor to use a by-product up. A marked material's dump costs
--- pre_solve.surplus_allowance.cost instead (1 a unit, sixty-four machines), the
--- price of a dump the line set cannot avoid. This file pins:
+-- pre_solve.surplus_allowance[norm] instead (under "essential" the price of a
+-- raw input, a sixteenth of a machine a unit; docs/research/marker-price.md).
+-- This file pins:
 --
 --   * the default plan is scaled up to use the by-product, the marked plan lets
 --     it out, and only the marked material's dump price differs;
---   * a marked material is still used where that takes few machines;
+--   * a marked material is still used where that saves machines, and not where
+--     it only costs them;
 --   * taking the marker off gives the default plan back (the marker never
 --     writes into the classification kept on the solution);
 --   * the marker works on a norm without a classification ("legacy");
@@ -36,7 +38,7 @@ local fixture = require "tests/cases/fixture"
 local item, line = fixture.item, fixture.line
 
 local ELASTIC = create_problem.elastic_cost
-local ALLOWED = pre_solve.surplus_allowance.cost
+local ALLOWED = pre_solve.surplus_allowance
 
 local cases = {}
 
@@ -126,10 +128,11 @@ table.insert(cases, {
         harness.assert_near(value(plain, "recipe/r_j/normal"), 500, 0.05, "the slow recipe runs")
         harness.assert_near(dumped(plain, "J"), 0, 1e-5, "nothing is let out")
 
-        -- Marked, the same unit weighs 64 machines: r_t alone makes the target.
+        -- Marked, the same unit weighs a sixteenth of a machine: r_t alone
+        -- makes the target.
         local marked = new_solution(byproduct_lines(1000), "essential", { typed("J") })
         pump(marked)
-        harness.assert_eq(dump_price(marked, "J"), ALLOWED, "marked dump price of J")
+        harness.assert_eq(dump_price(marked, "J"), ALLOWED.essential, "marked dump price of J")
         for name, primal in pairs(plain.problem.primals) do
             if name ~= vk.surplus_sink(key("J")) then
                 harness.assert_eq(marked.problem.primals[name].cost, primal.cost, "no other price moves: " .. name)
@@ -142,15 +145,34 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
-    name = "surplus allowed: a marked material is still used where that takes few machines",
+    name = "surplus allowed: a marked material is still used where that saves machines",
     run = function()
-        -- One machine of r_j uses a unit of J: cheaper than the 64 the marked
-        -- dump weighs, so the marker changes nothing here.
+        -- One machine of r_j turns a unit of J into the T that a machine of r_t
+        -- would make: using the J up is the smaller plan at any dump price, so
+        -- the marker changes nothing here.
         local marked = new_solution(byproduct_lines(1), "essential", { typed("J") })
         pump(marked)
-        harness.assert_eq(dump_price(marked, "J"), ALLOWED, "marked dump price of J")
+        harness.assert_eq(dump_price(marked, "J"), ALLOWED.essential, "marked dump price of J")
         harness.assert_near(value(marked, "recipe/r_j/normal"), 0.5, 1e-4, "the by-product is used")
         harness.assert_near(dumped(marked, "J"), 0, 1e-5, "nothing is let out")
+    end,
+})
+
+table.insert(cases, {
+    name = "surplus allowed: a marked material is not used up where that only costs machines",
+    run = function()
+        -- Two machines of r_j for a unit of J: using it up takes 1.5 machines
+        -- where r_t alone takes 1. Unmarked, the J is used up all the same.
+        -- Marked, half a machine is more than the marked dump and the raw
+        -- input weigh together (3/16 of a machine), and r_j stays off. Under
+        -- the price of before 2026-12-28 (sixty-four machines a unit) it ran.
+        local plain = new_solution(byproduct_lines(2), "essential")
+        pump(plain)
+        harness.assert_near(value(plain, "recipe/r_j/normal"), 1, 1e-4, "unmarked: the by-product is used")
+        local marked = new_solution(byproduct_lines(2), "essential", { typed("J") })
+        pump(marked)
+        harness.assert_near(value(marked, "recipe/r_j/normal"), 0, 1e-2, "marked: the recipe stays off")
+        harness.assert_near(dumped(marked, "J"), 1, 1e-4, "marked: the by-product is let out")
     end,
 })
 
@@ -189,8 +211,8 @@ table.insert(cases, {
         pump(plain)
         local marked = new_solution(byproduct_lines(1000), "legacy", { typed("J") })
         pump(marked)
-        harness.assert_eq(dump_price(marked, "J"), ALLOWED, "marked dump price of J")
-        harness.assert_true(dump_price(plain, "J") > ALLOWED, "the unmarked dump costs more")
+        harness.assert_eq(dump_price(marked, "J"), ALLOWED.legacy, "marked dump price of J")
+        harness.assert_true(dump_price(plain, "J") > ALLOWED.legacy, "the unmarked dump costs more")
         harness.assert_near(value(marked, "recipe/r_t/normal"), 1, 1e-4, "the target is made directly")
         harness.assert_near(dumped(marked, "J"), 1, 1e-4, "the by-product is let out")
     end,

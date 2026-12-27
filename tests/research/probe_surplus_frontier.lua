@@ -377,12 +377,16 @@ for index, load in ipairs(loaders) do
                     if #candidates > 0 then
                         local all = {}
                         for i, key in ipairs(candidates) do all[i] = typed_of[key] end
-                        local shipped_cost = pre_solve.surplus_allowance.cost
+                        local shipped_costs = {}
+                        for norm, cost in pairs(pre_solve.surplus_allowance) do shipped_costs[norm] = cost end
+                        local function set_cost(cost)
+                            for norm in pairs(shipped_costs) do pre_solve.surplus_allowance[norm] = cost end
+                        end
                         for _, cost in ipairs(allow_costs) do
-                            pre_solve.surplus_allowance.cost = cost
+                            set_cost(cost)
                             run("allow-all", cost, nil, table.concat(candidates, " "), nil, all)
                         end
-                        pre_solve.surplus_allowance.cost = allow_costs[1]
+                        set_cost(allow_costs[1])
                         if #candidates > 1 then
                             for _, key in ipairs(candidates) do
                                 run("allow-one", allow_costs[1], nil, key, nil, { typed_of[key] })
@@ -392,7 +396,7 @@ for index, load in ipairs(loaders) do
                             run("base:" .. norm, allow_costs[1], nil, nil, norm, nil)
                             run("allow-all:" .. norm, allow_costs[1], nil, table.concat(candidates, " "), norm, all)
                         end
-                        pre_solve.surplus_allowance.cost = shipped_cost
+                        for norm, cost in pairs(shipped_costs) do pre_solve.surplus_allowance[norm] = cost end
                     end
                 end
                 if places_rung and at_rung[places_rung] then

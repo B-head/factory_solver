@@ -1,9 +1,11 @@
 # The price of a "may be left over" marker
 
-A material the player marks "may be left over" (`Solution.surplus_allowed`) costs
-1 a slot unit when it leaves, which is what 64 machines cost
-(`surplus_allowance.cost` in `manage/pre_solve.lua`). This page measures what
-other prices would do. The marker itself is described in
+A material the player marks "may be left over" (`Solution.surplus_allowed`) cost
+1 a slot unit when it left, which is what 64 machines cost
+(`surplus_allowance` in `manage/pre_solve.lua`). This page measures what other
+prices do. "Shipped" below means that price of 1. **Since 2026-12-28 the
+`essential` norm ships 2^-10**, the last row of the ladder; see
+[What was decided](#what-was-decided). The marker itself is described in
 [surplus-vs-machines.md](surplus-vs-machines.md), its mirror in
 [purchase-marker.md](purchase-marker.md). See
 [README.md](README.md#evidence-tags) for the evidence tags.
@@ -123,14 +125,21 @@ shows what marking the main product's feed does once the marker is cheap.
   one failure is the pinned Nuc Sample count above (25 becomes 24).
 - The shipped-price row equals the result of `marker_reach.lua` on every class.
 
+## What was decided
+
+**Decided** (maintainer, 2026-12-28): the `essential` norm prices a marked
+surplus at 2^-10, the price of a raw input. The ladder has no step, so the
+choice was what the marker is meant to say: "leave this over when using it up
+is dear" (64 machines a unit, under which 41% of the requests above change
+nothing) or "do not run machines to use this up" (2^-10, under which 2% change
+nothing and a marker on the main path stops what is below it). The second is
+what the marker's tooltip says. `tests/cases/lp_surplus_allowed.lua` pins both
+sides on a toy, `tests/cases/marker_nuc_sample.lua` the maintainer's plan (24
+lines on 81.6 machines with the 15 markers).
+
 ## What this does not decide
 
-- Which price is right. The ladder has no step, so the choice is what the
-  marker is meant to say: "leave this over when using it up is dear" (the
-  shipped 64 machines a unit, under which 41% of the requests above change
-  nothing) or "do not run machines to use this up" (2^-10, under which 2% change
-  nothing and a marker on the main path stops what is below it).
-- The `legacy` norm. It shares the constant and prices a raw input at 1, so a
+- The `legacy` norm. It keeps the price of 1. It prices a raw input at 1, so a
   marked surplus at 2^-10 would be far cheaper there than a raw input. Not
   measured.
 - Whether the screen tells a player which material to mark, or that a marker

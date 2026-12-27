@@ -13,8 +13,10 @@
 -- larger amount than the shipped plan, solves again through the shipped pump,
 -- and writes the machines of the three plans.
 --
--- --cost replaces the price of a marked surplus for the run (shipped: 1 per
--- unit, which is 64 machines; manage/pre_solve.lua surplus_allowance.cost).
+-- --cost replaces the price of a marked surplus for the run (manage/pre_solve.lua
+-- surplus_allowance.essential). The numbers recorded from this probe were taken
+-- at the price shipped then, 1 per unit, which is 64 machines: pass --cost 1 to
+-- repeat them.
 --
 -- One JSON line per problem: the shipped (essential) plan, the trim and lean
 -- plans as the audit reads them, the marked materials and the marked plan.
@@ -57,7 +59,7 @@ do
             if not si then usage("--shard wants i/n") end
             shard_i, shard_n = tonumber(si), tonumber(sn)
         elseif a == "--cost" then
-            pre_solve.surplus_allowance.cost = assert(tonumber(value()), "--cost wants a number")
+            pre_solve.surplus_allowance.essential = assert(tonumber(value()), "--cost wants a number")
         elseif a == "--dump" then
             local path, label = value(), corpus
             loaders[#loaders + 1] = function() return A.load_dump(path, label) end
