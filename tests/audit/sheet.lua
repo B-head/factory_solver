@@ -611,8 +611,7 @@ local function reference_block(structure, ledger, audited, plan, title, meaning,
         signed(more), gap > 0 and "" or share_note(imports, audited_imports),
         units(surplus), units(audited_surplus), signed(added), share_note(surplus, audited_surplus), balance)
     -- Everything the plan lets out, next to everything the audited plan lets
-    -- out: rule R6 of the rubric asks whether a larger reference lets out less
-    -- in all, and the avoidable total alone does not show that.
+    -- out. Context for the reader: no rule of the rubric reads it.
     local every, audited_every = A.export_units(ledger), A.export_units(audited)
     out[#out + 1] = string.format("    every surplus, the unavoidable-surplus positions included: %s (the audited plan: %s%s)",
         units(every), units(audited_every), share_note(every, audited_every))
@@ -668,9 +667,9 @@ local function steering_block(steering, ledger)
         add("not measured (the plan is not the finished, target-meeting plan of a solver that reads the markers)")
         return table.concat(out, "\n")
     end
-    local best, smaller = A.steered_toward(steering.toward)
+    local best, smaller = A.steered_toward(steering.toward, ledger.machines)
     if not smaller then
-        add("no other plan of section G runs fewer machines: nothing to steer toward")
+        add("no other plan of section G runs at least %d%% fewer machines: nothing to steer toward", A.STEER_CUT * 100)
         return table.concat(out, "\n")
     end
     if not best then
@@ -697,8 +696,9 @@ local function steering_block(steering, ledger)
         end
     end
     local rest = {}
+    local best_limit = ledger.machines * (1 - A.STEER_CUT) * (1 + 1e-9)
     for _, entry in ipairs(steering.toward) do
-        if entry ~= best and entry.smaller == true and type(entry.reach) == "string" then
+        if entry ~= best and entry.smaller == true and type(entry.reach) == "string" and entry.machines <= best_limit then
             rest[#rest + 1] = string.format("%s (%s machines): %s", entry.name:upper(), num(entry.machines), REACH_WORDS[entry.reach] or entry.reach)
         end
     end

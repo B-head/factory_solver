@@ -177,7 +177,7 @@ for _, problem_id in ipairs(problems) do
                 or A.plan(prob, structure, base_name)
             local plan = plans[base_name]
             for _, change in ipairs(changes) do plan = spoil(prob, plan, change) end
-            local ledger, shown, steering = audit.books(prob, structure, plan, references, { tighten = true, trim = true, lean = true, keep = true })
+            local ledger, shown, steering = audit.books(prob, structure, plan, references, { tighten = true, trim = true, lean = true })
             -- A plan changed by hand is no solver's plan: nothing to steer.
             if #changes > 0 then steering = nil end
             -- What the reviewer sees names neither the problem nor the plan.

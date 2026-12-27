@@ -14,9 +14,9 @@
 --               than it did then -- what a change to the solver did.
 --   flagged     the triage says NG or REVIEW.
 --   ok_differs  OK, but a reference plan is another plan, the tighten plan
---               found something, or the trim or lean plan showed something
---               that a rule looked at and let pass: the triage weighed a
---               difference, which is where a wrong OK would sit.
+--               found something, section H steered toward a smaller plan, or
+--               a rule looked at something and let it pass: the triage
+--               weighed a difference, which is where a wrong OK would sit.
 --   ok_same     OK, and nothing of that kind: every priced reference plan is
 --               the audited plan again.
 --
@@ -115,12 +115,23 @@ if #sheet_dirs == 0 or not out_prefix then usage("--sheets and --out are require
 ---@field verdict "OK"|"REVIEW"|"NG" The triage's.
 ---@field types string[] Finding types of the triage, in its order.
 ---@field first_type string? The first finding that carries the verdict.
----@field weighed boolean The trim or lean plan showed something a rule of the triage looked at and let pass.
+---@field weighed boolean A rule of the triage looked at something and let it pass (its `weighed`, "not measured" apart).
 ---@field layer string
 ---@field stratum string
 ---@field change string? With --previous: how the triage's reading moved ("OK to NG", "NG, other findings").
 ---@field key number Random; a stratum takes its lowest.
 ---@field drawn boolean
+
+---Did a rule look at something and let it pass? "steering_not_measured" says
+---only that section H could not be asked.
+---@param weighed string[] The triage's `weighed`.
+---@return boolean
+local function passed_something(weighed)
+    for _, name in ipairs(weighed) do
+        if name ~= "steering_not_measured" then return true end
+    end
+    return false
+end
 
 ---@type SampleSheet[]
 local sheets = {}
@@ -143,7 +154,7 @@ do
                 local sheet = {
                     stem = stem, facts = facts, corpus = corpus, group = group,
                     verdict = reading.verdict, types = types, first_type = first_type,
-                    weighed = #reading.weighed > 0, drawn = false,
+                    weighed = passed_something(reading.weighed), drawn = false,
                 }
                 if not by_stem[stem] then sheets[#sheets + 1] = sheet else sheets[by_stem[stem]] = sheet end
                 by_stem[stem] = by_stem[stem] or #sheets
@@ -202,8 +213,8 @@ for _, name in ipairs(group_names) do
 end
 
 ---Did the triage have a difference to weigh: a priced reference plan that is not
----the audited plan (or did not finish), or a tighten plan that found something?
----(What the trim and lean plans showed is for the triage to say: its `weighed`.)
+---the audited plan (or did not finish), a tighten plan that found something, or
+---a smaller plan that section H steered toward?
 ---@param facts table
 ---@return boolean
 local function has_difference(facts)
@@ -211,7 +222,13 @@ local function has_difference(facts)
         local record = facts[name]
         if record and not record.same then return true end
     end
-    return facts.tighten ~= nil and facts.tighten.verdict ~= "none"
+    if facts.tighten ~= nil and facts.tighten.verdict ~= "none" then return true end
+    local steering = facts.steering
+    if type(steering) == "table" and type(steering.toward) == "table" then
+        local _, smaller = A.steered_toward(steering.toward, facts.machines)
+        return smaller
+    end
+    return false
 end
 
 ---@param sheet SampleSheet
