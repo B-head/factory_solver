@@ -4,7 +4,7 @@
 -- Keys are "<type>|<name>|<quality>". An empty list = a lossless round-trip for
 -- that codec. native (solution_codec) is lossless for all and is asserted
 -- structurally in check_bundle16_codecs rather than listed here. Regenerate with
--- pwsh tests/smoke_rcon.ps1 -Mods ...,space-age,quality,elevated-rails -KeepRun
+-- pwsh tests/smoke_rcon.ps1 -Mods ...,space-age,quality,elevated-rails,recycler -KeepRun
 -- then read write/script-output/bundle16_drops.txt. NOT shipped (tests/*).
 --
 -- STATUS (2026-06-17): the FP drop sets are confirmed INTENDED (FP has no

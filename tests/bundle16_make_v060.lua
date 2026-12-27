@@ -6,7 +6,7 @@
 -- Self-bootstrapping (does NOT require tests/headless_env, which 0.6.0 lacks), so
 -- it runs unchanged inside an OLD-version worktree:
 --   1. capture clean normalized lines with the CURRENT (data_test-fixed) build:
---      & tests/smoke_rcon.ps1 -Mods base,flib,factory_solver,space-age,quality,elevated-rails -KeepRun
+--      & tests/smoke_rcon.ps1 -Mods base,flib,factory_solver,space-age,quality,elevated-rails,recycler -KeepRun
 --      -> write/script-output/bundle16_normalized.lua   (must be a build where
 --         data_test.lua's fs-test recipes carry auto_recycle=false, else recycling
 --         products are corrupted and baked into the capture).

@@ -24,7 +24,7 @@
 # Usage:
 #   pwsh tests/console.ps1                                  # interactive REPL
 #   pwsh tests/console.ps1 -Run '=game.tick'               # one-shot
-#   pwsh tests/console.ps1 -Run '=prototypes.recipe["casting-iron"]' -Mods base,flib,factory_solver,space-age,quality,elevated-rails
+#   pwsh tests/console.ps1 -Run '=prototypes.recipe["casting-iron"]' -Mods base,flib,factory_solver,space-age,quality,elevated-rails,recycler
 #   pwsh tests/console.ps1 -Scenario base/freeplay         # real map instead of the empty smoke scenario
 #   pwsh tests/console.ps1 -Connect 127.0.0.1:27015 -RconPassword secret   # attach, don't boot
 #

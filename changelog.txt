@@ -66,6 +66,12 @@ Date: ????
       dump) row per material instead of one per temperature window. Totals and
       met targets are unchanged; if the extra solve fails to converge, the
       uncompressed answer is kept.
+    - Now targets Factorio 2.1 and needs version 2.1.22 or newer. Version
+      0.8.2 stays available for Factorio 2.0.
+    - When the game or a mod renames a prototype, saved solutions follow the
+      new name. Factorio 2.1 renamed the recipes for melting iron ore and
+      copper ore; their lines in an existing save would otherwise have become
+      unknown recipes.
   Bugfixes:
     - The "balanced" (L2) norms could meet part of a target by importing the
       target item itself when its producing chain needs very many machines per
@@ -95,6 +101,16 @@ Date: ????
       the unused variables and re-balancing the rest) is now also tried at
       the limit, and the solve finishes if that brings the balance within the
       usual tolerance.
+    - Fix a crash on Factorio 2.1.22 and newer as soon as a game was loaded:
+      the temperature range that generators, fusion generators and
+      fluid-fueled machines accept is read from its new place.
+    - Fix a crash on Factorio 2.1 when a solution with a fluid constraint was
+      shown.
+    - On Factorio 2.1, science packs of a higher quality were counted as if
+      they were normal ones, so a lab line asked for too many of them (six
+      times as many legendary packs as needed).
+    - A fuel that belongs to several fuel categories (new in Factorio 2.1) is
+      listed once for a machine that accepts more than one of them.
 ---------------------------------------------------------------------------------------------------
 Version: 0.8.2
 Date: 2026-07-09
