@@ -213,6 +213,9 @@ function M.follow_prototype_renames(force_index, migrations)
         for _, typed_name in ipairs(solution.surplus_allowed or {}) do
             follow(typed_name)
         end
+        for _, typed_name in ipairs(solution.purchase_allowed or {}) do
+            follow(typed_name)
+        end
     end
 end
 
@@ -321,6 +324,9 @@ function M.reinit_force_data(force_index)
             end
 
             for _, typed_name in ipairs(solution.surplus_allowed or {}) do
+                tn.typed_name_migration(typed_name)
+            end
+            for _, typed_name in ipairs(solution.purchase_allowed or {}) do
                 tn.typed_name_migration(typed_name)
             end
             solution.surplus_baseline = nil
@@ -807,6 +813,7 @@ function M.import_solution(solutions, payload)
         -- and is a new solution here like any other.
         solver_norm = payload.solver_norm or M.default_solver_norm,
         surplus_allowed = payload.surplus_allowed and payload.surplus_allowed[1] and payload.surplus_allowed or nil,
+        purchase_allowed = payload.purchase_allowed and payload.purchase_allowed[1] and payload.purchase_allowed or nil,
     }
     solutions[new_solution_name] = solution
 
@@ -938,14 +945,14 @@ function M.is_surplus_allowed(solution, typed_name)
     end) ~= nil
 end
 
----Allow a material to be left over, or stop allowing it, and re-arm a solve.
----The name is the one of the material's row, so a fluid carries the temperature
----it is made at (what a product slot shows), not a consumer's accepted range.
+---Put a material on one of the player's lists or take it off, and re-arm a
+---solve when that changed anything.
 ---@param solution Solution
+---@param field "surplus_allowed"|"purchase_allowed"
 ---@param typed_name TypedName
 ---@param allowed boolean
-function M.set_surplus_allowed(solution, typed_name, allowed)
-    local list = solution.surplus_allowed or {}
+local function set_allowed(solution, field, typed_name, allowed)
+    local list = solution[field] or {}
     local pos = fs_util.find(list, function(value)
         return tn.equals_typed_name(value, typed_name)
     end)
@@ -962,9 +969,41 @@ function M.set_surplus_allowed(solution, typed_name, allowed)
     end
     -- nil, not {}: "nothing allowed" has one form, which the solve and the
     -- comparison test for.
-    solution.surplus_allowed = list[1] and list or nil
+    solution[field] = list[1] and list or nil
 
     solution.solver_state = "ready"
+end
+
+---Allow a material to be left over, or stop allowing it, and re-arm a solve.
+---The name is the one of the material's row, so a fluid carries the temperature
+---it is made at (what a product slot shows), not a consumer's accepted range.
+---@param solution Solution
+---@param typed_name TypedName
+---@param allowed boolean
+function M.set_surplus_allowed(solution, typed_name, allowed)
+    set_allowed(solution, "surplus_allowed", typed_name, allowed)
+end
+
+---Whether the player allows `typed_name` to be bought (Solution.purchase_allowed).
+---The list names a fluid at the temperature it is made at, an ingredient slot at
+---the range it accepts: the slot counts as allowed when something it accepts is.
+---@param solution Solution
+---@param typed_name TypedName
+---@return boolean
+function M.is_purchase_allowed(solution, typed_name)
+    return fs_util.find(solution.purchase_allowed or {}, function(value)
+        return tn.accepts_typed_name(typed_name, value)
+    end) ~= nil
+end
+
+---Allow a material to be brought in from outside, or stop allowing it, and
+---re-arm a solve. The name is the one of the row a placed line makes
+---(manage/report.lua get_buyable_materials), as for set_surplus_allowed.
+---@param solution Solution
+---@param typed_name TypedName
+---@param allowed boolean
+function M.set_purchase_allowed(solution, typed_name, allowed)
+    set_allowed(solution, "purchase_allowed", typed_name, allowed)
 end
 
 ---comment

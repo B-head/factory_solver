@@ -17,15 +17,15 @@ end
 function handlers.on_surplus_allowed_button_refresh(event)
     local elem = event.element
     local solution = save.get_selected_solution(event.player_index)
-    local count = solution and #(solution.surplus_allowed or {}) or 0
+    local count = solution and #(solution.surplus_allowed or {}) + #(solution.purchase_allowed or {}) or 0
 
     elem.enabled = solution ~= nil and #solution.production_lines > 0
-    elem.caption = count > 0 and { "factory-solver-surplus-allowed-count", tostring(count) }
-        or { "factory-solver-surplus-allowed" }
+    elem.caption = count > 0 and { "factory-solver-allowances-count", tostring(count) }
+        or { "factory-solver-allowances" }
 end
 
----Under the button, while the solution allows a surplus: machines and power
----without and with it. The rest of the comparison is in the dialog -- the results
+---Under the button, while the solution allows a surplus or a purchase: machines
+---and power without and with it. The rest of the comparison is in the dialog -- the results
 ---panel has no room for it once a plan has a few dozen ingredients.
 ---@param event EventDataTrait
 function handlers.make_surplus_summary(event)
@@ -90,7 +90,8 @@ return {
     {
         type = "button",
         name = "open_surplus_allowed_picker",
-        tooltip = { "factory-solver-surplus-allowed-tooltip" },
+        tooltip = { "", { "factory-solver-surplus-allowed-tooltip" },
+            "\n", { "factory-solver-purchase-allowed-tooltip" } },
         handler = {
             [defines.events.on_gui_click] = handlers.on_open_surplus_allowed_picker_click,
             on_added = handlers.on_surplus_allowed_button_refresh,

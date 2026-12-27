@@ -148,6 +148,15 @@ data:extend({
         height = 32,
         flags = { "gui-icon" },
     },
+    {
+        -- Corner mark of a material the player allows to be bought.
+        type = "sprite",
+        name = "factory-solver-purchase-allowed-overlay",
+        filename = "__factory_solver__/graphics/purchase-allowed-overlay.png",
+        width = 32,
+        height = 32,
+        flags = { "gui-icon" },
+    },
 })
 
 local styles = data.raw["gui-style"].default
@@ -632,7 +641,8 @@ styles.factory_solver_fit_filter_scroll_pane = {
     right_margin = 12,
 }
 
--- surplus_allowed_picker: the material slots and the comparison, side by side.
+-- surplus_allowed_picker: the two lists of material slots, one above the other,
+-- and the comparison beside them. Five rows of slots each.
 styles.factory_solver_surplus_dialog_contents = {
     type = "horizontal_flow_style",
     horizontal_spacing = 12,
@@ -641,14 +651,14 @@ styles.factory_solver_surplus_dialog_contents = {
 styles.factory_solver_surplus_material_scroll_pane = {
     type = "scroll_pane_style",
     parent = "factory_solver_filter_scroll_pane",
-    height = 480,
+    height = 200,
 }
 
 styles.factory_solver_surplus_material_background_frame = {
     type = "frame_style",
     parent = "factory_solver_slot_background_frame",
     width = 400,
-    minimal_height = 480,
+    minimal_height = 200,
 }
 
 -- Same border as the frame beside it, so the two line up.

@@ -153,7 +153,8 @@ function handlers.make_basic_ingredients_table(event)
                 [defines.events.on_gui_click] = handlers.on_total_inout_click,
             },
         }
-        common.append_tooltip_line(def, common.op_hints.inout())
+        common.append_purchase_allowed_mark(def, typed_name)
+        common.append_tooltip_line(def, common.op_hints.ingredient())
         fs_util.add_gui(elem, def)
     end
 
@@ -172,8 +173,12 @@ function handlers.on_total_inout_click(event)
             is_choose_ingredient = tags.is_product,
         }
         common.open_gui(event.player_index, true, production_line_adder, data)
-    elseif tags.is_product and event.control and event.button == defines.mouse_button_type.right then
-        common.toggle_surplus_allowed(event.player_index, typed_name)
+    elseif event.control and event.button == defines.mouse_button_type.right then
+        if tags.is_product then
+            common.toggle_surplus_allowed(event.player_index, typed_name)
+        else
+            common.toggle_purchase_allowed(event.player_index, typed_name)
+        end
     elseif event.button == defines.mouse_button_type.right then
         local solution = assert(save.get_selected_solution(event.player_index))
     

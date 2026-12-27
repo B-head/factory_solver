@@ -1398,6 +1398,40 @@ fixtures.surplus_allowed = {
     end,
 }
 
+---The "allowed purchases" marker end-to-end (Solution.purchase_allowed): the
+---fs-test-purchase-* chain, whose second and third line stand still until the
+---copper they need is allowed to be bought. Asserted by check_purchase_allowed.
+---Base game only (data_test.lua).
+fixtures.purchase_allowed = {
+    requires = {},
+    ---@param solution Solution
+    build = function(solution)
+        for i = 1, 3 do
+            local recipe = "fs-test-purchase-" .. i
+            assert(prototypes.recipe[recipe], recipe .. " missing -- data_test.lua not loaded?")
+            ---@type ProductionLine
+            local line = {
+                recipe_typed_name = tn.create_typed_name("recipe", recipe),
+                machine_typed_name = tn.create_typed_name("machine", "fs-test-purchase-machine"),
+                module_typed_names = {},
+                affected_by_beacons = {},
+            }
+            table.insert(solution.production_lines, line)
+        end
+
+        ---@type Constraint
+        local constraint = {
+            type = "item",
+            name = "iron-ore",
+            quality = "normal",
+            limit_type = "lower",
+            limit_amount_per_second = 1,
+        }
+        table.insert(solution.constraints, constraint)
+        save.set_purchase_allowed(solution, tn.create_typed_name("item", "copper-plate"), true)
+    end,
+}
+
 ---RCON entry point: clear any prior solution, build the named fixture, and hand
 ---it to the pump. Returns a status string the launcher reads via rcon.print --
 ---"OK: <solution name>", "SKIP: <detail>" (a required mod isn't loaded), or
@@ -1972,6 +2006,67 @@ function M.check_surplus_allowed()
     if not (first and first.is_allowed and first.typed_name.name == "copper-plate"
             and first.before == 0 and math.abs(first.after - 1) < 1e-3) then
         return "ERROR: products changed: " .. serpent.line(comparison.products)
+    end
+    return string.format("OK: machines %.4g -> %.4g", comparison.machines_before, comparison.machines_after)
+end
+
+---RCON entry point: assert the "allowed purchases" marker lets the waiting lines
+---run and that the comparison with the plan without it reads right. The launcher
+---calls this once the purchase_allowed fixture has settled. Asserts (a) the
+---marker survives a share string; (b) what a line makes and a line takes is
+---offered, the raw input and the end product are not; (c) all three lines run
+---with the marker, one without; (d) the bought copper leads the ingredients that
+---changed, and the larger plan is no warning.
+---Returns "OK: ..." or "ERROR: <detail>".
+---@return string
+function M.check_purchase_allowed()
+    local force_data = storage.forces[FORCE_INDEX]
+    local _, solution = next(force_data and force_data.solutions or {})
+    if not solution then
+        return "ERROR: no solution"
+    end
+    local copper = tn.create_typed_name("item", "copper-plate")
+
+    local payloads, derr = solution_codec.decode(solution_codec.encode({ solution }))
+    local carried = payloads and payloads[1].purchase_allowed
+    if not (carried and #carried == 1 and tn.equals_typed_name(carried[1], copper)) then
+        return "ERROR: the share string lost the marker: " .. tostring(derr and derr[1] or serpent.line(carried))
+    end
+
+    local bonuses = force_data.research_bonuses
+    local offered = {}
+    for _, typed_name in ipairs(report.get_buyable_materials(bonuses, solution)) do
+        offered[#offered + 1] = typed_name.name
+    end
+    if table.concat(offered, " ") ~= "iron-plate iron-gear-wheel copper-plate" then
+        return "ERROR: offered materials are '" .. table.concat(offered, " ") .. "'"
+    end
+
+    local steps = 0
+    while true do
+        local baseline = pre_solve.surplus_baseline_need(solution)
+        if not baseline then break end
+        pre_solve.forwerd_solve(force_data, baseline)
+        pre_solve.settle_surplus_baseline(baseline)
+        steps = steps + 1
+        if steps > 5000 then return "ERROR: the baseline did not settle" end
+    end
+
+    local comparison = report.compare_with_surplus_baseline(bonuses, solution)
+    if not comparison or comparison.status ~= "ready" then
+        return "ERROR: comparison is " .. tostring(comparison and comparison.status)
+    end
+    if not (comparison.machines_before > 1e-3
+            and math.abs(comparison.machines_after / comparison.machines_before - 3) < 1e-2) then
+        return string.format("ERROR: machines %.4g -> %.4g", comparison.machines_before, comparison.machines_after)
+    end
+    if comparison.is_larger then
+        return "ERROR: lines that run now are reported as a warning"
+    end
+    local first = comparison.ingredients[1]
+    if not (first and first.is_allowed and first.typed_name.name == "copper-plate"
+            and first.before == 0 and math.abs(first.after - 1) < 1e-3) then
+        return "ERROR: ingredients changed: " .. serpent.line(comparison.ingredients)
     end
     return string.format("OK: machines %.4g -> %.4g", comparison.machines_before, comparison.machines_after)
 end
@@ -4420,6 +4515,7 @@ function M.register()
         check_l2_compress = M.check_l2_compress,
         check_essential_norm = M.check_essential_norm,
         check_surplus_allowed = M.check_surplus_allowed,
+        check_purchase_allowed = M.check_purchase_allowed,
         check_force_caches = M.check_force_caches,
         check_relation_split = M.check_relation_split,
         check_fuel_reconciliation = M.check_fuel_reconciliation,

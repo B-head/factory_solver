@@ -288,7 +288,7 @@ script.on_event(defines.events.on_tick, function(event)
     if force_data and solution then
         pre_solve.forwerd_solve(force_data, solution)
 
-        -- The baseline of a solution that allows a surplus is not on screen
+        -- The baseline of a solution with a marker is not on screen
         -- itself: only the comparison reads it, once it has settled, so its
         -- ticks rebuild nothing else.
         local event_name = "on_calculation_changed"

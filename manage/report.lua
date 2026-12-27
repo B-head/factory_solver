@@ -267,15 +267,15 @@ local compare_tolerance = 0.005
 -- above 1e-4.
 local compare_floor = 1e-5
 
----Set a solution that allows a surplus against the plan it would have without
----(Solution.surplus_baseline). Machines alone would mislead: a plan can get
+---Set a solution that allows a surplus or a purchase against the plan it would
+---have without either (Solution.surplus_baseline). Machines alone would mislead: a plan can get
 ---smaller because it makes less of something, so everything that enters or
 ---leaves the factory in a different amount is listed too.
 ---@param bonuses ResearchBonuses
 ---@param solution Solution
 ---@return SurplusComparison? comparison nil when there is nothing to compare (no marker, or a frozen solution).
 function M.compare_with_surplus_baseline(bonuses, solution)
-    if not solution.surplus_allowed or solution.solver_state == "freeze" then
+    if not (solution.surplus_allowed or solution.purchase_allowed) or solution.solver_state == "freeze" then
         return nil
     end
     if not pre_solve.honors_surplus_allowed(solution) then
@@ -299,8 +299,9 @@ function M.compare_with_surplus_baseline(bonuses, solution)
     table.sort(keys)
 
     ---@param sign 1|-1
+    ---@param is_allowed fun(solution: Solution, typed_name: TypedName): boolean
     ---@return SurplusComparisonFlow[]
-    local function changed_flows(sign)
+    local function changed_flows(sign, is_allowed)
         local flows = {}
         for _, key in ipairs(keys) do
             local entry_before, entry_after = before[key], after[key]
@@ -313,7 +314,7 @@ function M.compare_with_surplus_baseline(bonuses, solution)
                 local typed_name = (entry_after or entry_before).typed_name
                 flows[#flows + 1] = {
                     typed_name = typed_name, before = a, after = b,
-                    change = change, is_allowed = save.is_surplus_allowed(solution, typed_name),
+                    change = change, is_allowed = is_allowed(solution, typed_name),
                     order = #flows + 1,
                 }
             end
@@ -333,11 +334,12 @@ function M.compare_with_surplus_baseline(bonuses, solution)
         status = "ready",
         machines_before = machines_before,
         machines_after = machines_after,
-        is_larger = machines_after > machines_before * (1 + compare_tolerance),
+        is_larger = not solution.purchase_allowed
+            and machines_after > machines_before * (1 + compare_tolerance),
         power_before = M.get_total_power(bonuses, baseline),
         power_after = M.get_total_power(bonuses, solution),
-        products = changed_flows(1),
-        ingredients = changed_flows(-1),
+        products = changed_flows(1, save.is_surplus_allowed),
+        ingredients = changed_flows(-1, save.is_purchase_allowed),
     }
 end
 
@@ -369,6 +371,32 @@ function M.get_made_materials(bonuses, solution)
         end
     end
     return made
+end
+
+---The made materials that a placed line also takes, in line order: what the
+---player can allow to be bought (Solution.purchase_allowed). Without the marker
+---the factory is expected to make them; an ingredient no line makes comes from
+---outside anyway. A fluid is offered at the temperature it is made at, when some
+---line accepts that.
+---@param bonuses ResearchBonuses
+---@param solution Solution
+---@return TypedName[]
+function M.get_buyable_materials(bonuses, solution)
+    local taken = {}
+    for _, n in ipairs(pre_solve.to_normalized_production_lines(solution.production_lines, bonuses)) do
+        for _, amount in ipairs(n.ingredients) do taken[#taken + 1] = amount end
+        if n.fuel_ingredient then taken[#taken + 1] = n.fuel_ingredient end
+    end
+    local buyable = {}
+    for _, typed_name in ipairs(M.get_made_materials(bonuses, solution)) do
+        for _, amount in ipairs(taken) do
+            if tn.accepts_typed_name(amount, typed_name) then
+                buyable[#buyable + 1] = typed_name
+                break
+            end
+        end
+    end
+    return buyable
 end
 
 return M

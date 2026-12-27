@@ -39,15 +39,24 @@ Date: ????
       default the solver adds as many machines as it takes to use a
       by-product up, now and then hundreds of them for a small leftover; a
       material on this list may simply be left over instead. Choose them in
-      the dialog behind the new button under the solution list, or with
-      Control + Right-click on a product in the production table or the
-      results. The dialog compares the plan with the one the factory would
-      have without the list -- machines, power, and the ingredients and
+      the dialog behind the new "Allowances" button under the solution list,
+      or with Control + Right-click on a product in the production table or
+      the results. The dialog compares the plan with the one the factory
+      would have without the list -- machines, power, and the ingredients and
       products whose amount changed -- because allowing a surplus can also
       make a plan larger; machines and power also stand under the button. The
-      list is saved with the solution and travels in its share
-      string. Only the "Legacy" and "Structural (essential set)" solvers take
-      it into account.
+      list is saved with the solution and travels in its share string. Only
+      the "Legacy" and "Structural (essential set)" solvers take it into
+      account.
+    - "Allowed purchases": name the materials a solution may also bring in from
+      outside although one of its production lines makes them. By default the
+      factory has to make them, so a line that needs more -- the makeup of a
+      loop, say -- can stand still while its other ingredients are left over; a
+      material on this list may be bought for it. It is still made where that
+      takes few machines. Choose them in the same dialog ("Allowances", below
+      the allowed surplus), or with Control + Right-click on an ingredient in
+      the production table or the results. The comparison in the dialog covers
+      both lists, and this one is saved and shared the same way.
   Changes:
     - New solutions are solved by the "Structural (essential set)" norm
       instead of "Legacy", and so are solutions imported from Factory
