@@ -61,7 +61,7 @@ local smallest, smallest_tenfold, any_arrived = counter(), counter(), 0
 local smallest_total, smallest_tenfold_total = 0, 0
 local by_marker = { surplus = counter(), purchase = counter(), both = counter() }
 local by_corpus, corpora = {}, {}
-local larger_less, larger_not = counter(), counter()
+local larger_buys, larger_leaves, larger_either, larger_neither = counter(), counter(), counter(), counter()
 local GAPS = { "tenfold", "double", "tenth", "close" }
 local GAP_TITLE = {
     tenfold = "ten times and ten machines smaller", double = "half the machines or fewer",
@@ -156,8 +156,11 @@ for _, path in ipairs(files) do
                 bump(by_corpus[record.corpus], best.reach)
                 if best.reach == "larger" then
                     local marked = best.marked
-                    local less = marked.unmarked_surplus < marked.base_unmarked_surplus * 0.99 - 1e-9
-                    bump(less and larger_less or larger_not, best.marker)
+                    local leaves = marked.unmarked_surplus < marked.base_unmarked_surplus * 0.99 - 1e-9
+                    local buys = marked.unmarked_import < marked.base_unmarked_import * 0.99 - 1e-9
+                    if buys then bump(larger_buys, best.marker) end
+                    if leaves then bump(larger_leaves, best.marker) end
+                    bump((buys or leaves) and larger_either or larger_neither, best.marker)
                 end
             end
         end
@@ -229,10 +232,12 @@ end
 line("")
 line("## Marked plans that came out larger (toward the smallest other plan)")
 line("")
-line("| markers set | leaves less over of what is not marked | does not |")
-line("| --- | --- | --- |")
+line("Of what is not marked, against the plan without the new markers (a fall of 1%% or more).")
+line("")
+line("| markers set | buys less | leaves less over | either | neither |")
+line("| --- | --- | --- | --- | --- |")
 for _, marker in ipairs({ "surplus", "purchase", "both" }) do
-    line("| %s | %d | %d |", marker, larger_less[marker], larger_not[marker])
+    line("| %s | %d | %d | %d | %d |", marker, larger_buys[marker], larger_leaves[marker], larger_either[marker], larger_neither[marker])
 end
 
 if tsv_path then
