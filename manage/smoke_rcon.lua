@@ -3657,7 +3657,6 @@ local BUNDLE16_NORM_XFAIL = {
         ["Fulgora top down"] = true,
         -- Fusion now converges to the baseline under the per-kind amount
         -- normalization (was pinned: did not converge on the budget-lock face).
-        ["Gleba circuit"] = true,
         ["Gleba loop"] = true, -- L-infinity levels the (now slot-unit) fluid surplus differently
         ["Quality loop"] = true,
         ["SpacePlatform"] = true,
