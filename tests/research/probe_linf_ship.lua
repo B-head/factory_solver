@@ -5,7 +5,7 @@
 -- VALUE across the face), this driver replicates the in-engine dispatch for
 -- solution.solver_norm == "linf" byte-for-byte enough to measure whether the
 -- IPM actually CONVERGES on every stage across the corpus -- the open question
--- in project_practical_optimum_multivalued ("L2(QP)/L∞ の corpus 非収束率は未測").
+-- in project_practical_optimum_multivalued ("corpus non-convergence rate of L2(QP)/L∞ not measured yet").
 --
 -- The shipped flow (manage/pre_solve.lua forwerd_solve + target_rescue_step +
 -- linf_step), reproduced here on one dumped problem:
