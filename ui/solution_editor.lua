@@ -122,7 +122,9 @@ end
 ---@param is_here boolean The line the text is for is the end of the chain itself.
 ---@return LocalisedString
 local function idle_cause_text(cause, is_here)
-    local saved = cause.saved
+    -- A probe that used the leftover up took more than working it up takes:
+    -- what it names still holds, its amounts per unit of the leftover do not.
+    local saved = not cause.exhausted and cause.saved or nil
     local end_label = craft_label(cause.chain_end, true)
     ---@type LocalisedString
     local text = { "" }
