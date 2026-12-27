@@ -20,8 +20,8 @@ A powerful solver based on interior-point methods for linear programming allows 
 - Includes a Build assistant that works as a build to-do list: every machine
   and beacon to place, with a pipette to grab each one and a Done/TODO column
   to check off as you go.
-- Lets you declare external sources and sinks for any material to steer or
-  unstick loop solutions.
+- Lets you name materials that may be left over, or bought although the factory
+  makes them, to steer or unstick loop solutions.
 
 Warning: Multiplayer games have not been tested. Note that solution data may be lost if the mod is used in multiplayer.
 
@@ -74,36 +74,43 @@ Qualities above normal start locked, so quality modules have no effect on the ca
 
 The solver then expands recipes into the quality cascade, and quality modules shift production toward the higher tiers.
 
-## External source / sink
+## Allowances
 
-Factory solver provides a *source* and a *sink* for every item, fluid, and
-heat. A source supplies its material from outside the factory; a sink
-discharges its material out of the factory. Material drawn from a source is
-added to "Initial ingredients", and material sent to a sink is added to "Final
-products".
+By default the solver expects a factory to use up what it makes and to make what
+its production lines can make. Two lists per solution loosen that, material by
+material:
 
-You can add one from the dedicated "External" tab in the constraint picker, or
-straight from a material in the recipe picker — a material's source appears
-under "Recipes for product" and its sink under "Recipes for ingredient".
+- **Allowed surplus:** the material may be left over, instead of adding machines
+  to use it up.
+- **Allowed purchases:** the material may be brought in from outside although a
+  production line makes it. It is still made where that takes few machines.
 
-These source and sink recipes are generated as hidden recipes, so they are
-filtered out of the recipe picker by default. Flip the picker's "Hidden" toggle
-to "Show" to reveal them alongside the regular recipes.
+Choose the materials in the dialog behind the "Allowances" button under the
+solution list, or with Control + Right-click on a product (surplus) or an
+ingredient (purchase) in the production table or the results. The dialog compares
+the plan with the one the factory would have without the lists.
 
-You normally don't need these — the solver already balances surplus and
-shortage on its own. They are a manual override for the cases where you want to
-decide the factory boundary yourself:
+You normally don't need these. They help when a chain with a cycle (loop) stands
+still because it waits for an input it cannot make enough of, or grows large only
+to work up a by-product. An ingredient that no production line makes is always
+bought, and a product that no production line takes always leaves the factory, so
+neither has to be allowed.
 
-- In a chain that contains a cycle (loop), use them to hand-pick which
-  materials or products are supplied from / discharged outside the factory,
-  instead of leaving the choice to the solver.
-- When the solver returns a solution that is mostly zero (a degenerate loop it
-  cannot anchor), inserting a source or sink inside the cycle gives it the
-  external input/output it needs and can fix the result.
+Only the "Legacy" and "Structural (essential set)" solvers take the allowances
+into account.
 
-Source recipes are priced like an ordinary external input, so the solver only
-draws on them when it helps; sink recipes are free, so surplus flows into them
-freely.
+### Solutions from older versions
+
+Up to version 0.8.2 an "External source" and an "External sink" recipe for every
+material did this job. When you load a save or import a shared string that uses
+them, they are converted, and a chat message says how many solutions were:
+
+- The material of a source becomes an allowed purchase, and that of a sink an
+  allowed surplus, where the factory both makes and uses it.
+- A limit on a source or sink becomes a limit on its material. A material's limit
+  counts everything the factory makes and buys of it, so the amount goes up by
+  what the old plan made and used besides. A shared string carries no plan;
+  there the number stays as it was, so check it.
 
 ## Why does the UI look like Factory Planner?
 

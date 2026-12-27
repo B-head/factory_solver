@@ -63,18 +63,6 @@ function M.get_total_amounts(bonuses, solution)
     for _, n in ipairs(normalized_lines) do
         local quantity_of_machines_required = save.get_quantity_of_machines_required(solution, n.recipe_typed_name)
 
-        -- External source / sink recipes are factory boundaries, not internal
-        -- producers/consumers, so they are excluded from the net here. A source
-        -- only emits, so dropping it leaves the downstream consumption
-        -- uncanceled -> the material lands in Initial Ingredients (it came from
-        -- outside). A sink only consumes, so dropping it leaves the upstream
-        -- production uncanceled -> the material lands in Final Products (it left
-        -- the factory). Read from the is_source/is_sink flags propagated onto the
-        -- normalized line, not by parsing the prototype name.
-        if n.is_source or n.is_sink then
-            goto continue_line
-        end
-
         for _, amount in ipairs(n.products) do
             local filter_type = amount.type
             local name = amount.name
@@ -414,8 +402,7 @@ end
 ---Every material the production lines make, once each in line order: what the
 ---player can allow to be left over. Named as the material's own row in the
 ---solve, i.e. per quality of a quality-module cascade and at the temperature a
----fluid is made at. External sources are left out (they supply no more than is
----used).
+---fluid is made at.
 ---@param bonuses ResearchBonuses
 ---@param solution Solution
 ---@return TypedName[]
@@ -432,11 +419,9 @@ function M.get_made_materials(bonuses, solution)
         end
     end
     for _, n in ipairs(pre_solve.to_normalized_production_lines(solution.production_lines, bonuses)) do
-        if not n.is_source then
-            for _, amount in ipairs(n.products) do add(amount) end
-            add(n.fuel_burnt_result)
-            add(n.fuel_spent_fluid)
-        end
+        for _, amount in ipairs(n.products) do add(amount) end
+        add(n.fuel_burnt_result)
+        add(n.fuel_spent_fluid)
     end
     return made
 end

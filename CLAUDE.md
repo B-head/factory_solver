@@ -99,7 +99,7 @@ This mod uses the prefix **`factory_solver_` for underscored identifiers and `fa
 
 ## Don't parse LP variable-key strings (hard requirement)
 
-LP variable keys are content-addressed strings built by [solver/var_key.lua](solver/var_key.lua) (e.g. `recipe/iron-plate/normal`, `|shortage_source|fluid/steam@[165,165]`). `var_key` only *builds* them. Never slice a prefix or temperature suffix back off a key to recover what it means — read the attribute from its real source instead: a variable's class from `Primal.kind` / `Primal.material`, a fluid's temperature from the `TypedName` fields, a line's source/sink/bridge role from the `NormalizedProductionLine.is_source` / `is_sink` / `is_bridge` flags.
+LP variable keys are content-addressed strings built by [solver/var_key.lua](solver/var_key.lua) (e.g. `recipe/iron-plate/normal`, `|shortage_source|fluid/steam@[165,165]`). `var_key` only *builds* them. Never slice a prefix or temperature suffix back off a key to recover what it means — read the attribute from its real source instead: a variable's class from `Primal.kind` / `Primal.material`, a fluid's temperature from the `TypedName` fields, whether a line is a temperature bridge from the `NormalizedProductionLine.is_bridge` flag.
 
 Why:
 

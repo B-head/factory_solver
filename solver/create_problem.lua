@@ -257,20 +257,6 @@ local function is_bridge_line(line)
     return line.is_bridge == true
 end
 
----A user-placed infinite source virtual recipe (manage/virtual.lua). It has no
----ingredients and emits one material, so it behaves like a declared external
----input: its recipe variable is priced at source_cost (below elastic_cost) so
----the LP draws on it freely instead of running the producer chain, while the
----zero-ingredient shape seeds reachability and suppresses the automatic
----|shortage_source| for that material. The companion <sink> recipe needs no
----special handling -- it is an ordinary free virtual recipe (slack_cost = 0)
----that consumes a material and emits nothing.
----@param line NormalizedProductionLine
----@return boolean
-local function is_source_line(line)
-    return line.is_source == true
-end
-
 ---Iterate every ingredient consumed by the line: real recipe ingredients first,
 ---then the burner fuel as a trailing pseudo-ingredient when present. The LP
 ---treats them uniformly (fuel is just another material flow); the separation
@@ -559,8 +545,8 @@ end
 ---materials, which also get a free final_sink) -- then fires recipes BACKWARD:
 ---a line all of whose products are already drainable lets every one of its
 ---ingredients drain through it (run the recipe, its outputs leave for free), so
----those ingredients become drainable too. A zero-product line (a user `<sink>`
----virtual recipe) fires vacuously, which is correct -- it IS a free drain.
+---those ingredients become drainable too. A zero-product line (a void
+---recipe) fires vacuously, which is correct -- it IS a free drain.
 ---
 ---Research only: the sink-side analogue of reachability gating. An A/B sweep
 ---(project_sink_side_reachability_gating) showed gating |surplus_sink| on this
@@ -803,8 +789,6 @@ function M.dump_normalized_lines(production_lines)
         end
         out[#out + 1] = "    power_per_second = " .. num_literal(line.power_per_second) .. ","
         out[#out + 1] = "    pollution_per_second = " .. num_literal(line.pollution_per_second) .. ","
-        if line.is_source then out[#out + 1] = "    is_source = true," end
-        if line.is_sink then out[#out + 1] = "    is_sink = true," end
         out[#out + 1] = "  },"
     end
     out[#out + 1] = "}"
@@ -865,7 +849,7 @@ end
 ---@field supply_costs table<string, number>?  Intermediates that may be brought in like a raw input, with the objective cost of a slot unit (manage/pre_solve.lua apply_purchase_allowed, the player's "may be bought" marker), keyed by material variable name. Each gets an |initial_source| at that cost INSTEAD of the |shortage_source| the gates would give or deny it, and seeds reachability, so under reachability_gating what is made from it counts as reachable. hatch_exclude still wins: a material named in both has no import. nil supplies nothing.
 ---@field sink_exclude table<string, true>?  L2 mode compression (manage/pre_solve.lua M.l2_compress_step, solver/mode_compress.lua): materials whose |surplus_sink| dump escape is omitted from the build -- the dump-side mirror of hatch_exclude, under the same sibling-witness soundness rule. nil omits nothing.
 ---@field import_quad number?  Legacy shorthand for class_quad.shortage_source (below): a diagonal convex quadratic on every |shortage_source| import column, so the material's marginal import cost becomes (linear shortage cost) + import_quad * x -- it RISES with import quantity (project_import_fabricate_convex, the QP route). Folded into class_quad at build time; an explicit class_quad.shortage_source wins. nil / 0 = pure linear (LP) import. (Measured negative for import-vs-fabricate -- the lever is the cost level, not its shape -- but the set_quad/has_quad machinery is a general IPM-native QP capability.)
----@field class_cost table<PrimalKind, number>?  Override the base LINEAR objective cost of an entire variable class, keyed by Primal.kind: "recipe" / "bridge" / "initial_source" / "final_sink" / "surplus_sink" / "shortage_source" / "elastic" / "headroom" (see default_class_cost for the defaults this replaces). The value REPLACES that class's base tier; the structural extras still layer on top of it -- the per-recipe jitter and a source line's product source_cost (recipe), and the per-material shortage/surplus mechanisms (soft gate, overrides, callbacks), which now scale the class base rather than the hardcoded tier. `recipe`'s fallback is the recipe_epsilon option; `initial_source`'s is the per-material source_cost_of. The structural slacks ("slack" / "linf_peak") are not steerable and ignore this. nil leaves every default.
+---@field class_cost table<PrimalKind, number>?  Override the base LINEAR objective cost of an entire variable class, keyed by Primal.kind: "recipe" / "bridge" / "initial_source" / "final_sink" / "surplus_sink" / "shortage_source" / "elastic" / "headroom" (see default_class_cost for the defaults this replaces). The value REPLACES that class's base tier; the structural extras still layer on top of it -- the per-recipe jitter (recipe), and the per-material shortage/surplus mechanisms (soft gate, overrides, callbacks), which now scale the class base rather than the hardcoded tier. `recipe`'s fallback is the recipe_epsilon option; `initial_source`'s is the per-material source_cost_of. The structural slacks ("slack" / "linf_peak") are not steerable and ignore this. nil leaves every default.
 ---@field class_quad table<PrimalKind, number>?  Diagonal convex quadratic coefficient (the ½·q·x² curvature) placed on EVERY variable of a class, keyed by Primal.kind (same keys as class_cost). q must be >= 0 to stay convex; the first nonzero flips problem.has_quad (the QP Newton path). import_quad is the shortage_source shorthand and is merged in here. nil leaves every class purely linear.
 
 ---Create linear programming problems.
@@ -1145,18 +1129,11 @@ function M.create_problem(solution_name, constraints, production_lines, forced_i
             problem:add_objective(objective_name, bridge_cost, true, "bridge")
             apply_class_quad(problem, opt_class_quad, objective_name, "bridge")
         else
-            -- A user source recipe is priced at source_cost on its product so
-            -- the LP treats it like a declared external input rather than a
-            -- free fountain. Sinks (and every other virtual recipe) stay at
-            -- slack_cost = 0.
             -- Flat epsilon plus a per-recipe hash jitter (both inside the
             -- recipe_epsilon tier) so genuinely tied recipes resolve to one
             -- canonical vertex instead of an analytic-centre split.
             local recipe_tier = resolve_class_cost(opt_class_cost, "recipe", opt_recipe_epsilon)
             local recipe_cost = recipe_tier * (1 + jitter_strength * key_unit_hash(objective_name))
-            if is_source_line(line) and line.products[1] then
-                recipe_cost = source_cost_of(line.products[1]) + recipe_cost
-            end
             problem:add_objective(objective_name, recipe_cost, true, "recipe")
             problem:add_subject_term(objective_name, vk.limit(objective_name), 1)
             apply_class_quad(problem, opt_class_quad, objective_name, "recipe")

@@ -609,9 +609,9 @@ end
 ---against YAFC-CE's SpecialNames / CreateSpecialRecipe): spoil, offshore pump
 ---(pump.tile), fluid pump, plant (by seed), mining (by category + resource),
 ---reactor, generator, and boiler. Mechanics whose YAFC name we cannot rebuild
----(rocket part / launch, fusion plasma, thruster, research) or that have no YAFC
----equivalent (source / sink) return nil, so the caller drops the row with a
----warning rather than emitting a token YAFC would reject.
+---(rocket part / launch, fusion plasma, thruster, research) return nil, so the
+---caller drops the row with a warning rather than emitting a token YAFC would
+---reject.
 ---@param recipe_typed_name TypedName
 ---@return string?
 local function virtual_recipe_to_yafc(recipe_typed_name)
@@ -691,7 +691,7 @@ local function virtual_recipe_to_yafc(recipe_typed_name)
         return nil
     end
 
-    -- <mine>, <grow>, <research>, <launch>, rocket, source/sink: not reconstructable.
+    -- <mine>, <grow>, <research>, <launch>, rocket: not reconstructable.
     return nil
 end
 

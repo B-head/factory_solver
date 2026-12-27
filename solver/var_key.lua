@@ -13,7 +13,7 @@ local tn = require "manage/typed_name"
 -- scatter -- one definition per prefix. Building keys is the ONLY job here:
 -- reading the solution back is not done by parsing these strings. Solution
 -- readers classify a variable by its Primal.kind metadata and a production line
--- by its is_source / is_bridge / is_sink flags, so no prefix is ever sliced off
+-- by its is_bridge flag, so no prefix is ever sliced off
 -- a key to recover what it means.
 --
 -- Reserved characters: the key namespace uses | % / @ < > as delimiters and

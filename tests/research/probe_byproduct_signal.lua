@@ -83,7 +83,6 @@ end
 local function coprod_ratios(lines, M, consumed)
     local all, unc = {}, {}
     for _, line in ipairs(lines) do
-        if line.is_source or line.is_sink then goto cont end
         local amt_M = nil
         for _, t in ipairs(out_terms(line)) do if t.var == M then amt_M = (amt_M or 0) + t.amount end end
         if amt_M and amt_M > 0 then
@@ -97,7 +96,6 @@ local function coprod_ratios(lines, M, consumed)
             all[#all + 1] = sa / amt_M
             unc[#unc + 1] = su / amt_M
         end
-        ::cont::
     end
     local function minmean(t)
         if #t == 0 then return nil, nil end

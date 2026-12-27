@@ -108,7 +108,7 @@ local case_files = {
     "lp_quality_recycling_loop", "fs_log", "typed_name_format", "number_format",
     "var_key", "lp_fluid_bridge", "lp_fluid_constraint", "lp_lower_limit",
     "isolated_line", "lp_scale_invariance", "lp_tiebreak", "lp_recipe_epsilon",
-    "lp_source_sink", "lp_extreme_coefficients", "lp_branched_targets",
+    "lp_extreme_coefficients", "lp_branched_targets",
     "lp_dual_resource_caps", "lp_input_cap_output_target", "lp_gleba_loop",
     "lp_asteroid_upcycling", "lp_fusion_loop", "lp_solver_properties",
     "lp_material_kinds", "lp_constraint_types", "lp_material_classification",

@@ -170,8 +170,7 @@ local meta = prob.meta
 -- tie-break: a net-zero futile cycle (e.g. barrel-fill ↔ barrel-empty) has zero
 -- objective benefit, so any eps>0 makes running it strictly costly and the LP
 -- drops it to 0 -- testing whether a recipe cost collapses degenerate loops
--- WITHOUT distorting solutions that ship real output. Kept additive so <source>
--- recipes keep their source_cost + eps.
+-- WITHOUT distorting solutions that ship real output.
 local RECIPE_EPS = tonumber(os.getenv("RECIPE_EPS"))
 
 -- Build a fresh Problem from the dump. Rebuilt per solve so each cost variant

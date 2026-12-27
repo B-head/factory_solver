@@ -20,7 +20,7 @@
 -- Treat each recipe as conserving a scalar "value": the total value of its
 -- products equals the total value of its ingredients (the recipe itself adds
 -- nothing). Root materials -- ones the chain does not produce (mined / pumped /
--- externally supplied) and the outputs of |is_source| virtual recipes -- inject
+-- externally supplied) and the outputs of zero-ingredient recipes -- inject
 -- value at `base`. Every other material's weight follows from propagating the
 -- conservation equation along the chain:
 --
@@ -52,7 +52,7 @@ local material_cycles = require "solver/material_cycles"
 local M = {}
 
 local DEFAULTS = {
-    -- Weight assigned to root materials (chain inputs / |is_source| outputs).
+    -- Weight assigned to root materials (chain inputs / zero-ingredient outputs).
     base = 1,
     -- How to combine the candidate weights from several recipes that all
     -- produce the same material. "min" approximates the cheapest fabrication
@@ -205,12 +205,10 @@ function M.compute(production_lines, opts)
     end
     local base = opts.base
 
-    -- 1. Index producers per material and the universe of materials. is_sink
-    --    lines produce nothing we propagate; is_source line outputs are roots
-    --    (their inputs, if any, do not define their value).
+    -- 1. Index producers per material and the universe of materials.
     local producers = {}      ---@type table<string, MwProducer[]>
     local all_materials = {}  ---@type table<string, true>
-    local produced = {}       ---@type table<string, true>  produced by a non-source line
+    local produced = {}       ---@type table<string, true>  produced by a line with ingredients
     local source_outputs = {} ---@type table<string, true>
 
     for _, line in ipairs(production_lines) do
@@ -219,13 +217,10 @@ function M.compute(production_lines, opts)
         for _, t in ipairs(ins) do all_materials[t.var] = true end
         for _, t in ipairs(outs) do all_materials[t.var] = true end
 
-        if line.is_sink then
-            -- consumes only; nothing to propagate
-        elseif line.is_source or #ins == 0 then
-            -- |is_source| virtual recipes and zero-ingredient bootstrap recipes
-            -- (mining / pumping analogues -- see the bootstrap rule in
-            -- tests/run.lua) inject material from nothing, so their outputs are
-            -- roots priced at `base`, not the C_in/Σamount = 0 a real recipe
+        if #ins == 0 then
+            -- Zero-ingredient bootstrap recipes (mining / pumping analogues --
+            -- see the bootstrap rule in tests/run.lua) inject material from
+            -- nothing, so their outputs are roots priced at `base`, not the C_in/Σamount = 0 a real recipe
             -- would give them.
             for _, t in ipairs(outs) do source_outputs[t.var] = true end
         else
@@ -247,7 +242,7 @@ function M.compute(production_lines, opts)
         end
     end
 
-    -- 2. Roots: outputs of |is_source| lines, plus any material the chain never
+    -- 2. Roots: outputs of zero-ingredient lines, plus any material the chain never
     --    produces (mined / pumped / externally supplied raw inputs).
     local weight = {}      ---@type table<string, number>
     local is_root = {}     ---@type table<string, true>

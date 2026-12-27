@@ -51,10 +51,6 @@ then locks each group's result and minimizes machines. **Verified**. **Measured*
 (2026-07-08, 1,678 problems, not re-aggregated): all converged, and violations fell
 by more than 10% in 297 problems, at about twice the solve cost.
 
-An *External source* recipe added by the user still has its ordinary cost under L2,
-while real raw ports are free. It is therefore rarely chosen. This is known and not
-fixed.
-
 ### Merging channels (mode compression)
 
 L2 spreads one shortage over every temperature variant of a fluid. Those rows are

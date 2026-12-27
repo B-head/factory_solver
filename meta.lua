@@ -2,10 +2,6 @@
 ---@module "solver/problem_generator"
 
 ---@alias FilterType "item"|"fluid"|"recipe"|"machine"|"virtual_material"|"virtual_recipe"|"transfer"
--- Constraint-picker tab selector. "external" is a UI-only view over virtual_recipe
--- (the source/sink recipes), not a real material/recipe FilterType — the typed
--- names it yields are still "virtual_recipe".
----@alias FilterTab FilterType|"external"
 ---@alias LimitType "upper"|"lower"|"equal"
 ---@alias TimeScale "second"|"five_seconds"|"minute"|"ten_minutes"|"hour"|"ten_hours"|"fifty_hours"|"two_hundred_fifty_hours"|"thousand_hours"
 ---@alias AmountUnit "time"|"belt"|"storage"
@@ -47,8 +43,8 @@ __factory_solver__storage = {}
 
 ---@class PlayerLocalData
 ---@field selected_solution string
----@field selected_filter_type FilterTab
----@field selected_filter_group table<FilterTab, string>
+---@field selected_filter_type FilterType
+---@field selected_filter_group table<FilterType, string>
 ---@field unresearched_craft_visible boolean
 ---@field hidden_craft_visible boolean
 ---@field time_scale TimeScale
@@ -72,7 +68,7 @@ __factory_solver__storage = {}
 ---@field kind string? production_line_adder: product | spent | ingredient | fuel.
 ---@field reference TypedName? production_line_adder: the clicked material (plain table).
 ---@field section_name string? production_line_adder: section frame name to re-find the target table.
----@field filter_type string? constraint_adder: item | fluid | recipe | virtual_recipe | external.
+---@field filter_type string? constraint_adder: item | fluid | recipe | virtual_recipe.
 ---@field group_name string? constraint_adder: selected item-group whose subgroups are built.
 ---@field preset_type string? machine_presets: fuel | fluid_fuel | resource | machine | fixed_recipe.
 
@@ -205,7 +201,6 @@ __factory_solver__storage = {}
 ---@field fluid table<string, GroupInfo>
 ---@field recipe table<string, GroupInfo>
 ---@field virtual_recipe table<string, GroupInfo>
----@field external table<string, GroupInfo>
 
 ---@class GroupInfo
 ---@field hidden_count integer
@@ -523,8 +518,6 @@ __factory_solver__storage = {}
 ---@field power_per_second number
 ---@field pollution_per_second number
 ---@field is_bridge boolean? Temperature bridge injected by create_temperature_bridges (LP-internal plumbing, not a user recipe).
----@field is_source boolean? User-placed infinite-source virtual recipe; propagated from VirtualRecipe so readers need not parse the "<source>" name prefix.
----@field is_sink boolean? Infinite-sink virtual recipe; propagated from VirtualRecipe so readers need not parse the "<sink>" name prefix.
 
 ---@class NormalizedAmount
 ---@field type "item"|"fluid"|"virtual_material"
@@ -606,8 +599,6 @@ __factory_solver__storage = {}
 ---@field source_entity_name string?
 ---@field source_planet_names string[]?
 ---@field is_spoilage boolean?
----@field is_source boolean?
----@field is_sink boolean?
 
 ---@class VirtualProduct
 ---@field type "virtual_material"
