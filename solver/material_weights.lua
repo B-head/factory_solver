@@ -220,8 +220,8 @@ function M.compute(production_lines, opts)
         if #ins == 0 then
             -- Zero-ingredient bootstrap recipes (mining / pumping analogues --
             -- see the bootstrap rule in tests/run.lua) inject material from
-            -- nothing, so their outputs are roots priced at `base`, not the C_in/Σamount = 0 a real recipe
-            -- would give them.
+            -- nothing, so their outputs are roots priced at `base`, not the
+            -- C_in/Σamount = 0 a real recipe would give them.
             for _, t in ipairs(outs) do source_outputs[t.var] = true end
         else
             local out_total = 0
