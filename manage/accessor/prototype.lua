@@ -365,20 +365,21 @@ end
 ---@param fuel_categories { [string]: true } | string
 ---@return LuaItemPrototype[]
 function M.get_fuels_in_categories(fuel_categories)
-    local fuels = {}
-
     if type(fuel_categories) == "string" then
         fuel_categories = { [fuel_categories] = true }
     end
 
+    -- One query for the whole set: an item can belong to several fuel
+    -- categories, and one query lists it once however many of them match.
+    local filters = {}
     for name, _ in pairs(fuel_categories) do
-        local f = prototypes.get_item_filtered {
-            { filter = "fuel-category", ["fuel-category"] = name },
-        }
-        fuels = fs_util.array_merge { fuels, fs_util.to_list(f) }
+        table.insert(filters, { filter = "fuel-category", ["fuel-category"] = name })
+    end
+    if #filters == 0 then
+        return {} -- an empty filter list would match every item
     end
 
-    fuels = fs_util.sort_prototypes(fuels)
+    local fuels = fs_util.sort_prototypes(fs_util.to_list(prototypes.get_item_filtered(filters)))
     return fuels
 end
 

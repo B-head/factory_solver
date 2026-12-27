@@ -125,10 +125,8 @@ local function get_belt_throughputs()
     return fs_util.sort_prototypes(list)
 end
 
----Pump throughput = pumping_speed (fluid units/tick) × 60. The static
----`pumping_speed` property is read (not the get_pumping_speed(quality?) method)
----to keep the normal-quality reference rate and dodge the self-bound-call trap;
----verified against vanilla pump = 20/tick → 1200/s.
+---Pump throughput = pumping speed (fluid units/tick) × 60, at normal quality as
+---the reference rate; verified against vanilla pump = 20/tick → 1200/s.
 ---@return ThroughputEntry[]
 local function get_pump_throughputs()
     local list = {}
@@ -139,7 +137,7 @@ local function get_pump_throughputs()
                 name = name,
                 order = proto.order,
                 localised_name = proto.localised_name,
-                rate = proto.pumping_speed * 60,
+                rate = proto.get_pumping_speed("normal") * 60,
             })
         end
     end

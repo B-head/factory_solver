@@ -2279,7 +2279,7 @@ function M.check_fuel_reconciliation()
         assert(wide.minimum_temperature ~= wide.maximum_temperature
             and wide.minimum_temperature < 100 and wide.maximum_temperature > 300,
             "wide machine steam acceptance is not a range straddling [100,300]")
-        -- (2) narrow machine is exactly the fluid_box window [100,300].
+        -- (2) narrow machine is exactly the input temperature window [100,300].
         assert(narrow.minimum_temperature == 100 and narrow.maximum_temperature == 300,
             "narrow machine steam acceptance is not [100,300]")
 
@@ -2899,6 +2899,42 @@ function M.check_quality_module_slots()
     end)
     if not ok then
         return "ERROR: quality module slots check raised: " .. tostring(err)
+    end
+    return "OK"
+end
+
+---A science pack of a higher quality is worth more research, so a lab uses
+---fewer of them. The packs are plain items since Factorio 2.1 (their worth is
+---science_capacity, not durability), and a missed read costs no error: the lab
+---just takes as many legendary packs as normal ones. Without the quality mod
+---only the normal pack is checked.
+---@return string
+function M.check_lab_pack_capacity()
+    local ok, err = pcall(function()
+        local lab = prototypes.entity["lab"]
+        local pack = "automation-science-pack"
+        ---@param quality string
+        ---@return number
+        local function per_second(quality)
+            local amount = {
+                type = "item", name = pack, quality = quality, amount_per_second = 1,
+            }
+            acc.apply_lab_input_productivity_to_ingredient(amount, lab)
+            return amount.amount_per_second
+        end
+
+        assert(per_second("normal") == 1, "a normal pack is not worth one research unit")
+        local legendary = prototypes.quality["legendary"]
+        if legendary then
+            local expected = 1 / legendary.science_capacity_multiplier
+            assert(expected < 1, "a legendary pack is not worth more than a normal one")
+            local got = per_second("legendary")
+            assert(math.abs(got - expected) < 1e-9,
+                string.format("legendary packs per second %s, expected %s", tostring(got), tostring(expected)))
+        end
+    end)
+    if not ok then
+        return "ERROR: lab pack capacity check raised: " .. tostring(err)
     end
     return "OK"
 end
@@ -4395,6 +4431,7 @@ function M.register()
         check_shared_fixed_recipe_machine = M.check_shared_fixed_recipe_machine,
         check_required_fluid_mining = M.check_required_fluid_mining,
         check_quality_module_slots = M.check_quality_module_slots,
+        check_lab_pack_capacity = M.check_lab_pack_capacity,
         check_offshore_pump_filter = M.check_offshore_pump_filter,
         profile_picker_filter = M.profile_picker_filter,
         profile_picker_prep = M.profile_picker_prep,

@@ -70,9 +70,8 @@ end
 ---productivity-like factor that does NOT come from modules:
 ---  * science_pack_drain_rate_percent (lab/biolab intrinsic): fewer packs
 ---    drained per research unit.
----  * pack quality durability (LuaItemPrototype:get_durability(quality)): a
----    quality-N pack carries durability-N research units worth of drain, so
----    one pack item is consumed once every `durability` research units.
+---  * pack capacity at its quality: how many research units one pack is worth,
+---    so one pack item is consumed once every `capacity` research units.
 ---Both reduce per-second pack consumption, stack multiplicatively with each
 ---other and with module productivity (which raw_product_to_amount already
 ---applied on products). Module productivity is intentionally NOT applied
@@ -93,23 +92,21 @@ function M.apply_lab_input_productivity_to_ingredient(amount, machine)
         return
     end
     -- prototypes.quality returns nil for any string the engine doesn't know
-    -- (e.g. legacy sentinels on migrated saves); skip the durability scaling
+    -- (e.g. legacy sentinels on migrated saves); skip the capacity scaling
     -- in that case so get_durability — which would otherwise raise on an
     -- invalid QualityID — never sees it.
     local quality_proto = prototypes.quality[amount.quality]
     if not quality_proto then
         return
     end
-    -- LuaItemPrototype.get_durability is bound to the item proto at index
-    -- time — its in-game signature is `(QualityID) -> double?`, NOT a Lua
-    -- method. Calling with colon (`item_proto:get_durability(q)`) would
-    -- pass item_proto in the QualityID slot and trip Factorio's "Invalid
-    -- QualityID" runtime check. pcall keeps non-tool items (no durability)
-    -- from crashing the solve.
-    local ok, durability = pcall(item_proto.get_durability, quality_proto)
-    if ok and durability and durability > 0 then
-        amount.amount_per_second = amount.amount_per_second / durability
-    end
+    -- A lab drains a tool item by its durability and any other item by its
+    -- science_capacity. Factorio 2.1 made every vanilla pack a plain item, but a
+    -- mod may still ship tools; get_durability returns nil for a non-tool.
+    -- It is bound to the item proto at index time, NOT a Lua method: calling
+    -- it with a colon would pass item_proto in the QualityID slot.
+    local capacity = item_proto.get_durability(quality_proto)
+        or item_proto.science_capacity * quality_proto.science_capacity_multiplier
+    amount.amount_per_second = amount.amount_per_second / capacity
 end
 
 ---comment

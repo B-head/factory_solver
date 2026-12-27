@@ -205,15 +205,15 @@ end
 
 -- ============================================================================
 -- 1. Fluid temperature acceptance probes.
---    [[reference_fluid_temperature_acceptance_gating]]: FluidBox min/max gate
---    acceptance; energy_source/generator maximum_temperature is only an
+--    [[reference_fluid_temperature_acceptance_gating]]: the machine's minimum_ /
+--    maximum_input_temperature gate acceptance (on the FluidBox itself before
+--    Factorio 2.1.22); energy_source/generator maximum_temperature is only an
 --    extraction/output cap. These are placed via the map editor and probed with
 --    insert_fluid; the generator needs an electric load (e.g. a lamp) to spin up.
 -- ============================================================================
 
--- A generator whose WORKING-fluid fluid_box carries a temperature bound, with
--- the generator's own maximum_temperature pushed high so only the fluid_box
--- bound is under test.
+-- A generator that carries an input temperature bound, with its
+-- maximum_temperature pushed high so only the input bound is under test.
 local function make_fbtest(name, temp_field, temp_value)
     local e = table.deepcopy(raw.generator["steam-engine"])
     e.name = name
@@ -223,22 +223,22 @@ local function make_fbtest(name, temp_field, temp_value)
     e.placeable_by = nil
     e.maximum_temperature = 1000
     e.fluid_box.filter = "steam"
-    e.fluid_box.minimum_temperature = nil
-    e.fluid_box.maximum_temperature = nil
-    e.fluid_box[temp_field] = temp_value
+    e.minimum_input_temperature = nil
+    e.maximum_input_temperature = nil
+    e[temp_field] = temp_value
     return e
 end
 
 -- Both-bounded variant: a real acceptance WINDOW [lo,hi] on the working fluid.
 local function make_fbtest_window(name, lo, hi)
-    local e = make_fbtest(name, "minimum_temperature", lo)
-    e.fluid_box.maximum_temperature = hi
+    local e = make_fbtest(name, "minimum_input_temperature", lo)
+    e.maximum_input_temperature = hi
     return e
 end
 
--- A crafting machine whose FluidEnergySource fuel fluid_box carries a
--- temperature bound. energy_source.maximum_temperature is pushed high so only
--- the fluid_box bound is under test. pipe_connections is emptied because these
+-- A crafting machine whose FluidEnergySource carries an input temperature
+-- bound. energy_source.maximum_temperature is pushed high so only the input
+-- bound is under test. pipe_connections is emptied because these
 -- are probed with insert_fluid, not pipe flow.
 local function make_fes_test(name, temp_field, temp_value)
     local e = table.deepcopy(raw["assembling-machine"]["assembling-machine-2"])
@@ -258,13 +258,13 @@ local function make_fes_test(name, temp_field, temp_value)
         scale_fluid_usage = true,
         destroy_non_fuel_fluid = false,
         maximum_temperature = 1000,
+        [temp_field] = temp_value,
         effectivity = 1,
         fluid_box = {
             volume = 200,
             production_type = "input",
             pipe_connections = {},
             filter = "steam",
-            [temp_field] = temp_value,
         },
     }
     return e
@@ -272,10 +272,10 @@ end
 
 if raw.generator and raw.generator["steam-engine"] then
     extend_test({
-        -- Control: minimum_temperature is the confirmed acceptance gate.
-        make_fbtest("fbtest-min-100", "minimum_temperature", 100),
-        -- Confirmed: maximum_temperature gates the same way.
-        make_fbtest("fbtest-max-100", "maximum_temperature", 100),
+        -- Control: minimum_input_temperature is the confirmed acceptance gate.
+        make_fbtest("fbtest-min-100", "minimum_input_temperature", 100),
+        -- Confirmed: maximum_input_temperature gates the same way.
+        make_fbtest("fbtest-max-100", "maximum_input_temperature", 100),
         -- Both bounds at once: an acceptance window [100,300].
         make_fbtest_window("fbtest-window-100-300", 100, 300),
     })
@@ -283,12 +283,12 @@ end
 
 if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"] then
     extend_test({
-        make_fes_test("fes-min-100", "minimum_temperature", 100),
-        make_fes_test("fes-max-100", "maximum_temperature", 100),
+        make_fes_test("fes-min-100", "minimum_input_temperature", 100),
+        make_fes_test("fes-max-100", "maximum_input_temperature", 100),
     })
     -- Both-bounded FluidEnergySource fuel window.
-    local fes_window = make_fes_test("fes-window-100-300", "minimum_temperature", 100)
-    fes_window.energy_source.fluid_box.maximum_temperature = 300
+    local fes_window = make_fes_test("fes-window-100-300", "minimum_input_temperature", 100)
+    fes_window.energy_source.maximum_input_temperature = 300
     extend_test({ fes_window })
 end
 
@@ -350,7 +350,7 @@ if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2
         },
     }
 
-    -- burns_fluid=false with a LOW energy-conversion cap but no fluid_box
+    -- burns_fluid=false with a LOW energy-conversion cap but no input
     -- temperature bound: acceptance is the fluid's full physical range while the
     -- cap (maximum_temperature) is well below it. Exercises the fuel-temperature
     -- picker's rule that in-range-but-above-cap points are still offered (the
@@ -474,8 +474,8 @@ if raw.generator and raw.generator["steam-engine"] then
     -- dropping the filter forces the latter (steam-engine's rated 900kW).
     local genany = base_gen("fs-test-generator-any-fluid")
     genany.fluid_box.filter = nil
-    genany.fluid_box.minimum_temperature = nil
-    genany.fluid_box.maximum_temperature = nil
+    genany.minimum_input_temperature = nil
+    genany.maximum_input_temperature = nil
     genany.max_power_output = "900kW"
 
     -- burns_fluid=true generator: burns a combustible fluid by fuel_value
@@ -483,8 +483,8 @@ if raw.generator and raw.generator["steam-engine"] then
     local genburn = base_gen("fs-test-generator-burns-fluid")
     genburn.burns_fluid = true
     genburn.fluid_box.filter = "fs-test-fuel-gas"
-    genburn.fluid_box.minimum_temperature = nil
-    genburn.fluid_box.maximum_temperature = nil
+    genburn.minimum_input_temperature = nil
+    genburn.maximum_input_temperature = nil
 
     extend_test({ genany, genburn })
 end
@@ -565,7 +565,7 @@ if raw.boiler and raw.boiler["boiler"] then
     -- output-to-separate-pipe with NO output filter: create_boiler_virtual's
     -- `output_fluid = output_filter or input_fluid` falls to the input fluid, so
     -- the filtered input (water) is heated to target_temperature and emitted as
-    -- itself (water@165). Vanilla boilers always set an output filter (steam).
+    -- itself (water@100). Vanilla boilers always set an output filter (steam).
     local no_output_filter = table.deepcopy(raw.boiler["boiler"])
     no_output_filter.name = "fs-test-boiler-no-output-filter"
     no_output_filter.localised_name = "fs-test-boiler-no-output-filter"
@@ -574,6 +574,8 @@ if raw.boiler and raw.boiler["boiler"] then
     no_output_filter.placeable_by = nil
     no_output_filter.fluid_box.filter = "water"
     no_output_filter.output_fluid_box.filter = nil
+    -- The engine rejects a target outside the output fluid's temperature limits.
+    no_output_filter.target_temperature = 100
     extend_test({ no_output_filter })
 
     -- "Physically impossible to heat": a heat-fluid-inside boiler on a fluid
@@ -841,7 +843,7 @@ end
 --     steam at >=100C: a one-to-one check of the recipe-picker fuel-temperature
 --     filter (503efbb). steam@15 must NOT offer this recipe; steam@>=100 must.
 if raw["assembling-machine"] and raw["assembling-machine"]["assembling-machine-2"] then
-    local ffm = make_fes_test("fs-test-fuel-filter-machine", "minimum_temperature", 100)
+    local ffm = make_fes_test("fs-test-fuel-filter-machine", "minimum_input_temperature", 100)
     ffm.crafting_categories = { "fs-test-fuel-filter" }
     extend_test({
         { type = "recipe-category", name = "fs-test-fuel-filter" },
