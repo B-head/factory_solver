@@ -18,7 +18,8 @@
 -- The answers are those of the three questions (the rework of 2026-12-28,
 -- tests/audit/README.md): 29 answers changed with it, and one case (c025) left
 -- the set because its answer came to depend on whether a reference solve
--- finishes, which differs from run to run. A note written before that day can
+-- finishes, which differs from run to run. c160 and c161 came with the decision
+-- of the same day on targets no placed recipe touches. A note written before that day can
 -- name what is retired (the keep plan, the excuses, "out of scale", R7 to R9):
 -- read it as the history of the case. The expectation next to it is current.
 --
@@ -353,4 +354,8 @@ return {
       note = "threshold (case 19 of the rubric, REVIEW surplus_trade before): the strict plan does without the 0.0881/s of alien sample on 96.8 machines instead of 71.9 by letting out 0.0881/s elsewhere; its every-surplus line says x1.00 the audited total, as much and not less" },
     { id = "c159", problem = "pyanodon/seed_89_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
       note = "re-read under the three questions of 2026-12-28 (it was REVIEW surplus_trade): the strict plan does without the avoidable surplus on 107 machines instead of 174 and buys nothing either, but it lets 0.5682 units/s out at an unavoidable position where the audited plan lets out 0.1831 in all (x3.10). A reference that lets less out is not a finding: moving a surplus is not using it up" },
+    { id = "c160", problem = "quality/seed_141_both_recipe_vin_sin_p1_qrare_trecipe_con_h24", plan = "essential", expect = "OK", types = {  }, origin = "corpus+casebook",
+      note = "decision of 2026-12-28 (case 22 of the rubric, REVIEW target_unreachable before): the one target is rocket-part [rare], which no placed recipe makes or uses, and the plan runs nothing, buys nothing and leaves nothing over" },
+    { id = "c161", problem = "quality/seed_141_both_recipe_vin_sin_p1_qrare_trecipe_con_h24", plan = "essential+set:rocket-fuel:1", expect = "NG", types = { "runs_without_target", "improvable" }, origin = "sabotage+casebook",
+      note = "the plan of c160 with one machine of rocket-fuel switched on: no placed recipe makes or uses the target, so the machine serves nothing (case 24 of the rubric). TIGHTEN lets the rocket fuel it leaves over go, too" },
 }

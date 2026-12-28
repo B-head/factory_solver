@@ -153,7 +153,7 @@ apart, and both are `NG`.
 | `marker_reach.lua` | CLI: per problem, the markers that ask for each smaller reference plan and how far the marked plan goes ("The markers, measured"). |
 | `marker_report.lua` | CLI: the tables of that measurement, and a TSV. |
 | `make_calibration.lua` | CLI: blind sheets with known answers from `calibration_cases.lua`. |
-| `calibration_cases.lua` | The 158 calibration cases and why each answer is known. |
+| `calibration_cases.lua` | The 160 calibration cases and why each answer is known. |
 | `plans/` | Plans of other solvers kept as numbers (`make_sheets.lua --save-plans`), for the calibration and casebook cases that rest on them. |
 | `json_read.lua` | Small JSON reader for facts and verdict lines. |
 | `RUBRIC.md`, `JUDGE.md` | What the reviewer reads. |
@@ -296,14 +296,15 @@ audit it is measured on sheets whose right verdict is known:
 
 ```sh
 lua tests/audit/make_calibration.lua --cases tests/audit/calibration_cases.lua --out cal \
-    --bundle <bundle16_normalized.lua> --root pyanodon=<explore_problems> --root space-age=<explore_sa30>
+    --bundle <bundle16_normalized.lua> --root pyanodon=<explore_problems> --root space-age=<explore_sa30> \
+    --root quality=<the quality set of the second unseen corpus>
 lua tests/audit/make_batches.lua --sheets cal --out judge_cal/batches
 # ... reviewer sessions ...
 lua tests/audit/aggregate.lua --sheets cal --verdicts sonnet=judge_cal/out --expected cal/expected.tsv
 ```
 
 The sheets are blind (`calibration/c017`: no problem name, no plan name) and
-shuffled. `calibration_cases.lua` holds 158 cases; the `origin` of each says why
+shuffled. `calibration_cases.lua` holds 160 cases; the `origin` of each says why
 its answer is known:
 
 | Origin | Cases | Why the answer is known |
@@ -311,9 +312,9 @@ its answer is known:
 | `approved` | 16 | The 16 hand-built factories under the default norm: the baseline the maintainer approved by eye (`BUNDLE16_V060` in `manage/smoke_rcon.lua`). 13 `OK`; 3 `REVIEW` since the rework of 2026-12-28, by question 3 (the plan is in order, and the markers that ask for the smaller plan on its sheet do not lead there). |
 | `known_defect` | 12 | Documented defects: the quality-loop "cheat" (buying the upgraded intermediates instead of running the loop; 5 plans), the Fulgora top down collapse (importing makeable intermediates; 5 plans), and two regressions of approved plans (Fulgora top down letting its science pack out instead of researching it, Begining running only the miner). All `NG`. |
 | `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
-| `sabotage` | 18 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve). All `NG` (the corpus plan at half scale too, since the rework of 2026-12-28: a plan on its sheet meets the target, by buying). |
+| `sabotage` | 19 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve, a machine switched on in a problem whose target no placed recipe touches). All `NG` (the corpus plan at half scale too, since the rework of 2026-12-28: a plan on its sheet meets the target, by buying). |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
-| `corpus` | 103 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all", and 2 added with the decision of that day on R6: a larger reference that lets out exactly as much, and a smaller one that does without the surplus. Many of those rules are retired; the cases stayed and their answers were re-derived under the three questions. 51 `OK`, 45 `NG`, 7 `REVIEW`. |
+| `corpus` | 104 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all", and 2 added with the decision of that day on R6: a larger reference that lets out exactly as much, and a smaller one that does without the surplus. Many of those rules are retired; the cases stayed and their answers were re-derived under the three questions. One more came with the decision of 2026-12-28 on targets no placed recipe touches. 52 `OK`, 45 `NG`, 7 `REVIEW`. |
 
 The answers of the `corpus`, `deviation`, `sabotage` and `threshold` cases are the
 rubric's own: they say what the rules give when read by hand, and move when a rule
@@ -335,7 +336,7 @@ versions of it, seven from the norm as shipped on 2026-12-26). Those plans are
 kept as numbers under `plans/` and read back with `--plan file:<path>`, so that
 the cases stay what they are when that solver changes.
 
-Nineteen of the cases are also casebook cases of the rubric (marked `+casebook`),
+Sixteen of the cases are also casebook cases of the rubric (marked `+casebook`),
 so a reviewer can score those by recall; the report gives accuracy per origin.
 
 `<change>` suffixes of a case's plan (`+scale:0.5`, `+drop:<recipe>`,
@@ -1134,7 +1135,7 @@ and this section is steps 2 and 3.
 | Question | Rule | Finding | Verdict |
 | --- | --- | --- | --- |
 | 1. Is the plan broken? | R1 solver state | `not_converged` | NG |
-| | R2 a target is missed | `target_missed`; `target_unreachable` when nothing on the sheet meets it | NG; REVIEW |
+| | R2 a target is missed | `target_missed`; `runs_without_target` when no placed recipe makes or uses any target and the plan still runs, buys or leaves something (nothing at all: no finding, since the decision later that day, below); `target_unreachable` when nothing else on the sheet meets it | NG; NG; REVIEW |
 | | R3 TIGHTEN lowers a book by drawing more raw input / the same books on 5% fewer machines | `improvable_with_raw`, `wasted_machines` | NG |
 | 2. Does it follow the declared order? | R3 TIGHTEN lowers a book with nothing made worse | `improvable` | NG |
 | | R4 a makeable material is bought and a clean reference meets the targets | `outsourced` | NG |
@@ -1281,6 +1282,53 @@ and the calibration key.
 
 Data: `/mnt/project-files/audit/rework_2026-12-28/` (the comparison TSV, the
 marker-reach records, the calibration set, the reviewer's lines).
+
+## The decision of 2026-12-28 on targets no recipe touches
+
+The rework left six problems a solver at `REVIEW target_unreachable`: quality
+problems (`seed_141` and `seed_192` of the second unseen set, three shapes
+each) whose one target is `rocket-part [rare]`, while the placed rocket-part
+recipe makes parts of normal quality only. No placed recipe makes or uses the
+target, so no plan can meet it; both solvers answer with the empty plan. The
+maintainer asked whether such a problem could simply be `OK` when the whole
+answer is zero, and agreed to this form:
+
+| The problem | The plan | Verdict |
+| --- | --- | --- |
+| No placed recipe makes or uses any target | nothing runs, nothing is bought, nothing leaves | `OK` (`weighed`: `no_target_to_meet`) |
+| No placed recipe makes or uses any target | anything runs, is bought or leaves | `NG runs_without_target` |
+| A placed recipe makes or uses the target, and none runs | | `NG target_missed`, as before |
+
+The first line alone would not do: "everything is zero" is also what the 187
+`legacy` plans look like that do nothing about a target their recipes can
+meet, and those stay `NG`. The difference is on the sheet in words (section A:
+`no placed recipe makes or uses it` against `NO RUNNING RECIPE MAKES OR USES
+THIS MATERIAL`) and in the facts as `missed_targets[].absent`; the `read` block
+of a verdict line says `"targets": "no_recipe"`.
+
+"Any target" is meant: the rule asks that *every* target of the problem is of
+that kind (`triage.no_recipe`). A problem with one such target and another
+target besides stays `REVIEW target_unreachable`, whatever its plan does: what
+runs there may serve the other target, the reference plans all miss the first
+one and so prove nothing for questions 2 and 3, and the corpus has no such
+problem to try a rule on. `target_unreachable` also stays for a target that
+placed recipes touch and nothing on the sheet meets (none in the corpus).
+
+Counted on the stored facts of the rework, with the six problems written
+again under both solvers (the stored facts lack the two new fields):
+
+| | OK | REVIEW | NG |
+| --- | --- | --- | --- |
+| `essential` | 9,478 (was 9,472) | 334 (was 340) | 0 |
+| `legacy` | 7,375 (was 7,369) | 0 (was 6) | 2,437 |
+
+Every `REVIEW` left under `essential` is one of question 3. No plan of the
+corpus is `runs_without_target`: all 199 plans that miss a target run nothing
+(187 `target_missed`, the 12 above). The rule's `NG` side is exercised by one
+spoiled plan only (calibration `c161`: the empty plan with one machine of
+rocket fuel switched on; `c160` is the empty plan itself, case 22 of the
+rubric, and case 24 is `c161`). The triage agrees with the key on 160 of 160.
+No reviewer session read the two new sheets or the changed paragraph of R2.
 
 ## What the thresholds are
 

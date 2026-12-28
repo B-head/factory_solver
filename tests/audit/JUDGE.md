@@ -54,7 +54,8 @@ One line per sheet:
 - `read`: what the rules hang on, read off the sheet **before** you decide.
   - `state`: the solver state in the header.
   - `targets`: `"all_met"`, or `"missed"` if any line of section A is NOT MET,
-    EXCEEDED or NOT FILLED.
+    EXCEEDED or NOT FILLED - except that it is `"no_recipe"` when *every* line
+    of section A says `no placed recipe makes or uses it` (R2).
   - `untouched_target`: `true` if a line of section A says
     `NO RUNNING RECIPE MAKES OR USES THIS MATERIAL`. A line that says
     `no placed recipe makes or uses it` is another case (R2): `false`.

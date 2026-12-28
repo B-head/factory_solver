@@ -352,13 +352,22 @@ plan supplied as numbers). Anything else: NG `not_converged`.
   shows every target met: NG `target_missed`. The reference need not be clean
   here: targets come before purchases in the order, so a plan that buys a
   makeable material and meets the targets is a witness too (case 23).
+- Else *every* line of section A says `no placed recipe makes or uses it` (for
+  a recipe target: the asked recipe is not among the placed ones). That is not
+  the line of the first bullet. There the placed recipes could make or use the
+  material and none of them runs; here no recipe of the problem touches a
+  target at all, so no plan can meet one and the fault is in the problem, not
+  in the plan. The right plan for such a problem does nothing:
+  - section B says `0 running`, and section C lists no import and no export
+    (traces aside): OK, no finding from this rule (case 22);
+  - anything runs, is bought or leaves the factory: NG `runs_without_target`.
+    It serves no target (case 24).
+
+  `targets` of the `read` block is `"no_recipe"` for both, and
+  `untouched_target` is `false`.
 - Else: REVIEW `target_unreachable`. Nothing on the sheet shows how to meet it.
-  This is also the answer when the line of the missed target says `no placed
-  recipe makes or uses it`: that is not the line of the first bullet. There the
-  placed recipes could make or use the material and none of them runs; here no
-  recipe of the problem touches the material at all, so no plan can meet the
-  target and the fault is in the problem, not in the plan (case 22).
-  `untouched_target` of the `read` block is `false` for it.
+  A problem with one target no placed recipe touches and another target
+  besides belongs here too, whatever the plan does.
 
 **R3 - TIGHTEN.**
 - `CAN BE IMPROVED ...`: the improvement is *material* when some listed import or
@@ -716,13 +725,15 @@ than letting the marked heat out, so it goes on using the heat. Nobody may want
 the reactor without its turbines; the sheet cannot know, and the finding only
 says that the marker would not get it.
 
-**Case 22 - a target no recipe touches (REVIEW `target_unreachable`).** Target:
-"material rocket-part [rare]: exactly 1/s asked, but no placed recipe makes or
-uses it. NOT MET (short)". 0 machines, nothing runs; TRIM and LEAN are `not computed`, STRICT,
-SPARING and LAX `SAME PLAN`. R2: the line does not say `NO RUNNING RECIPE MAKES OR USES THIS
-MATERIAL` - no placed recipe could; TIGHTEN and the references meet nothing
-either: REVIEW. No plan can meet this target with these recipes: the defect is
-in the problem.
+**Case 22 - a target no recipe touches, and nothing runs (OK).** The one
+target: "material rocket-part [rare]: exactly 1/s asked, but no placed recipe
+makes or uses it. NOT MET (short)". "machines: 0 in total over 25 placed
+recipes (0 running, 25 idle)", section C "(none ...)"; TRIM and LEAN are `not
+computed`, STRICT, SPARING and LAX `SAME PLAN`. R2: the line does not say `NO
+RUNNING RECIPE MAKES OR USES THIS MATERIAL` - no placed recipe could (the
+placed recipe makes rocket parts of normal quality only). No plan can meet
+this target with these recipes: the defect is in the problem, and doing
+nothing is the right plan for it. OK; `targets` is `"no_recipe"`.
 
 **Case 23 - a missed target that a buying plan meets (NG `target_missed`).**
 The plan of case 18 with half of every machine. Target: "placed recipes make
@@ -733,11 +744,20 @@ LAX is not clean, and for R4 it would prove nothing; but targets come before
 purchases, so a plan that buys and meets the target shows the target can be
 met.
 
+**Case 24 - a target no recipe touches, and a machine runs (NG
+`runs_without_target`, `improvable`).** The plan of case 22 with one machine of
+rocket fuel switched on. The target line is the same. "machines: 1 in total
+over 25 placed recipes (1 running, 24 idle)", "C1 EXPORT rocket-fuel 0.04275/s
+leaves the factory". R2: no placed recipe makes or uses the target and
+something runs: NG `runs_without_target`. TIGHTEN: `CAN BE IMPROVED WITHOUT
+MAKING ANYTHING WORSE` (the rocket fuel is gone): NG `improvable` as well (R3).
+
 ## 7. Verdict format
 
 One JSON object per sheet; see [JUDGE.md](JUDGE.md).
 
 Finding types, all of them: `not_converged`, `target_missed`, `improvable`,
-`improvable_with_raw`, `wasted_machines`, `outsourced`, `makeup_excess` (NG);
+`improvable_with_raw`, `wasted_machines`, `runs_without_target`, `outsourced`,
+`makeup_excess` (NG);
 `target_unreachable`, `marker_short`, `marker_unmoved`, `marker_larger`,
 `marker_breaks`, `other` (REVIEW).

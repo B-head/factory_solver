@@ -111,6 +111,20 @@ local function clean(record)
     return usable(record) and #avoidable_imports(record) == 0
 end
 
+---Does the problem ask only for what none of its recipes touches? Every target
+---is missed, and each is a material no placed recipe makes or uses (or a recipe
+---that is not placed). No plan can meet one; the fault is in the problem.
+---@param facts table A facts record (tests/audit/sheet.lua M.facts).
+---@return boolean
+function M.no_recipe(facts)
+    local missed = facts.missed_targets or {}
+    if #missed == 0 or #missed ~= facts.targets then return false end
+    for _, target in ipairs(missed) do
+        if not target.absent then return false end
+    end
+    return true
+end
+
 ---The verdict of the three questions on one plan.
 ---
 ---Question 3 reads the steering record of the facts (section H of the sheet),
@@ -125,7 +139,8 @@ end
 ---meets the targets without buying one), `larger_in_order` (the markers made
 ---the plan larger and it buys or leaves less of what is unmarked),
 ---`nothing_to_mark` (a smaller plan exists that differs in no book a marker
----could name).
+---could name), `no_target_to_meet` (no placed recipe makes or uses a target,
+---and the plan does nothing).
 ---@param facts table A facts record (tests/audit/sheet.lua M.facts).
 ---@param reach table? A marker-reach record for the same problem and solver, in place of facts.steering.
 ---@return { verdict: "OK"|"REVIEW"|"NG", findings: { type: string, verdict: string, question: integer, detail: string }[], weighed: string[] }
@@ -147,6 +162,7 @@ function M.triage(facts, reach)
         for _, missed in ipairs(facts.missed_targets) do
             if missed.untouched then untouched = untouched or missed.target end
         end
+        local no_recipe = M.no_recipe(facts)
         local shown
         if tighten and tighten.targets_better and (tighten.verdict == "books" or tighten.verdict == "books_raw") then
             shown = "tighten"
@@ -158,6 +174,18 @@ function M.triage(facts, reach)
         end
         if untouched then
             add(1, "NG", "target_missed", "no running recipe makes or uses the target material %s", untouched)
+        elseif no_recipe then
+            -- The problem asks for what none of its recipes touches. No plan
+            -- can meet a target, so the right plan does nothing at all
+            -- (decision of 2026-12-28); anything it runs, buys or leaves over
+            -- serves no target.
+            if facts.running == 0 and #facts.imports == 0 and #facts.exports == 0 then
+                weighed[#weighed + 1] = "no_target_to_meet"
+            else
+                add(1, "NG", "runs_without_target",
+                    "no placed recipe makes or uses a target, and the plan still runs %d recipe(s) on %.4g machines (%d import(s), %d export(s))",
+                    facts.running, facts.machines, #facts.imports, #facts.exports)
+            end
         elseif shown then
             add(1, "NG", "target_missed", "a target is not met although the %s plan meets every target", shown)
         else
@@ -291,7 +319,7 @@ end
 ---block with this. A verdict that agrees with the triage on a sheet the reviewer
 ---misread agrees by luck, and the count of verdicts alone would not show it.
 ---@param facts table A facts record (tests/audit/sheet.lua M.facts).
----@return { state: string, targets: "all_met"|"missed", untouched_target: boolean, tighten: string, avoidable_imports: integer, import_total: number, clean_references: string[], machines: number, steering: string }
+---@return { state: string, targets: "all_met"|"missed"|"no_recipe", untouched_target: boolean, tighten: string, avoidable_imports: integer, import_total: number, clean_references: string[], machines: number, steering: string }
 function M.read_of(facts)
     local untouched = false
     for _, missed in ipairs(facts.missed_targets or {}) do
@@ -326,7 +354,7 @@ function M.read_of(facts)
     end
     return {
         state = tostring(facts.state),
-        targets = facts.targets_ok and "all_met" or "missed",
+        targets = facts.targets_ok and "all_met" or (M.no_recipe(facts) and "no_recipe" or "missed"),
         untouched_target = untouched,
         tighten = tighten_read,
         avoidable_imports = #avoidable_imports(facts),
