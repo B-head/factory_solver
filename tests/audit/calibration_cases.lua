@@ -352,5 +352,5 @@ return {
     { id = "c158", problem = "pyanodon/seed_23_cycle_scc_vex_sex_p1_noq_tnetneg_coff_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
       note = "threshold (case 19 of the rubric, REVIEW surplus_trade before): the strict plan does without the 0.0881/s of alien sample on 96.8 machines instead of 71.9 by letting out 0.0881/s elsewhere; its every-surplus line says x1.00 the audited total, as much and not less" },
     { id = "c159", problem = "pyanodon/seed_89_cycle_recipe_vin_sin_p1_noq_trecipe_con_h24", plan = "legacy", expect = "OK", types = {  }, origin = "corpus",
-      note = "re-read under the three questions of 2026-12-28 (it was REVIEW surplus_trade): the strict plan does without the avoidable surplus on 107 machines instead of 174, by buying more makeup. Purchases come before surpluses in the order" },
+      note = "re-read under the three questions of 2026-12-28 (it was REVIEW surplus_trade): the strict plan does without the avoidable surplus on 107 machines instead of 174 and buys nothing either, but it lets 0.5682 units/s out at an unavoidable position where the audited plan lets out 0.1831 in all (x3.10). A reference that lets less out is not a finding: moving a surplus is not using it up" },
 }
