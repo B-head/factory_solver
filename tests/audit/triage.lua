@@ -264,8 +264,11 @@ function M.triage(facts, reach)
     end
 
     -- Question 3. Where another plan runs at least A.STEER_CUT fewer machines,
-    -- the materials it buys and leaves over were marked and the shipped solver
-    -- ran again: did the plan go there?
+    -- the materials it buys and leaves over more of were marked and the shipped
+    -- solver ran again: did the plan go there? Where it did not, all the other
+    -- plan buys and leaves over was marked and the solver ran once more
+    -- (`second`): arriving then is arriving, anything else is read off the
+    -- first marking.
     -- Asked of a plan the first two questions pass: a plan that is broken or
     -- off the order is to be fixed, not steered.
     local steering = reach or facts.steering
@@ -284,7 +287,10 @@ function M.triage(facts, reach)
         elseif other then
             local marked = other.marked
             local marks = #other.surplus_marks + #other.purchase_marks
-            if other.reach == "broken" then
+            if A.steered(other) == "arrived" then
+                -- The player gets there, if only with every mark set.
+                if other.reach ~= "arrived" then weighed[#weighed + 1] = "arrives_with_all_marks" end
+            elseif other.reach == "broken" then
                 add(3, "REVIEW", "marker_breaks", "with the %d marker(s) that ask for the %s plan, the solver gives no plan that meets the targets (state %s)",
                     marks, other.name, tostring(marked.state))
             elseif other.reach == "unchanged" then
@@ -294,9 +300,7 @@ function M.triage(facts, reach)
                 add(3, "REVIEW", "marker_short", "the %s plan runs %.4g machines instead of %.4g; the %d marker(s) that ask for it stop at %.4g",
                     other.name, other.machines, facts.machines, marks, marked.machines)
             elseif other.reach == "larger" then
-                local leaves = marked.unmarked_surplus < marked.base_unmarked_surplus * (1 - A.REACH_MOVED) - 1e-9
-                local buys = marked.unmarked_import < marked.base_unmarked_import * (1 - A.REACH_MOVED) - 1e-9
-                if leaves or buys then
+                if A.clears_unmarked(marked) then
                     weighed[#weighed + 1] = "larger_in_order"
                 else
                     add(3, "REVIEW", "marker_larger", "the %d marker(s) that ask for the %s plan (%.4g machines) give %.4g machines instead of %.4g, and nothing unmarked is bought or left over less",
@@ -349,7 +353,7 @@ function M.read_of(facts)
         elseif not other then steering_read = "nothing_to_mark"
         else
             steering_read = ({ arrived = "arrives", most = "stops_short", part = "stops_short", unchanged = "unchanged",
-                larger = "larger", broken = "no_plan" })[other.reach] or tostring(other.reach)
+                larger = "larger", broken = "no_plan" })[A.steered(other)] or tostring(other.reach)
         end
     end
     return {

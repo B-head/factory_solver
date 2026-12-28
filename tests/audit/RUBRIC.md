@@ -150,8 +150,8 @@ plan gives up, and one marker gets the small plan. (The maintainer's ruling of
 over, I would rather have the plan with no surplus on ten times the machines.")
 That is why question 3 exists: **the large plan is only acceptable if the marker
 really works.** Where the sheet shows a smaller plan and the markers that ask
-for it do not lead there, the plan is in order but the player is stuck with it:
-REVIEW.
+for it do not lead there, not even with everything marked that the smaller plan
+lets out or buys, the plan is in order but the player is stuck with it: REVIEW.
 
 Things that follow and surprise people:
 
@@ -303,6 +303,14 @@ Things that follow and surprise people:
     or `-> NOT LESS of either`. A solver that is allowed to let one material
     out may use that to clear another surplus or purchase, on more machines:
     that is the order at work, and the line says whether it happened;
+  - when that first try is `STOPS SHORT`, `UNCHANGED` or `LARGER ... NOT LESS`,
+    and the other plan lets out or buys anything the first try did not mark:
+    `SECOND TRY, with all that the <NAME> plan lets out or buys marked: added,
+    may be left over: ...; may be bought: ...`, and `the <solver> solver with all
+    of these markers: N machines -> <WORD>`, the same words. What both plans let
+    out is not marked in the first try, and the solver may spend its new freedom
+    on clearing it; the second try takes that way out. No second try is printed
+    when there is nothing further to mark;
   - `other smaller plans, with their own markers: ...` - the same measurement for
     the other smaller plans. Context only.
 
@@ -426,8 +434,11 @@ prefers the reference can get it is what section H answers (R6). Do not use
 ### Question 3: can the player steer it?
 
 **R6 - steering (section H).** Only when R1-R5 gave no NG: a plan that is broken
-or off the order is to be fixed, not steered. Read the line `the <solver> solver
-with these markers: ...`:
+or off the order is to be fixed, not steered. If the section has a `SECOND TRY`
+and the line `the <solver> solver with all of these markers: ...` ends `ARRIVES`:
+no finding, the player can get the smaller plan. With any other word there, or
+without a second try, only the first try counts. Read the line `the <solver>
+solver with these markers: ...`:
 - `-> ARRIVES`: no finding. The player who wants the smaller plan gets it.
 - `-> STOPS SHORT`: REVIEW `marker_short`.
 - `-> UNCHANGED`: REVIEW `marker_unmoved`.
@@ -751,6 +762,21 @@ over 25 placed recipes (1 running, 24 idle)", "C1 EXPORT rocket-fuel 0.04275/s
 leaves the factory". R2: no placed recipe makes or uses the target and
 something runs: NG `runs_without_target`. TIGHTEN: `CAN BE IMPROVED WITHOUT
 MAKING ANYTHING WORSE` (the rocket fuel is gone): NG `improvable` as well (R3).
+
+**Case 25 - the markers arrive on the second try (OK).** Target: exactly one
+machine of `big-electric-pole`, MET. 11.89 machines, nothing imported;
+`iron-gear-wheel` 3.229/s and `electronic-circuit` 0.5/s leave, both
+`CONSUMABLE`. TIGHTEN: `NO IMPROVEMENT`. TRIM: "machines: 11.89 -> 5 (-58.0%)",
+three materials let out instead. LAX imports makeable materials: not clean.
+R1-R5: nothing. Section H: "smallest other plan: TRIM, 5 machines (audited:
+11.89)", "may be left over: advanced-circuit, copper-cable,
+electronic-circuit", "the essential solver with these markers: 6.531 machines
+-> STOPS SHORT". Then "SECOND TRY, with all that the TRIM plan lets out or buys
+marked: added, may be left over: iron-gear-wheel", "the essential solver with
+all of these markers: 5 machines -> ARRIVES". Both plans let the gear wheels
+out, so the first try did not mark them, and the solver ran a beacon to leave
+fewer of them. R6: the second try ends `ARRIVES`: no finding. OK; `steering` is
+`"arrives"`.
 
 ## 7. Verdict format
 

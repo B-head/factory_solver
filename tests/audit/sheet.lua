@@ -687,12 +687,22 @@ local function steering_block(steering, ledger)
     else
         add("the %s solver with these markers: %s machines -> %s", steering.norm, num(marked.machines), word)
         if best.reach == "larger" then
-            local leaves = marked.unmarked_surplus < marked.base_unmarked_surplus * (1 - A.REACH_MOVED) - 1e-9
-            local buys = marked.unmarked_import < marked.base_unmarked_import * (1 - A.REACH_MOVED) - 1e-9
             add("  of what is NOT marked: left over %s instead of %s, bought %s instead of %s -> %s",
                 units(marked.unmarked_surplus), units(marked.base_unmarked_surplus),
                 units(marked.unmarked_import), units(marked.base_unmarked_import),
-                (leaves or buys) and "LESS of it (the markers were used to clear it)" or "NOT LESS of either")
+                A.clears_unmarked(marked) and "LESS of it (the markers were used to clear it)" or "NOT LESS of either")
+        end
+    end
+    local second = best.second
+    if second then
+        add("SECOND TRY, with all that the %s plan lets out or buys marked: added, may be left over: %s; may be bought: %s",
+            best.name:upper(), mark_labels(second.surplus_marks), mark_labels(second.purchase_marks))
+        if second.reach == "broken" then
+            add("the %s solver with all of these markers: %s (solver state: %s%s)", steering.norm, REACH_WORDS.broken,
+                tostring(second.marked.state), second.marked.targets_ok == false and ", a target is missed" or "")
+        else
+            add("the %s solver with all of these markers: %s machines -> %s", steering.norm, num(second.marked.machines),
+                REACH_WORDS[second.reach] or tostring(second.reach))
         end
     end
     local rest = {}
