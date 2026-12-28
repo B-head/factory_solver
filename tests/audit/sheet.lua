@@ -923,12 +923,16 @@ local function books(structure, ledger)
     record.asked = ledger.asked
     record.target_gap, record.recipe_target_missed = A.target_gap(ledger)
     record.missed_targets = {}
+    record.targets = #ledger.targets
     for _, target in ipairs(ledger.targets) do
         if target.status ~= "met" then
             record.targets_ok = false
             record.missed_targets[#record.missed_targets + 1] = {
                 target = target.label, status = target.status, class = target_class(structure, target),
                 kind = target.kind, untouched = target.untouched == true,
+                -- No placed recipe makes or uses the material (or the asked
+                -- recipe is not placed): no plan can do anything about it.
+                absent = target.role == "absent",
             }
         end
         record.target_imported = record.target_imported + target_import(target)
