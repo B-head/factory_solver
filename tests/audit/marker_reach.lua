@@ -21,7 +21,10 @@
 --      larger amount, "may be bought" on what it brings in in a larger amount;
 --   4. the shipped pump solves again with those markers (once per distinct set),
 --      and the machines of the three plans say how far the markers went
---      (audit_lib.reach).
+--      (audit_lib.reach);
+--   5. toward the plan the audit's verdict rests on (the smallest, at least 5%
+--      smaller), where that falls short, everything the other plan lets out and
+--      brings in is marked and the pump solves once more (`second`).
 --
 -- --price solves each marker set once more with both markers at that price a
 -- unit instead of the shipped ones (manage/pre_solve.lua surplus_allowance,

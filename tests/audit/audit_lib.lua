@@ -1994,8 +1994,8 @@ M.STEER_CUT = 0.05
 
 ---@class AuditMarksToward
 ---@field markers AuditMarkers What the screen would hold: the two lists, sorted by key.
----@field surplus AuditMark[] Materials `other` lets out in a larger amount.
----@field purchase AuditMark[] Intermediates `other` brings in in a larger amount.
+---@field surplus AuditMark[] Materials `other` lets out in a larger amount (with `everything`: in any amount).
+---@field purchase AuditMark[] Intermediates `other` brings in in a larger amount (with `everything`: in any amount).
 ---@field signature string The marked keys as one string: two plans with the same signature ask for the same markers.
 
 ---The markers a player would set, starting from the plan `audited`, to ask for
@@ -2004,11 +2004,17 @@ M.STEER_CUT = 0.05
 ---larger amount. Only the books are read, so `other` can be any plan of the
 ---same problem. Traces are not marked, and a difference under M.IMPROVE_REL of
 ---the larger amount is none.
+---
+---With `everything`, the amounts of the audited plan are not looked at: marked
+---is all that `other` lets out and brings in. What both plans have is left out
+---without it, and a solver that is free to let one more material out may spend
+---that freedom on clearing a leftover both plans have.
 ---@param audited AuditLedger
 ---@param other AuditLedger
 ---@param structure AuditStructure
+---@param everything boolean?
 ---@return AuditMarksToward
-function M.markers_toward(audited, other, structure)
+function M.markers_toward(audited, other, structure, everything)
     local target_key = {}
     for _, target in ipairs(audited.targets) do
         for key in pairs(target.keys or {}) do target_key[key] = true end
@@ -2027,7 +2033,7 @@ function M.markers_toward(audited, other, structure)
         local typed = {}
         for _, key in ipairs(keys) do
             local to, from = amount_of(other, key, status), amount_of(audited, key, status)
-            if to - from > M.IMPROVE_REL * to + 1e-9 then
+            if to - (everything and 0 or from) > M.IMPROVE_REL * to + 1e-9 then
                 list[#list + 1] = {
                     key = key, typed = other.materials[key].typed, from = from, to = to,
                     units = (to - from) / (other.slot_weight[key] or 1),
@@ -2090,6 +2096,25 @@ function M.reach(from, to, marked, sound)
     if marked >= from * (1 - M.REACH_MOVED) - 1e-9 then return "unchanged", share end
     if share >= M.REACH_HALF then return "most", share end
     return "part", share
+end
+
+---Does a marked plan bring in or let out less of what is not marked than the
+---audited plan? On more machines, that is the declared order at work: the
+---markers were used to clear another book.
+---@param marked table The books of a marked plan (M.steering).
+---@return boolean
+function M.clears_unmarked(marked)
+    local function less(now, before) return now < before * (1 - M.REACH_MOVED) - 1e-9 end
+    return less(marked.unmarked_surplus, marked.base_unmarked_surplus) or less(marked.unmarked_import, marked.base_unmarked_import)
+end
+
+---How far the markers led toward the other plan of a steering entry: the class
+---of the first marking (M.reach), or "arrived" when the second one arrived.
+---@param entry table An entry of M.steering.
+---@return string
+function M.steered(entry)
+    if type(entry.second) == "table" and entry.second.reach == "arrived" then return "arrived" end
+    return entry.reach
 end
 
 -- The declared order of a plan (tests/audit/RUBRIC.md section 2): targets
@@ -2157,6 +2182,17 @@ end
 ---of the audited plan (`base_unmarked_*`); `reach` and `share`. With `prices`,
 ---`marked.priced` and `reach_priced` hold the same at other prices of a marked
 ---unit (both markers).
+---
+---The entry a verdict rests on (M.steered_toward) gets a second marking when
+---the first one falls short: smaller but not there, unchanged, or larger
+---without clearing an unmarked book. Then everything the other plan lets out
+---and buys is marked, also what the audited plan has as much of, and the
+---solver runs once more. `second` holds the marks that were added, and
+---`marked`, `reach` and `share` of that plan; it is missing where the other
+---plan has nothing further to mark. The first marking stays first: it is what
+---a player reads off the two plans, and with every mark set a few plans that
+---the first one reaches are no longer reached. A first marking that gives no
+---plan is not tried again: that is a fault whatever a second one does.
 ---@param prob AuditProblem
 ---@param structure AuditStructure
 ---@param norm string The shipped norm the audited plan came from ("essential" | "legacy").
@@ -2168,9 +2204,81 @@ function M.steering(prob, structure, norm, ledger, others, prices)
     local toward = {}
     ---@type table<string, table> Signature of a marker set -> what the marked solve gave.
     local solved = {}
+
+    ---@param marks AuditMarksToward
+    ---@return table books
+    local function solve_marked(marks)
+        if solved[marks.signature] then return solved[marks.signature] end
+        -- The problem's own markers stay; the player adds to them.
+        local markers = { surplus_allowed = {}, purchase_allowed = {} }
+        for field, list in pairs(markers) do
+            for _, typed in ipairs(prob[field] or {}) do list[#list + 1] = typed end
+            for _, typed in ipairs(marks.markers[field] or {}) do list[#list + 1] = typed end
+        end
+        local base_import, base_surplus = M.unmarked_units(ledger, markers)
+        local function marked_plan()
+            local plan = M.plan_shipped(prob, norm, markers)
+            local plan_ledger = M.ledger(prob, plan.x, structure)
+            local books = M.steering_books(plan, plan_ledger, structure)
+            local import, surplus = M.unmarked_units(plan_ledger, markers)
+            books.unmarked_import, books.unmarked_surplus = round6(import), round6(surplus)
+            return books
+        end
+        local marked = marked_plan()
+        marked.base_unmarked_import, marked.base_unmarked_surplus = round6(base_import), round6(base_surplus)
+        if prices and #prices > 0 then
+            marked.priced = {}
+            local surplus, purchase = pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm]
+            for _, price in ipairs(prices) do
+                pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = price, price
+                local ok, books = pcall(marked_plan)
+                pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = surplus, purchase
+                if not ok then error(books, 0) end
+                books.price = price
+                marked.priced[#marked.priced + 1] = books
+            end
+        end
+        solved[marks.signature] = marked
+        return marked
+    end
+
+    ---@param marks AuditMark[]
+    ---@param other_ledger AuditLedger
+    ---@param without AuditMark[]? Marks to leave out.
+    ---@return table[]
+    local function listed(marks, other_ledger, without)
+        local skip = {}
+        for _, mark in ipairs(without or {}) do skip[mark.key] = true end
+        local out = {}
+        for _, mark in ipairs(marks) do
+            if not skip[mark.key] then
+                local material = ledger.materials[mark.key] or other_ledger.materials[mark.key]
+                out[#out + 1] = {
+                    key = mark.key, label = material and material.label or mark.key,
+                    from = round6(mark.from), to = round6(mark.to), units = round6(mark.units),
+                    target = mark.target, unavoidable = mark.unavoidable,
+                }
+            end
+        end
+        return out
+    end
+
+    ---@param books table
+    ---@param other_ledger AuditLedger
+    ---@return string class
+    ---@return number? share
+    local function reach_of(books, other_ledger)
+        local sound = books.state == "finished" and books.targets_ok
+        local class, share = M.reach(ledger.machines, other_ledger.machines, books.machines or 0, sound)
+        return class, share and round6(share) or nil
+    end
+
+    ---@type table<table, AuditOtherPlan>
+    local other_of = {}
     for _, other in ipairs(others) do
         local entry = { name = other.name, state = other.state, verdict = other.verdict }
         toward[#toward + 1] = entry
+        other_of[entry] = other
         local other_ledger = other.ledger
         if other_ledger then
             entry.machines = round6(other_ledger.machines)
@@ -2180,67 +2288,35 @@ function M.steering(prob, structure, norm, ledger, others, prices)
         end
         if other_ledger and entry.smaller then
             local marks = M.markers_toward(ledger, other_ledger, structure)
-            local function listed(list)
-                local out = {}
-                for _, mark in ipairs(list) do
-                    local material = ledger.materials[mark.key] or other_ledger.materials[mark.key]
-                    out[#out + 1] = {
-                        key = mark.key, label = material and material.label or mark.key,
-                        from = round6(mark.from), to = round6(mark.to), units = round6(mark.units),
-                        target = mark.target, unavoidable = mark.unavoidable,
-                    }
-                end
-                return out
-            end
-            entry.surplus_marks, entry.purchase_marks = listed(marks.surplus), listed(marks.purchase)
+            entry.surplus_marks, entry.purchase_marks = listed(marks.surplus, other_ledger), listed(marks.purchase, other_ledger)
             if marks.signature ~= "" then
-                local marked = solved[marks.signature]
-                if not marked then
-                    -- The problem's own markers stay; the player adds to them.
-                    local markers = { surplus_allowed = {}, purchase_allowed = {} }
-                    for field, list in pairs(markers) do
-                        for _, typed in ipairs(prob[field] or {}) do list[#list + 1] = typed end
-                        for _, typed in ipairs(marks.markers[field] or {}) do list[#list + 1] = typed end
-                    end
-                    local base_import, base_surplus = M.unmarked_units(ledger, markers)
-                    local function marked_plan()
-                        local plan = M.plan_shipped(prob, norm, markers)
-                        local plan_ledger = M.ledger(prob, plan.x, structure)
-                        local books = M.steering_books(plan, plan_ledger, structure)
-                        local import, surplus = M.unmarked_units(plan_ledger, markers)
-                        books.unmarked_import, books.unmarked_surplus = round6(import), round6(surplus)
-                        return books
-                    end
-                    marked = marked_plan()
-                    marked.base_unmarked_import, marked.base_unmarked_surplus = round6(base_import), round6(base_surplus)
-                    if prices and #prices > 0 then
-                        marked.priced = {}
-                        local surplus, purchase = pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm]
-                        for _, price in ipairs(prices) do
-                            pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = price, price
-                            local ok, books = pcall(marked_plan)
-                            pre_solve.surplus_allowance[norm], pre_solve.purchase_allowance[norm] = surplus, purchase
-                            if not ok then error(books, 0) end
-                            books.price = price
-                            marked.priced[#marked.priced + 1] = books
-                        end
-                    end
-                    solved[marks.signature] = marked
-                end
+                local marked = solve_marked(marks)
                 entry.marked = marked
-                local function reach_of(books)
-                    local sound = books.state == "finished" and books.targets_ok
-                    local class, share = M.reach(ledger.machines, other_ledger.machines, books.machines or 0, sound)
-                    return class, share and round6(share) or nil
-                end
-                entry.reach, entry.share = reach_of(marked)
+                entry.reach, entry.share = reach_of(marked, other_ledger)
                 if marked.priced then
                     entry.reach_priced = {}
                     for _, books in ipairs(marked.priced) do
-                        entry.reach_priced[#entry.reach_priced + 1] = (reach_of(books))
+                        entry.reach_priced[#entry.reach_priced + 1] = (reach_of(books, other_ledger))
                     end
                 end
             end
+        end
+    end
+
+    local best = M.steered_toward(toward, ledger.machines)
+    if best and best.reach ~= "arrived" and best.reach ~= "broken"
+        and not (best.reach == "larger" and M.clears_unmarked(best.marked)) then
+        local other_ledger = assert(other_of[best].ledger)
+        local first = M.markers_toward(ledger, other_ledger, structure)
+        local all = M.markers_toward(ledger, other_ledger, structure, true)
+        if all.signature ~= first.signature then
+            local marked = solve_marked(all)
+            local class, share = reach_of(marked, other_ledger)
+            best.second = {
+                surplus_marks = listed(all.surplus, other_ledger, first.surplus),
+                purchase_marks = listed(all.purchase, other_ledger, first.purchase),
+                marked = marked, reach = class, share = share,
+            }
         end
     end
     return toward

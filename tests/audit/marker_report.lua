@@ -8,8 +8,9 @@
 -- its smallest other plan), by how much smaller that plan is, by the kind of
 -- marker it takes, and per corpus - then what holds the plans the markers left
 -- alone (the marker's price, read two ways), and what the marked plans that
--- came out LARGER did to the books the player had not waived. --tsv also writes
--- one row per (problem, other plan).
+-- came out LARGER did to the books the player had not waived, and how the second
+-- try ended where the first marking fell short (`second`). Every other table
+-- counts the first marking. --tsv also writes one row per (problem, other plan).
 -- Run from the repo root.
 
 package.path = "./?.lua;" .. package.path
@@ -77,6 +78,9 @@ local MACHINES_PER_UNIT = 64
 local unchanged_cheap, unchanged_dear = 0, 0
 local priced_price, priced = nil, {}
 for _, class in ipairs(CLASSES) do priced[class] = counter() end
+-- Per class of the first marking: how the second try ended.
+local second_total, second_class = 0, {}
+for _, class in ipairs(CLASSES) do second_class[class] = counter() end
 local rows = {}
 
 for _, path in ipairs(files) do
@@ -105,11 +109,19 @@ for _, path in ipairs(files) do
                         if class == "arrived" then arrived = true end
                         if not best or entry.machines < best.machines then best = entry end
                         local marked = entry.marked
+                        local second = field(entry.second)
+                        if second then
+                            second_total = second_total + 1
+                            bump(second_class[class], second.reach)
+                        end
                         rows[#rows + 1] = table.concat({
                             record.id, record.corpus, entry.name, tostring(shipped.machines), tostring(entry.machines),
                             tostring(field(marked.machines) or ""), tostring(n_surplus), tostring(n_purchase), class,
                             tostring(field(entry.share) or ""), tostring(marked.base_unmarked_surplus), tostring(marked.unmarked_surplus),
                             tostring(marked.base_unmarked_import), tostring(marked.unmarked_import),
+                            second and tostring(#(field(second.surplus_marks) or {})) or "",
+                            second and tostring(#(field(second.purchase_marks) or {})) or "",
+                            second and tostring(field(second.marked.machines) or "") or "", second and second.reach or "",
                         }, "\t")
                     end
                 end
@@ -241,9 +253,20 @@ for _, marker in ipairs({ "surplus", "purchase", "both" }) do
     line("| %s | %d | %d | %d | %d |", marker, larger_buys[marker], larger_leaves[marker], larger_either[marker], larger_neither[marker])
 end
 
+line("")
+line("## The second try, with all that the other plan lets out or buys marked")
+line("")
+line("Made toward the plan section H steers to, where the first marking fell short and something was left to mark (%d problems).", second_total)
+line("")
+line("| first marking | %s |", table.concat(header, " | "))
+line("| --- | %s |", string.rep("--- | ", #CLASSES):sub(1, -4))
+for _, class in ipairs(CLASSES) do
+    if next(second_class[class]) then line("| %s | %s |", CLASS_TITLE[class], row_of(second_class[class])) end
+end
+
 if tsv_path then
     local file = assert(io.open(tsv_path, "w"))
-    file:write("id\tcorpus\ttoward\tmachines\tmachines_other\tmachines_marked\tsurplus_marks\tpurchase_marks\treach\tshare\tunmarked_surplus_before\tunmarked_surplus_after\tunmarked_import_before\tunmarked_import_after\n")
+    file:write("id\tcorpus\ttoward\tmachines\tmachines_other\tmachines_marked\tsurplus_marks\tpurchase_marks\treach\tshare\tunmarked_surplus_before\tunmarked_surplus_after\tunmarked_import_before\tunmarked_import_after\tsecond_surplus_marks\tsecond_purchase_marks\tmachines_second\treach_second\n")
     table.sort(rows)
     for _, row in ipairs(rows) do file:write(row, "\n") end
     file:close()

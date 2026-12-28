@@ -71,7 +71,8 @@ One line per sheet:
   - `steering`: section H in one word. `"not_measured"`, `"nothing_smaller"` (no
     other plan runs at least 5% fewer machines), `"nothing_to_mark"`, or what the
     solver did with the markers: `"arrives"`, `"stops_short"`, `"unchanged"`,
-    `"larger"`, `"no_plan"`.
+    `"larger"`, `"no_plan"`. That is the word of the first try, except when a
+    `SECOND TRY` ends `ARRIVES`: then `"arrives"`.
 - `verdict`: `"OK"`, `"NG"` or `"REVIEW"`.
 - `findings`: a list, empty for OK. Each entry is
   `{"type": "<finding type of the rubric>", "evidence": "<the numbers from the sheet that make the rule apply, in one sentence>"}`.

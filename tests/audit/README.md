@@ -75,6 +75,9 @@ Three independent parts, so that none of them has to be trusted alone:
      prints where that plan lands: `ARRIVES`, `STOPS SHORT`, `UNCHANGED`,
      `LARGER` (with whether less of what is unmarked is bought or left over) or
      `NO PLAN` (`audit_lib.steering`; the same code as `marker_reach.lua`).
+     Where that falls short, everything the smaller plan lets out or buys is
+     marked and the solver runs a second time (`SECOND TRY`); arriving on
+     either try is arriving.
      Only for a finished, target-meeting plan of a solver that reads the
      markers (`essential`, `legacy`).
 2. **The rubric** ([RUBRIC.md](RUBRIC.md)). Written for a reviewer who has never
@@ -314,14 +317,14 @@ its answer is known:
 | `deviation` | 8 | Other norms (and the LAX formulation) whose plans leave the approved baseline on the hand-built factories by importing a makeable intermediate or letting out a material the baseline uses. All `NG` - by the rubric, not by a ruling of the maintainer: a comment in `manage/smoke_rcon.lua` calls the un-gated norms' divergences "valid alternative solutions". |
 | `sabotage` | 19 | A plan spoiled in a known way (scaled, a recipe dropped or boosted, a pointless fill/empty loop, an unfinished solve, a machine switched on in a problem whose target no placed recipe touches). All `NG` (the corpus plan at half scale too, since the rework of 2026-12-28: a plan on its sheet meets the target, by buying). |
 | `threshold` | 1 | The same pointless loop below the 5% waste threshold: `OK`. |
-| `corpus` | 104 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all", and 2 added with the decision of that day on R6: a larger reference that lets out exactly as much, and a smaller one that does without the surplus. Many of those rules are retired; the cases stayed and their answers were re-derived under the three questions. One more came with the decision of 2026-12-28 on targets no placed recipe touches. 52 `OK`, 45 `NG`, 7 `REVIEW`. |
+| `corpus` | 104 | Corpus plans read one by one against the rubric: 52 picked by a seeded stratified draw over the triage's finding types, 4 added by hand for the surplus rule (R6), 10 added with the rulings of 2026-12-22, each on one side of a threshold those brought in, 20 added with the revision of 2026-12-23: the rework rule (R8) on both sides of each of its thresholds, the scale rule against the trim plan, two plans whose numbers round onto a threshold, and plans whose only "improvement" is a surplus at an unavoidable-surplus position, 9 added with the ruling of 2026-12-26: the excuse of R7 on both sides of each of its two halves, and 5 added with the ruling of 2026-12-27: the second excuse where the total surplus falls to a fifth, where it triples, on both sides of the half it asked for, and where a reference that brings no more in does without the surplus, and 2 added with the two further rulings of that day, on both sides of "less in all", and 2 added with the decision of that day on R6: a larger reference that lets out exactly as much, and a smaller one that does without the surplus. Many of those rules are retired; the cases stayed and their answers were re-derived under the three questions. One more came with the decision of 2026-12-28 on targets no placed recipe touches. Two went from `REVIEW` to `OK` with the second try of section H (2026-12-29). 54 `OK`, 45 `NG`, 5 `REVIEW`. |
 
 The answers of the `corpus`, `deviation`, `sabotage` and `threshold` cases are the
 rubric's own: they say what the rules give when read by hand, and move when a rule
 moves (the rulings of 2026-12-22 changed 13 of them, the rework rule one, the
 ruling of 2026-12-26 three, the ruling of 2026-12-27 twelve, the two further
 rulings of that day seven, the rework of 2026-12-28 twenty-nine, three
-`approved` ones among them). Only `known_defect`, and the first two questions
+`approved` ones among them, the second try of 2026-12-29 two). Only `known_defect`, and the first two questions
 on `approved`, are answers from outside the rubric.
 
 A case lists every finding type the rules give, not only the one it is known for,
@@ -1329,6 +1332,86 @@ spoiled plan only (calibration `c161`: the empty plan with one machine of
 rocket fuel switched on; `c160` is the empty plan itself, case 22 of the
 rubric, and case 24 is `c161`). The triage agrees with the key on 160 of 160.
 No reviewer session read the two new sheets or the changed paragraph of R2.
+
+## The second try of section H (2026-12-29)
+
+**Why.** 327 of the 334 `essential` plans at `REVIEW` said that the markers
+which ask for the smaller plan stop short of it (227) or change nothing (100).
+Each was solved again to find out what holds it. Of the 327,
+
+- 146 lacked a marker. The markers were read off the *difference* of the two
+  plans, so a material both plans let out stayed unmarked, and the solver spent
+  the freedom the marks gave it on clearing that one, on machines the smaller
+  plan does not have. One more mark was enough for 123 of them, two for 19,
+  three for 4;
+- 181 are held by a price: the "may be left over" marker's (86), the "may be
+  bought" marker's (61), a raw input's (27), or two of these together (7).
+
+None was an error of the solver: an independent one (HiGHS) finds the same
+optimum on 325, and the other two are the second, flat-price solve of
+`essential`, which it reproduces when it is given that step. So for 146 plans
+the finding was about how the audit sets the markers, not about the plan or the
+marker. The maintainer agreed to change that rule, and that rule only: no
+price and nothing in the solver moves.
+
+**The rule.** The first marking stays as it was. Where it would be a finding
+(short, unchanged, or larger without clearing an unmarked book), everything the
+smaller plan lets out or buys is marked and the solver runs once more
+(`audit_lib.steering`, `second`). If that arrives there is no finding
+(`weighed`: `arrives_with_all_marks`); if it does not, the finding is the one of
+the first marking. Four things follow from choices made here:
+
+- *Only where the first one falls short*, not in its place: of 567 random
+  problems whose first marking arrives, 3 no longer arrive with everything
+  marked.
+- *Only arriving counts on the second try.* `LARGER` that clears an unmarked
+  book is in order on the first try; on the second everything the smaller plan
+  leaves over is waived already, and the player still does not get that plan.
+- *No second try after `NO PLAN`.* A marker that costs the player the plan is
+  a fault whatever another set of markers does.
+- *Only toward the plan the verdict rests on.* The line `other smaller plans,
+  with their own markers` still shows first markings.
+
+**Counts.** The 334 solved again, every other verdict taken over (a plan that
+passed cannot be turned by the rule):
+
+| | OK | REVIEW | NG |
+| --- | --- | --- | --- |
+| `essential` before | 9,478 | 334 | 0 |
+| `essential` now | 9,628 | 184 | 0 |
+
+| First marking | plans | second try made | arrives | does not | nothing further to mark |
+| --- | --- | --- | --- | --- | --- |
+| stops short | 227 | 147 | 134 | 13 | 80 |
+| changes nothing | 100 | 41 | 12 | 29 | 59 |
+| larger, not in order | 6 | 4 | 3 | 1 | 2 |
+
+149 plans pass by the rule. The 150th is the one `marker_breaks`, which again
+did not reproduce: the LAX plan did not finish and the first marking toward TRIM
+arrives, as in the two reruns noted above. The 184 are `marker_short` 93,
+`marker_unmoved` 88, `marker_larger` 3; Nuclear of the hand-built factories is
+among them (one marker, on the heat, and nothing further to mark). 181 of them
+are the plans held by a price, and whether those prices are right is not a
+question the audit answers.
+
+`legacy` was not counted on the corpus (question 3 never was). On the
+calibration set two of its ten steering cases arrive on the second try and
+became `OK` (`c132`, `c135`), one fails it (`c091`), seven have nothing further
+to mark. The triage gives the key's answer on 160 of 160.
+
+**Reviewer.** Sonnet read 32 sheets in four sessions (about 138k tokens each):
+16 that now pass, 13 that do not, and the three calibration sheets with a
+second try, drawn with a fixed seed and mixed. 32 of 32 verdicts agree with the
+triage, with the same finding types and every field of the `read` block right.
+
+Limits: the second try marks a material the audited plan leaves over already.
+A player has no way to see on the screen that this one mark is missing; the
+rule says that the plan can be had, not that it is easy to ask for. Arriving is
+judged by machines, as before.
+
+Data: `/mnt/project-files/audit/second_try_2026-12-29/` (verdicts, the marker
+records of the 334, the calibration set, the reviewer's sheets and lines) and
+`/mnt/project-files/audit/steering_causes_2026-12-29/` (the causes).
 
 ## What the thresholds are
 
