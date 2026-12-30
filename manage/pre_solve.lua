@@ -593,20 +593,24 @@ end
 -- reachability gate under "legacy" -- by giving the material an |initial_source|
 -- of its own, like a raw input's (CreateProblemOptions.supply_costs).
 --
--- The price (per slot unit) says "may", not "must": above what the raw input of
--- the norm costs, so that the lines that make the material mostly go on making
--- it, and far below a wasted surplus (1,024), so that a line which waits for the
--- bought input runs. Under "essential" that is the price of a marked surplus, 1
--- (sixty-four machines); of 4,240 explorer problems with one made material
--- marked, 420 stop making it, against 1,752 at the raw price (2^-10). Under
--- "legacy" raw input itself costs 1 a unit, so at 1 buying beats nearly every
--- chain that starts from raw (406 of 1,129 stop); at 16 it is 91. Measured in
+-- The price (per slot unit) is per norm. Under "essential" it is what a raw
+-- input costs, 2^-10, like a marked surplus: a marked material is one the plan
+-- takes from outside, and the lines that make it run only where that is cheaper
+-- than a raw unit (or where something else needs them). It was 1 (sixty-four
+-- machines a unit: "may, not must") until 2026-12-30; at that price a marker
+-- changed the plan only where making the material took more than sixty-four
+-- machines a unit, and of the plans a player could want on small problems the
+-- marker combinations reached 21%, against 93% at the raw price
+-- (docs/research/marker-variety.md). Under "legacy" raw input itself costs 1 a
+-- unit, so at 1 buying beats nearly every chain that starts from raw (406 of
+-- 1,129 problems stop making the marked material); at 16 it is 91, and the
+-- price there still says "may, not must". Measured in
 -- docs/research/purchase-marker.md.
 --
 -- A table, exported as M.purchase_allowance, only so a research probe can
 -- measure another price; nothing changes it in the game.
 local purchase_allowance = {
-    essential = 1,
+    essential = 2 ^ -10,
     legacy = 16,
 }
 

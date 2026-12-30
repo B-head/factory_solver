@@ -52,8 +52,10 @@ Date: ????
       outside although one of its production lines makes them. By default the
       factory has to make them, so a line that needs more -- the makeup of a
       loop, say -- can stand still while its other ingredients are left over; a
-      material on this list may be bought for it. It is still made where that
-      takes few machines. Choose them in the same dialog ("Allowances", below
+      material on this list may be bought for it. The "Structural (essential
+      set)" solver then buys it, at the price of a raw material, unless making
+      it is cheaper still; the "Legacy" solver still makes it where that takes
+      few machines. Choose them in the same dialog ("Allowances", below
       the allowed surplus), or with Control + Right-click on an ingredient in
       the production table or the results. The comparison in the dialog covers
       both lists, and this one is saved and shared the same way.

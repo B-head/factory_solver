@@ -30,10 +30,15 @@ By topic:
 - [surplus-vs-machines.md](surplus-vs-machines.md): what removing an avoidable
   surplus costs in machines, and where
 - [purchase-marker.md](purchase-marker.md): what a plan does when the player
-  allows a made material to be bought as well, and the price that says "may".
+  allows a made material to be bought as well, and the price that said "may"
+  until 2026-12-30.
 - [marker-price.md](marker-price.md): the price of a "may be left over" marker
   on a ladder from 64 machines a unit down to a sixteenth, what each price
   reaches and what it stops
+- [marker-variety.md](marker-variety.md): the share of the plans of use that
+  some combination of the two markers reaches on small problems (every
+  combination solved, every vertex plan enumerated), and why the purchase
+  marker went to the price of a raw input
 - [rework.md](rework.md): plans that work a surplus into as much or more of
   another on more machines, the dump prices that do not help, and the second
   solve the `essential` norm makes instead
