@@ -83,7 +83,9 @@ material:
 - **Allowed surplus:** the material may be left over, instead of adding machines
   to use it up.
 - **Allowed purchases:** the material may be brought in from outside although a
-  production line makes it. It is still made where that takes few machines.
+  production line makes it. The "Structural (essential set)" solver then buys
+  it, at the price of a raw material, unless making it is cheaper still; the
+  "Legacy" solver still makes it where that takes few machines.
 
 Choose the materials in the dialog behind the "Allowances" button under the
 solution list, or with Control + Right-click on a product (surplus) or an

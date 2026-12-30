@@ -10,8 +10,9 @@
 --
 --   * the line that stood still runs, on the bought input, and nothing but the
 --     marked material's import changes in the build;
---   * a marked material is still made where that takes few machines, and bought
---     where it takes many (on both norms that act on the marker);
+--   * under "essential" a marked material is bought, at the price of a raw
+--     input, unless making it is cheaper than a raw unit; under "legacy" it is
+--     still made where that takes few machines, and bought where it takes many;
 --   * a marked target is still made or used, not bought and let out;
 --   * taking the marker off gives the default plan back;
 --   * the plan is compared with the one without either marker, and more machines
@@ -158,18 +159,36 @@ table.insert(cases, {
 })
 
 table.insert(cases, {
-    name = "purchase allowed: a marked material is made where that takes few machines, bought where it takes many",
+    name = "purchase allowed: essential buys a marked material unless making it beats a raw input, legacy makes it where that takes few machines",
     run = function()
-        for _, norm in ipairs(NORMS) do
-            -- One raw unit and one machine a unit are cheaper than a marked
-            -- import (64 machines under "essential", 1,024 under "legacy").
-            local cheap = new_solution(made_lines(1), norm, "T", { typed("P") })
-            pump(cheap)
-            harness.assert_near(value(cheap, "recipe/r_p/normal"), 1, 1e-3, norm .. ": P is made")
-            harness.assert_near(bought(cheap, "P"), 0, 1e-4, norm .. ": none is bought")
+        -- "essential": a marked import costs what a raw input does (2^-10). Making
+        -- P takes a raw unit and a machine a unit besides, so P is bought.
+        local bought_instead = new_solution(made_lines(1), "essential", "T", { typed("P") })
+        pump(bought_instead)
+        harness.assert_near(value(bought_instead, "recipe/r_p/normal"), 0, 1e-3, "essential: the line that makes P stops")
+        harness.assert_near(bought(bought_instead, "P"), 1, 1e-3, "essential: P is bought")
 
-            -- Ten thousand machines are not. Without the marker they run: the recipes can
-            -- make P, so neither norm lets it in.
+        -- Two P from one raw unit, a thousand a second per machine: half a raw
+        -- unit and a thousandth of a machine a unit are cheaper than the import.
+        local cheaper = {
+            line("r_t", { item("T", 1) }, { item("P", 1) }),
+            line("r_p", { item("P", 1000) }, { item("raw", 500) }),
+        }
+        local made = new_solution(cheaper, "essential", "T", { typed("P") })
+        pump(made)
+        harness.assert_near(value(made, "recipe/r_p/normal"), 0.001, 1e-5, "essential: P is made where that beats a raw unit")
+        harness.assert_near(bought(made, "P"), 0, 1e-4, "essential: none is bought")
+
+        -- "legacy": one raw unit and one machine a unit are cheaper than a marked
+        -- import (16 there, with raw input at 1).
+        local cheap = new_solution(made_lines(1), "legacy", "T", { typed("P") })
+        pump(cheap)
+        harness.assert_near(value(cheap, "recipe/r_p/normal"), 1, 1e-3, "legacy: P is made")
+        harness.assert_near(bought(cheap, "P"), 0, 1e-4, "legacy: none is bought")
+
+        for _, norm in ipairs(NORMS) do
+            -- Ten thousand machines a unit: without the marker they run, since the
+            -- recipes can make P and neither norm lets it in. With it P is bought.
             local plain = new_solution(made_lines(0.0001), norm, "T")
             pump(plain)
             harness.assert_near(value(plain, "recipe/r_p/normal"), 10000, 10, norm .. ": default: P is made whatever it takes")

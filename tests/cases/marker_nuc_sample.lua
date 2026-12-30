@@ -11,7 +11,11 @@
 --   * both kinds together run the plan down to the first marked material of
 --     the main path (plutonium peroxide), where leaving it is cheap;
 --   * with the main path unmarked, two "may be left over" markers are enough
---     to run every line;
+--     to run every line. Those lines use up everything that is not marked: at
+--     the purchase marker's price of before 2026-12-30 (1 a unit) they ran an
+--     eighth slower, on 149.2 machines, and left a little purex concentrate
+--     and `sb-hpo-pu` over rather than buy the plastic for
+--     them (docs/research/marker-variety.md);
 --   * a marker stops the line whose only job is to use the marked material up:
 --     with all 15 off the main path marked, the plutonium shuffle that turns
 --     two marked isotopes into others stops, and 24 lines run on about half
@@ -109,7 +113,7 @@ table.insert(cases, {
         harness.assert_near(machines, 81.6, 0.1, "machines without the shuffle")
         running, machines = solve(two, BOUGHT)
         harness.assert_eq(running, 25, "2 may be bought, 2 may be left over")
-        harness.assert_near(machines, 149.2, 0.1, "machines of the plan that runs every line")
+        harness.assert_near(machines, 159.9, 0.1, "machines of the plan that runs every line")
     end,
 })
 
