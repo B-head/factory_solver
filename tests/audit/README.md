@@ -1413,6 +1413,44 @@ Data: `/mnt/project-files/audit/second_try_2026-12-29/` (verdicts, the marker
 records of the 334, the calibration set, the reviewer's sheets and lines) and
 `/mnt/project-files/audit/steering_causes_2026-12-29/` (the causes).
 
+## The purchase marker at 2^-10 (2026-12-30)
+
+**Why.** No rule of the audit changed. The `essential` norm's price of a
+"may be bought" marker went from 1 a unit to 2^-10, a raw input's
+([docs/research/marker-variety.md](../../docs/research/marker-variety.md)), and
+question 3 solves with the shipped price. 61 of the 181 plans that the section
+above calls "held by a price" were held by this one.
+
+**Counts.** `marker_reach.lua` run again on all 9,812 problems at the new
+price, second try included; questions 1 and 2 from the stored facts (the
+audited plans carry no marker, so the price does not reach them):
+
+| | OK | REVIEW | NG |
+| --- | --- | --- | --- |
+| `essential` before | 9,628 | 184 | 0 |
+| `essential` now | 9,691 | 121 | 0 |
+
+64 plans leave `REVIEW` (49 `marker_unmoved`, 14 `marker_short`, 1
+`marker_larger`) and one enters it. The 121 are `marker_short` 79,
+`marker_unmoved` 39, `marker_larger` 2 and `marker_breaks` 1. 155 pass on the
+second try (149 before) and 148 as larger in order (156).
+
+The one that enters is `quality/seed_119 cycle_recipe vin_sin qrare trecipe_con
+h48` (8.76 million machines): with "may be bought" on mk2 power armor, toward
+its LAX plan, the solve ends `singular`. At the earlier price that marked solve
+finished on 12,089 machines. The problem is of the unstable kind described in
+"Run-to-run noise" (a rare-quality target, `h48`): its LAX plan itself fails
+to finish in 5 of 8 repeats, and then the first marking is toward another plan
+and arrives. Where LAX finishes, the marked solve failed in 3 of 3 repeats, so
+this is a fault of the solver on that problem that the lower price uncovers.
+Open.
+
+`legacy` was not counted (its price did not change). The calibration set made
+again at the new price gives the key's answer on 160 of 160. No reviewer
+session was run: no sheet format and no rule changed.
+
+Data: `/mnt/project-files/audit/buy_price_2026-12-30/`.
+
 ## What the thresholds are
 
 | Constant | Value | Meaning |
